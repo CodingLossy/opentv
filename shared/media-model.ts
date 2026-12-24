@@ -1,7 +1,26 @@
-import { findCuratedModel } from './model-presets.ts';
+import { findCuratedModel, resolveModelAlias } from './model-presets.ts';
 import { canonicalizeVideoMode, matchOpenDesignModel } from './model-capabilities.ts';
 import { compatibleVideoProtocol, runwayFrameCapabilities } from './compatible-provider.ts';
 import type { CanvasNode, ModelDescriptor, ProviderConfig } from './types.ts';
+
+// Preserve ambiguity within a tier. A catalog ID always outranks another model's alias.
+export function imageModelMatches(models: readonly ModelDescriptor[], raw: string, providerId?: string) {
+  const id = raw.trim();
+  if (!id) return [];
+  const candidates = models.filter(m => m.modality === 'image' && (!providerId || m.providerId === providerId));
+  const exact = candidates.filter(m => m.id === id);
+  if (exact.length) return exact;
+  const resolved = resolveModelAlias(id);
+  if (resolved !== id) {
+    const canonical = candidates.filter(m => m.id === resolved);
+    if (canonical.length) return canonical;
+  }
+  const names = new Set([id.toLowerCase(), resolved.toLowerCase()]);
+  const aliases = candidates.filter(m => m.aliases?.some(alias => names.has(alias.toLowerCase())));
+  if (aliases.length) return aliases;
+  const account = matchOpenDesignModel(id, resolved, 'image', candidates.filter(m => m.providerKind === 'opendesign-account'));
+  return account ? [account] : [];
+}
 
 export interface MediaRequest {
   model: string;
@@ -34,6 +53,11 @@ export function matchMedia(models: readonly ModelDescriptor[], modality: string,
     }
   }
   return { entry, model: entry?.id ?? model, providerId: entry?.providerId ?? providerId, conflict: false };
+}
+
+export function isNativeVideoBinding(data: Pick<CanvasNode['data'], 'providerId' | 'model'>) {
+  return data.providerId === 'opendesign-account' || data.providerId === 'atlascloud' ||
+    (!data.providerId && !!data.model?.trim().startsWith('opendesign:'));
 }
 
 export function isCompatibleVideoEdit(data: Pick<CanvasNode['data'], 'mode'>, model?: ModelDescriptor, hasVideo = false) {

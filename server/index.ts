@@ -84,7 +84,7 @@ import {
   inspectLocalAgent,
   saveCustomAgent,
 } from './agents/discovery.ts';
-import { confirmRun, reviewRun } from './workflows/run-review.ts';
+import { confirmRun, reviewRunWithContext } from './workflows/run-review.ts';
 import type { RunConfirmation } from '../shared/run-review.ts';
 import { type ExpectedVideoSpecs, parseWorkflowScope } from '../shared/workflow-scope.ts';
 import { validFirstTurn, type CreateSessionInput, type UpdateAgentSessionPatch } from '../shared/agent-session-utils.ts';
@@ -1602,16 +1602,15 @@ export async function createServer(
       (n.data.model?.startsWith('opendesign:') || n.data.providerId === 'opendesign-account'))) {
       throw new NodeValidationError('模型列表加载失败，请重新检查。 Refresh the model list and try again.');
     }
-    const review = await reviewRun(store, projectId, canvasId, scope, revision, models, id => canReadProject(c, id), providers);
-    return { review, models };
+    return reviewRunWithContext(store, projectId, canvasId, scope, revision, models, id => canReadProject(c, id), providers);
   }
 
   async function checkedSelection(c: Context, projectId: string, canvasId: string, scope: ReturnType<typeof parseWorkflowScope>,
     revision: unknown, confirmation: RunConfirmation) {
-    const { review, models } = await checkRun(c, projectId, canvasId, scope, revision);
+    const { review, models, channels } = await checkRun(c, projectId, canvasId, scope, revision);
     const canvas = await store.getCanvas(projectId, canvasId);
     if (canvas.revision !== revision) throw new NodeValidationError('The canvas changed. Review it again.');
-    return confirmRun(review, confirmation, canvas, models, await store.getProject(projectId));
+    return confirmRun(review, confirmation, canvas, models, await store.getProject(projectId), channels);
   }
 
   api.post('/projects/:id/canvases/:cid/run-review', async c => {

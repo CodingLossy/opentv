@@ -1,3 +1,6 @@
+import { ignoresLockedImages } from './consistency-images.ts';
+import { isSafeRelativeAssetPath } from './asset-urls.ts';
+import type { ProviderConfig } from './types.ts';
 import { upscaleInputIssue, videoUpscaleProtocol } from './video-upscale.ts';
 import { workflowLevels, referencePlan, withReferenceDependencies, assetEntryKey, isFramePort, upstreamTextParts, connectedImageAssets, referenceRoleConflict } from './canvas-inputs.ts';
 export { upstreamTextParts, connectedImageAssets, referenceRoleConflict } from './canvas-inputs.ts';
@@ -14,6 +17,11 @@ import { hasAnySelectedPreset } from './node-presets.ts';
 import { editCopy, editFailure } from './compatible-edit.ts';
 import { getFrameReferenceConflictModel, isModelAvailable, matchOpenDesignModel, modelMatchesMediaMode } from './model-capabilities.ts';
 import { isSeedanceModel } from './compatible-provider.ts';
+import { isConsistencyLockExcludedTarget } from './consistency-lock.ts';
+import {
+  normalizeImageMode, normalizeVideoMode, parseExplicitVideoMode,
+  type NormalizedImageMode, type NormalizedVideoMode,
+} from './node-modes.ts';
 import { atlasUpscalerForNode, findCuratedModel, resolveModelAlias, validUpscaleSpec } from './model-presets.ts';
 import {
   collectCanvasMediaRefs, getOrderedIncomingEntries, isWorkflowSource,
@@ -28,17 +36,10 @@ export {
   type ConsumedMediaRef, type MediaHealthMap, type MediaInputDiagnostic, type MediaInputInvalidReason, type MediaInputKind,
 };
 
-export type NormalizedImageMode = 'text-to-image' | 'image-to-image' | 'upscale';
-
-export type NormalizedVideoMode =
-  | 'text-to-video'
-  | 'image-to-video'
-  | 'first-last-frame'
-  | 'reference-to-video'
-  | 'video-extend'
-  | 'video-to-video'
-  | 'upscale'
-  | 'lipsync';
+export {
+  normalizeImageMode, normalizeVideoMode,
+  type NormalizedImageMode, type NormalizedVideoMode,
+};
 
 export type NormalizedAudioMode =
   | 'text-to-speech'
@@ -418,170 +419,6 @@ export function videoFrameReferenceError(
   if (name) return `${name} ${validationMessage('video_frame_reference_conflict', locale)}`;
 }
 
-function parseExplicitImageMode(mode?: string): NormalizedImageMode | undefined {
-  const modeLower = (mode ?? '').trim().toLowerCase();
-  if (!modeLower) return undefined;
-  if (
-    modeLower === 'upscale' ||
-    modeLower === 'image-upscale' ||
-    modeLower === 'image_upscale'
-  ) {
-    return 'upscale';
-  }
-  if (
-    modeLower === 'image-to-image' ||
-    modeLower === 'image_to_image' ||
-    modeLower === 'edit' ||
-    modeLower === 'multi_ref_i2i' ||
-    modeLower === 'i2i' ||
-    modeLower === 'inpaint'
-  ) {
-    return 'image-to-image';
-  }
-  if (
-    modeLower === 'text-to-image' ||
-    modeLower === 'text_to_image' ||
-    modeLower === 't2i'
-  ) {
-    return 'text-to-image';
-  }
-  return undefined;
-}
-
-export function normalizeImageMode(
-  mode?: string,
-  model?: string,
-): NormalizedImageMode {
-  const explicitMode = parseExplicitImageMode(mode);
-  const modelLower = resolveModelAlias(model ?? '').toLowerCase();
-
-  // Specialized image models cannot be downgraded to text-to-image by a stale default mode.
-  if (modelLower.includes('upscal')) {
-    return explicitMode === 'image-to-image' ? 'image-to-image' : 'upscale';
-  }
-  if (
-    /\/edit(?:$|[-_/])/.test(modelLower) ||
-    modelLower.includes('image-to-image') ||
-    modelLower.includes('image_to_image')
-  ) {
-    return explicitMode === 'upscale' ? 'upscale' : 'image-to-image';
-  }
-
-  return explicitMode ?? 'text-to-image';
-}
-
-function parseExplicitVideoMode(mode?: string): NormalizedVideoMode | undefined {
-  const modeLower = (mode ?? '').trim().toLowerCase();
-  if (!modeLower) return undefined;
-  if (
-    modeLower === 'lipsync' ||
-    modeLower === 'lip-sync' ||
-    modeLower === 'lip_sync'
-  ) {
-    return 'lipsync';
-  }
-  if (
-    modeLower === 'upscale' ||
-    modeLower === 'video-upscale' ||
-    modeLower === 'video_upscale'
-  ) {
-    return 'upscale';
-  }
-  if (
-    modeLower === 'extend' ||
-    modeLower === 'video-extend' ||
-    modeLower === 'video_extend'
-  ) {
-    return 'video-extend';
-  }
-  if (
-    modeLower === 'video-to-video' ||
-    modeLower === 'video_to_video' ||
-    modeLower === 'v2v'
-  ) {
-    return 'video-to-video';
-  }
-  if (
-    modeLower === 'first-last-frame' ||
-    modeLower === 'first_last_frame' ||
-    modeLower === 'first-last-frame-to-video' ||
-    modeLower === 'first_last_frame_to_video' ||
-    modeLower === 'flf'
-  ) {
-    return 'first-last-frame';
-  }
-  if (
-    modeLower === 'reference-to-video' ||
-    modeLower === 'reference_to_video' ||
-    modeLower === 'ref2v'
-  ) {
-    return 'reference-to-video';
-  }
-  if (
-    modeLower === 'image-to-video' ||
-    modeLower === 'image_to_video' ||
-    modeLower === 'i2v'
-  ) {
-    return 'image-to-video';
-  }
-  if (
-    modeLower === 'text-to-video' ||
-    modeLower === 'text_to_video' ||
-    modeLower === 't2v'
-  ) {
-    return 'text-to-video';
-  }
-  return undefined;
-}
-
-export function normalizeVideoMode(
-  mode?: string,
-  model?: string,
-  hasDirectImage?: boolean,
-): NormalizedVideoMode {
-  const explicitMode = parseExplicitVideoMode(mode);
-  const resolvedModelId = resolveModelAlias(model ?? '');
-  const modelLower = resolvedModelId.toLowerCase();
-  const curated = resolvedModelId ? findCuratedModel(resolvedModelId) : undefined;
-  const modelSupportsI2V =
-    Boolean(curated?.supportedModes?.includes('image-to-video')) ||
-    modelLower.includes('ref2va');
-
-  // Unambiguous specialized models enforce their required mode even if node.data.mode holds a stale default.
-  if (modelLower.includes('lipsync') || (!explicitMode && modelLower === 'sync-3')) return 'lipsync';
-  if (modelLower.includes('video-upscaler') || modelLower.includes('upscal')) {
-    return 'upscale';
-  }
-  if (modelLower.includes('video-extend')) return 'video-extend';
-  if (modelLower.includes('video-to-video')) return 'video-to-video';
-  if (
-    modelLower.includes('reference-to-video') ||
-    modelLower.includes('ref2v')
-  ) {
-    return explicitMode === 'image-to-video' && modelSupportsI2V
-      ? 'image-to-video'
-      : 'reference-to-video';
-  }
-  if (modelLower.includes('first-last-frame')) {
-    return explicitMode === 'image-to-video' && modelSupportsI2V
-      ? 'image-to-video'
-      : 'first-last-frame';
-  }
-
-  if (explicitMode) {
-    // Default new video nodes start with mode='image-to-video'; if user picks a dedicated T2V model, honor T2V.
-    if (explicitMode === 'image-to-video' && modelLower.includes('text-to-video')) {
-      return 'text-to-video';
-    }
-    return explicitMode;
-  }
-
-  if (modelLower.includes('image-to-video')) return 'image-to-video';
-  if (modelLower.includes('text-to-video')) return 'text-to-video';
-
-  return hasDirectImage ? 'image-to-video' : 'text-to-video';
-}
-
 function parseExplicitAudioMode(mode?: string): NormalizedAudioMode | undefined {
   const modeLower = (mode ?? '').trim().toLowerCase();
   if (!modeLower) return undefined;
@@ -915,6 +752,9 @@ function hasConsistencyPrompt(
   if (lock.stylePrompt?.trim() || lock.styleId || lock.paletteId) {
     return true;
   }
+  if (isConsistencyLockExcludedTarget(canvas, node.id, entities)) {
+    return false;
+  }
   const characterIds = lock.characterIds ?? [];
   if (characterIds.length === 0) return false;
   if (!entities) return true;
@@ -1001,7 +841,9 @@ export function collectConsumedNodeMediaRefs(
     entities?: readonly StoryEntity[];
     editImagesOnly?: boolean;
     catalog?: readonly ModelDescriptor[];
+    providers?: readonly ProviderConfig[];
     model?: ModelDescriptor;
+    ignoreLockedImages?: boolean;
   } = {},
 ): ConsumedMediaRef[] {
   const effectiveNode = applyNodeOverrides(node, options.overrides);
@@ -1112,7 +954,10 @@ export function collectConsumedNodeMediaRefs(
 
   const consistencyImageEntries: Array<{ key: string; sourceProjectId?: string; label: string }> = [];
   const lock = canvas?.consistencyLock;
-  if (lock?.locked && (effectiveNode.type === 'image' || effectiveNode.type === 'video')) {
+  if (lock?.locked && (effectiveNode.type === 'image' || effectiveNode.type === 'video') &&
+      !options.ignoreLockedImages &&
+      !ignoresLockedImages(effectiveNode, options.catalog, options.providers) &&
+      !isConsistencyLockExcludedTarget(canvas, effectiveNode.id, options.entities)) {
     const entitiesById = new Map((options.entities ?? []).map((e) => [e.id, e]));
     const nodesById = new Map((canvas?.nodes ?? []).map((n) => [n.id, n]));
     for (const charId of lock.characterIds ?? []) {
@@ -1223,6 +1068,7 @@ interface NodeValidationOptions {
   entities?: readonly StoryEntity[];
   models?: readonly ModelDescriptor[];
   completeCatalog?: boolean;
+  providers?: readonly ProviderConfig[];
   mediaHealth?: MediaHealthMap;
 }
 
@@ -1232,24 +1078,61 @@ export function validateCanvasNodeMediaHealth(
   options: NodeValidationOptions = {},
 ): NodeValidationIssue | null {
   const health = options.mediaHealth;
-  if (!health) return null;
+  const lock = canvas?.consistencyLock;
+  const invalidLockedPaths = lock?.locked && (node.type === 'image' || node.type === 'video')
+    ? options.entities?.filter(e => lock.characterIds?.includes(e.id) && e.refAssetPath?.trim() &&
+      (!e.refAssetPath.trim().startsWith('assets/') || !isSafeRelativeAssetPath(e.refAssetPath.trim())))
+    : undefined;
+  if (!health && !invalidLockedPaths?.length) return null;
   const effectiveNode = applyNodeOverrides(node, options.overrides);
+  const videoModel = compatibleVideoModel(options.models, effectiveNode.data.model, effectiveNode.data.providerId);
+  const catalog = effectiveNode.type === 'image' || options.completeCatalog ? options.models : undefined;
   const consumed = collectConsumedNodeMediaRefs(canvas, effectiveNode, {
     plannedUpstreamNodeIds: options.plannedUpstreamNodeIds,
     entities: options.entities,
-    model: compatibleVideoModel(options.models, effectiveNode.data.model, effectiveNode.data.providerId),
-    catalog: options.completeCatalog ? options.models : undefined,
+    model: videoModel,
+    catalog,
+    providers: options.providers,
   });
-  if (consumed.length === 0) return null;
 
   const invalid: MediaInputDiagnostic[] = [];
+  const seenInvalidPaths = new Set<string>();
   for (const ref of consumed) {
-    const diag = health[mediaHealthKey(ref.kind, ref.relativePath)];
+    const diag = health?.[mediaHealthKey(ref.kind, ref.relativePath)] ??
+      (ref.kind === 'image' && invalidLockedPaths?.some(e => e.refAssetPath?.trim() === ref.relativePath)
+        ? { ...ref, name: ref.label, reason: 'unreadable' as const } : undefined);
     if (diag) {
+      seenInvalidPaths.add(ref.relativePath);
       invalid.push({
         ...diag,
         name: diag.name?.trim() || ref.label,
       });
+    }
+  }
+  if (invalidLockedPaths?.length &&
+      !ignoresLockedImages(effectiveNode, catalog, options.providers) &&
+      !isConsistencyLockExcludedTarget(canvas, effectiveNode.id, options.entities)) {
+    let consumesLockedImages = false;
+    if (effectiveNode.type === 'image') {
+      consumesLockedImages = normalizeImageMode(effectiveNode.data.mode, effectiveNode.data.model) !== 'upscale';
+    } else if (effectiveNode.type === 'video') {
+      const media = canvasMediaInputs(effectiveNode, getOrderedIncomingEntries(canvas, effectiveNode.id), options.plannedUpstreamNodeIds);
+      const videoMode = resolveCanvasVideoMode(canvas, effectiveNode, media.imageEntries.length > 0, videoModel, media.directVideoCount > 0, catalog);
+      consumesLockedImages = (videoMode === 'image-to-video' || videoMode === 'reference-to-video' || videoMode === 'video-to-video') &&
+        !isCompatibleVideoEdit(effectiveNode.data, videoModel, media.directVideoCount > 0);
+    }
+    if (consumesLockedImages) {
+      for (const entity of invalidLockedPaths) {
+        const trimmed = entity.refAssetPath?.trim();
+        if (!trimmed || seenInvalidPaths.has(trimmed)) continue;
+        seenInvalidPaths.add(trimmed);
+        invalid.push({
+          kind: 'image',
+          relativePath: trimmed,
+          name: entity.name?.trim() || mediaBaseName(trimmed),
+          reason: 'unreadable',
+        });
+      }
     }
   }
   if (invalid.length === 0) return null;
@@ -1447,13 +1330,14 @@ export function* workflowInputIssues(
   models?: readonly ModelDescriptor[],
   mediaHealth?: MediaHealthMap,
   recovering?: ReadonlyMap<string, string>,
+  providers?: readonly ProviderConfig[],
 ) {
   if (!canvas) return;
   const targetSet = nodeIds && nodeIds.length > 0 ? new Set(nodeIds) : undefined;
   const nodes = canvas.nodes.filter(n => (!targetSet || targetSet.has(n.id)) && !isWorkflowSource(canvas, n));
   if (nodes.length === 0) return;
 
-  const levels = workflowLevels(withReferenceDependencies(canvas, entities), nodes);
+  const levels = workflowLevels(withReferenceDependencies(canvas, entities, models, providers), nodes);
   if (!levels) return; // The executor reports cycles.
 
   const completedInEarlierLevels = new Set<string>();
@@ -1465,7 +1349,7 @@ export function* workflowInputIssues(
         plannedUpstreamNodeIds: completedInEarlierLevels,
         entities,
         models,
-        mediaHealth,
+        mediaHealth, providers,
       });
       if (issue) yield { issue, node, totalNodes: nodes.length, locale };
     }

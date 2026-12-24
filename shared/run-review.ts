@@ -1,7 +1,7 @@
 import { videoUpscaleProtocol, type VideoUpscaleReview } from './video-upscale.ts';
 import { referenceProtocol, type ReferenceReview } from './video-references.ts';
 import { unsupportedRunwayRatio } from './compatible-provider.ts';
-import { compatibleVideoModel } from './media-model.ts';
+import { compatibleVideoModel, imageModelMatches } from './media-model.ts';
 import { usesRunway, type UpscaleReview } from './runway.ts';
 import { getAllowedDurations, getAllowedResolutions, isModelAvailable } from './model-capabilities.ts';
 import { findCuratedModel } from './model-presets.ts';
@@ -56,6 +56,11 @@ export function reviewModel(node: CanvasNode, models: readonly ModelDescriptor[]
   const preset = findCuratedModel(id);
   const matches = (m: ModelDescriptor) => m.modality === node.type &&
     (!node.data.providerId || node.data.providerId === m.providerId);
+  if (node.type === 'image') {
+    const images = imageModelMatches(models, id, node.data.providerId);
+    if (images.length) return images.length === 1 ? images[0] : undefined;
+    return preset && matches(preset) ? preset : undefined;
+  }
   return models.find(m => matches(m) && m.compatible?.protocol !== 'openai-videos' && (m.id === id || m.aliases?.includes(id))) ??
     (preset && matches(preset) ? preset : undefined);
 }

@@ -1324,7 +1324,6 @@ export class ProviderService {
   async estimateMediaCostUsd(body: unknown, scope?: string) {
     return generationStep('quote', async () => estimateTextToMediaUsd(body, scope, await this.getOpenDesignScopeOptions()));
   }
-
   // Suggestions must never trigger discovery, reuse another workflow's account or revive stale rows.
   alternativeCatalog(): ModelCatalog | undefined {
     if (this.lastOpenDesignCacheEpoch !== getOpenDesignCacheEpoch()) return;
@@ -3288,7 +3287,8 @@ export function createWorkflowProviderAdapter(service: ProviderService = getProv
     return result.finishReason === 'length' ? '' : result.content?.trim() ?? '';
   };
   return {
-    checksDispatch: true,
+    checksDispatch: true, consistencyModels: () => service.alternativeCatalog?.()?.models,
+    consistencyProviders: () => service.listProviders(),
     async isAccountImage({ data }: CanvasNode, signal?: AbortSignal, context?: NodeModelValidationContext) {
       const binding = await service.resolveModel(data.model?.trim() || undefined, 'image', data.providerId, signal,
         { mode: context?.mode ?? data.mode, hasReferenceImages: context?.hasReferenceImages ?? false });

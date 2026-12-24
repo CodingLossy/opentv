@@ -1,3 +1,5 @@
+import { ignoresLockedImages } from '../../shared/consistency-images.ts';
+import { isConsistencyLockExcludedTarget } from '../../shared/consistency-lock.ts';
 import { transientExecutionKeys } from './node-status.ts';
 import { imageInputKey } from '../../shared/rejected-image.ts';
 import { isVideoEditOrder, workflowEditOrders } from '../../shared/video-order-inputs.ts';
@@ -11,7 +13,7 @@ import { localizeTemplateInputs, templateImageCachePath } from './template-input
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { resolveCanvasVideoMode, validationMessage, canvasMediaInputs, getOrderedIncomingEntries, isWorkflowSource, collectConsumedNodeMediaRefs, NodeValidationError, applyNodeOverrides, validateCanvasWorkflowInputs } from '../../shared/node-validation.ts';
-import type { AssetRef, CanvasDocument, CanvasNode, NodeTake, ModelDescriptor, ProjectMetadata, VideoOrder } from '../../shared/types.ts';
+import type { AssetRef, CanvasDocument, CanvasNode, NodeTake, ModelDescriptor, ProviderConfig, ProjectMetadata, VideoOrder } from '../../shared/types.ts';
 import { reviewModel, reviewRow, type RunChoice, type RunConfirmation, type RunReview, type RunRow } from '../../shared/run-review.ts';
 import type { VideoSpec, WorkflowScope } from '../../shared/workflow-scope.ts';
 import { CanvasRevisionConflictError, type ProjectStore } from '../projects/store.ts';
@@ -63,7 +65,7 @@ export async function matchesOrderImages(store: ProjectStore, project: ProjectMe
 // connections or the selected upstream take must invalidate the previous result.
 export async function captureRunInputs(store: ProjectStore, project: ProjectMetadata, canvas: CanvasDocument, node: CanvasNode,
   canAccessProject: ProjectAccess | undefined, plannedUpstreamNodeIds?: ReadonlySet<string>,
-  model?: ModelDescriptor) {
+  model?: ModelDescriptor, ignoreLockedImages = false, catalog?: readonly ModelDescriptor[], providers?: readonly ProviderConfig[]) {
   const { takeHistory, activeTakeIndex, lastCostUsd, outputAssets, outputText, ...inputs } = node.data;
   for (const key of transientExecutionKeys) delete inputs[key];
   const incoming = canvas.edges.filter(edge => edge.target === node.id).map(edge => {
@@ -71,9 +73,24 @@ export async function captureRunInputs(store: ProjectStore, project: ProjectMeta
     return [edge, source?.data.activeTakeIndex, source?.data.outputText, source?.data.outputAssets, source?.data.prompt];
   });
   canvas = await localizeTemplateInputs(store, project, canvas, node, plannedUpstreamNodeIds, canAccessProject, undefined, model);
+  const models = catalog ?? (model ? [model] : undefined);
+  const lock = canvas.consistencyLock;
+  const promptOnly = lock?.locked && node.type === 'image' &&
+    (ignoreLockedImages || ignoresLockedImages(node, models, providers)) &&
+    !isConsistencyLockExcludedTarget(canvas, node.id, project.entities);
+  // Keep prompt changes visible while ignoring unused sheet locations.
+  const entities = promptOnly ? project.entities?.map(entity => {
+    if (!lock.characterIds?.includes(entity.id)) return entity;
+    const { refAssetPath, refNodeId, ...rest } = entity;
+    return rest;
+  }) : project.entities;
   const files: string[] = [];
   const images = new Set<string>();
-  for (const ref of collectConsumedNodeMediaRefs(canvas, node, { entities: project.entities, plannedUpstreamNodeIds, model })) {
+  for (const ref of collectConsumedNodeMediaRefs(canvas, node, {
+    entities: project.entities, plannedUpstreamNodeIds, model,
+    catalog: models,
+    ignoreLockedImages, providers,
+  })) {
     try {
       const hash = await fileDigest(store, ref.sourceProjectId || project.id, ref.relativePath, canAccessProject);
       files.push(hash);
@@ -87,7 +104,7 @@ export async function captureRunInputs(store: ProjectStore, project: ProjectMeta
   return structuredClone({
     imageDigest: images.size ? digest([...images].sort()) : undefined,
     projectId: project.id, canvasId: canvas.id, nodeId: node.id, inputs, incoming,
-    aspectRatio: project.aspectRatio, entities: project.entities, lock: canvas.consistencyLock, files,
+    aspectRatio: project.aspectRatio, entities, lock, files, promptOnly,
   });
 }
 
@@ -140,8 +157,12 @@ export async function prepareTakeHistory(store: ProjectStore, projectId: string,
   };
 }
 
-export async function reviewRun(store: ProjectStore, projectId: string, canvasId: string, scope: WorkflowScope,
-  revision: string, models: readonly ModelDescriptor[], canAccessProject: ProjectAccess, providers: ProviderService): Promise<RunReview> {
+export async function reviewRun(...args: Parameters<typeof reviewRunWithContext>): Promise<RunReview> {
+  return (await reviewRunWithContext(...args)).review;
+}
+
+export async function reviewRunWithContext(store: ProjectStore, projectId: string, canvasId: string, scope: WorkflowScope,
+  revision: string, models: readonly ModelDescriptor[], canAccessProject: ProjectAccess, providers: ProviderService) {
   const project = await store.getProject(projectId);
   const canvas = await store.getCanvas(projectId, canvasId);
   if (!revision || revision !== canvas.revision) throw new CanvasRevisionConflictError(revision, canvas.revision ?? '');
@@ -155,6 +176,8 @@ export async function reviewRun(store: ProjectStore, projectId: string, canvasId
   const rows: RunRow[] = nodes.map(node => recovering.has(node.id)
     ? { id: node.id, label: node.data.label || node.id, state: 'run', choices: [] }
     : reviewRow(canvas, node, models, scheduled, project.aspectRatio));
+  const channels = canvas.consistencyLock?.locked && nodes.some(n => n.type === 'image' &&
+    reviewModel(n, models)?.providerKind === 'openai-compatible') ? await providers.listProviders() : undefined;
   const verified = new Map<string, string>();
   for (const [i, node] of nodes.entries()) {
     if (recovering.has(node.id)) continue;
@@ -168,9 +191,15 @@ export async function reviewRun(store: ProjectStore, projectId: string, canvasId
         !take?.inputFingerprint || !assets?.length || !['image', 'video'].includes(node.type) ||
         take.modelId !== node.data.model || (node.data.providerId && take.providerId !== node.data.providerId)) continue;
     try {
-      const input = fingerprint(await captureRunInputs(store, project, canvas, node, canAccessProject,
-        undefined, reviewModel(node, models)));
-      if (take.inputFingerprint !== (await takeFingerprints(store, projectId, input, assets, canAccessProject)).inputFingerprint) continue;
+      const snapshot = await captureRunInputs(store, project, canvas, node, canAccessProject,
+        undefined, reviewModel(node, models), false, models, channels);
+      const input = fingerprint(snapshot);
+      const matchesTake = async (key: string) => take.inputFingerprint ===
+        (await takeFingerprints(store, projectId, key, assets, canAccessProject)).inputFingerprint;
+      if (!await matchesTake(input)) {
+        // Older takes included all entity fields. Require an exact match with the same files and prompts.
+        if (!snapshot.promptOnly || !await matchesTake(fingerprint({ ...snapshot, entities: project.entities }))) continue;
+      }
       for (const ref of assets) {
         if (ref.kind !== 'image' && ref.kind !== 'video') throw new Error('Unexpected take output');
         const absPath = await resolveInputAsset(store, ref.sourceProjectId || projectId, ref.relativePath, canAccessProject);
@@ -185,7 +214,7 @@ export async function reviewRun(store: ProjectStore, projectId: string, canvasId
   }
   const byId = new Map(rows.map(row => [row.id, row]));
   const pending = rows.filter(row => row.state !== 'reuse');
-  const dependencies = withReferenceDependencies(canvas, project.entities);
+  const dependencies = withReferenceDependencies(canvas, project.entities, models, channels);
   for (const row of pending) {
     for (const edge of dependencies.edges) {
       const downstream = edge.source === row.id && byId.get(edge.target);
@@ -218,7 +247,7 @@ export async function reviewRun(store: ProjectStore, projectId: string, canvasId
       const refs = collectConsumedNodeMediaRefs(local, node, { entities: project.entities, plannedUpstreamNodeIds: planned });
       const { images, videos, audio, batched } = referencePlan(local, node, planned, project.entities, refs);
       if (batched) throw new NodeValidationError('Review one output per reference node.', 'video_ref_unsupported');
-      const provider = (await providers.listProviders()).find(p => p.id === model.providerId);
+      const provider = (channels ?? await providers.listProviders()).find(p => p.id === model.providerId);
       const key = provider && await providers.getAgentProviderApiKey(provider);
       if (!provider || !key) throw new NodeValidationError('Review one reference video and its provider.');
       const { referenceReview } = await import('../providers/reference-inputs.ts');
@@ -251,7 +280,7 @@ export async function reviewRun(store: ProjectStore, projectId: string, canvasId
       rows[i].upscale = await providers.reviewRunway([projectId, canvasId, node.id], file, model, providerId, outscale);
     }
     const input = verified.get(node.id) ?? fingerprint(await captureRunInputs(store, project, canvas, node, canAccessProject,
-      planned, model));
+      planned, model, false, models, channels));
     const alternatives = rows[i].choices.flatMap(choice => choice.model
       ? models.filter(m => m.id === choice.model && m.providerId === model?.providerId)
         .map(m => [m.id, m.supportedModes, m.capabilities])
@@ -259,11 +288,12 @@ export async function reviewRun(store: ProjectStore, projectId: string, canvasId
     inputs.push([input, model?.providerId, model?.id, model?.available, model?.supportedModes, model?.capabilities,
       model && models.includes(model), alternatives]);
   }
-  return { rows, signature: digest([canvas.id, revision, scope, rows, inputs]) };
+  const review: RunReview = { rows, signature: digest([canvas.id, revision, scope, rows, inputs]) };
+  return { review, models, channels };
 }
 
 export function confirmRun(review: RunReview, confirmation: RunConfirmation, canvas: CanvasDocument,
-  models: readonly ModelDescriptor[], project: ProjectMetadata) {
+  models: readonly ModelDescriptor[], project: ProjectMetadata, channels?: readonly ProviderConfig[]) {
   const invalid = () => new NodeValidationError('画布、输入或可用规格已变化，请重新检查。 Recheck the canvas, inputs and available settings.');
   if (!confirmation || review.signature !== confirmation.signature || !confirmation.selections ||
       typeof confirmation.selections !== 'object' || Array.isArray(confirmation.selections)) throw invalid();
@@ -289,7 +319,7 @@ export function confirmRun(review: RunReview, confirmation: RunConfirmation, can
   if (!nodeIds.length || (!referenceReviews.size && !upscales.size && !overrides.size && !review.rows.some(row => row.reusedUpscale)) || Object.keys(confirmation.selections).length !== overrides.size) throw invalid();
   const snapshot = { ...canvas, nodes: canvas.nodes.map(n => applyNodeOverrides(n, { ...overrides.get(n.id) })) };
   const recovering = workflowEditOrders(project, canvas.id, review.rows.length > 1 ? snapshot.nodes : []);
-  const issue = validateCanvasWorkflowInputs(snapshot, nodeIds, 'zh-CN', project.entities, models, undefined, recovering);
+  const issue = validateCanvasWorkflowInputs(snapshot, nodeIds, 'zh-CN', project.entities, models, undefined, recovering, channels);
   if (issue) throw new NodeValidationError(issue.message, issue.code);
   return { nodeIds, overrides, snapshot, upscales, referenceReviews };
 }

@@ -1,6 +1,8 @@
-import { canonicalizeVideoMode } from './model-capabilities.ts';
+import { lockedReferenceAncestors, lockedReferenceSourceIds } from './consistency-lock.ts';
+import { ignoresLockedImages } from './consistency-images.ts';
 import { getOrderedIncomingEntries } from './media-refs.ts';
-import type { AssetRef, CanvasDocument, CanvasNode, NodeType, StoryEntity } from './types.ts';
+import { normalizeImageMode, normalizeVideoMode } from './node-modes.ts';
+import type { AssetRef, CanvasDocument, CanvasNode, ModelDescriptor, NodeType, ProviderConfig, StoryEntity } from './types.ts';
 
 export function upstreamTextParts(
   entries: readonly { source: CanvasNode }[],
@@ -64,21 +66,55 @@ export function referenceRoleConflict(canvas: CanvasDocument | undefined, node: 
 }
 
 function lockedReferenceImages(canvas: CanvasDocument, entities?: readonly StoryEntity[]) {
-  const lock = canvas.consistencyLock;
-  if (!lock?.locked || !entities?.length) return [];
-  const sources = new Set(entities.filter(e => lock.characterIds?.includes(e.id)).map(e => e.refNodeId));
-  return canvas.nodes.filter(n => n.type === 'image' && sources.has(n.id));
+  const sourceIds = lockedReferenceSourceIds(canvas, entities);
+  if (!sourceIds.size) return [];
+  return canvas.nodes.filter(n => sourceIds.has(n.id));
+}
+
+export function incomingEdges(edges: CanvasDocument['edges']) {
+  const incoming = new Map<string, CanvasDocument['edges']>();
+  for (const edge of edges) {
+    const list = incoming.get(edge.target);
+    if (list) list.push(edge);
+    else incoming.set(edge.target, [edge]);
+  }
+  return incoming;
+}
+
+function consumesLockedReferenceImages(
+  node: CanvasNode,
+  inputs: readonly CanvasDocument['edges'][number][],
+  types: ReadonlyMap<string, NodeType>,
+): boolean {
+  if (node.type === 'image') {
+    return normalizeImageMode(node.data?.mode, node.data?.model) !== 'upscale';
+  }
+  if (node.type !== 'video') return false;
+  const hasImage = node.data?.inputAssets?.some(a => a.kind === 'image') || inputs.some(edge =>
+    types.get(edge.source) === 'image' || types.get(edge.source) === 'stage3d' || isFramePort(edge.targetHandle));
+  const mode = normalizeVideoMode(node.data?.mode, node.data?.model, hasImage);
+  return mode === 'image-to-video' || mode === 'reference-to-video' || mode === 'video-to-video';
 }
 
 // Locked character nodes supply images even without a visible wire. Use these
 // dependencies for scheduling only, never as additional persisted canvas inputs.
-export function withReferenceDependencies(canvas: CanvasDocument, entities?: readonly StoryEntity[]) {
+export function withReferenceDependencies(
+  canvas: CanvasDocument,
+  entities?: readonly StoryEntity[],
+  models?: readonly ModelDescriptor[],
+  providers?: readonly ProviderConfig[],
+) {
   const images = lockedReferenceImages(canvas, entities);
   if (!images.length) return canvas;
+  const sourceIds = new Set(images.map(n => n.id));
+  const excludedTargets = lockedReferenceAncestors(canvas, sourceIds);
   const edges = [...canvas.edges];
+  const types = new Map(canvas.nodes.map(n => [n.id, n.type]));
+  const incoming = incomingEdges(canvas.edges);
   for (const node of canvas.nodes) {
-    if (node.type !== 'video' || canonicalizeVideoMode(node.data.mode) !== 'reference-to-video') continue;
-    const wired = new Set(canvas.edges.filter(e => e.target === node.id).map(e => e.source));
+    const inputs = incoming.get(node.id) ?? [];
+    if (excludedTargets.has(node.id) || !consumesLockedReferenceImages(node, inputs, types) || ignoresLockedImages(node, models, providers)) continue;
+    const wired = new Set(inputs.map(e => e.source));
     for (const { id } of images) {
       if (!wired.has(id)) edges.push({ id: 'lock:' + id + ':' + node.id, source: id, target: node.id });
     }
@@ -92,7 +128,11 @@ export function referencePlan(canvas: CanvasDocument | undefined, node: CanvasNo
   let batched = (node.data.batchCount ?? 1) !== 1;
   if (canvas && planned?.size) {
     const ids = new Set(canvas.edges.filter(edge => edge.target === node.id).map(edge => edge.source));
-    for (const image of lockedReferenceImages(canvas, entities)) ids.add(image.id);
+    const images = lockedReferenceImages(canvas, entities);
+    const excludedTargets = lockedReferenceAncestors(canvas, new Set(images.map(n => n.id)));
+    if (!excludedTargets.has(node.id)) {
+      for (const image of images) ids.add(image.id);
+    }
     for (const source of canvas.nodes) {
       if (!planned.has(source.id) || !ids.has(source.id)) continue;
       if (source.type === 'stage3d' && !connectedImageAssets(source, node.type)?.length) continue;

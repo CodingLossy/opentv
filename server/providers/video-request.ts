@@ -53,10 +53,14 @@ export interface VideoGenerationRequest {
   signal?: AbortSignal;
 }
 
+export function singleImageVideoProvider(kind: ProviderConfig['kind'], provider?: ProviderConfig) {
+  const engine = kind === 'local-video' && provider ? detectLocalVideoEngine(provider) : undefined;
+  return kind === 'fal' || kind === 'wavespeed' || engine === 'sglang' || engine === 'comfyui' || engine === 'freevideo';
+}
+
 export function assertVideoReferenceCount(provider: ProviderConfig, mode: string | undefined, count: number) {
   if (mode !== 'reference-to-video' || count <= 1) return;
-  const engine = provider.kind === 'local-video' ? detectLocalVideoEngine(provider) : undefined;
-  if (provider.kind === 'fal' || provider.kind === 'wavespeed' || engine === 'sglang' || engine === 'comfyui' || engine === 'freevideo') {
+  if (singleImageVideoProvider(provider.kind, provider)) {
     throw new NodeValidationError(validationMessage('video_ref_single_image', 'en-US'), 'video_ref_single_image');
   }
 }

@@ -1,7 +1,7 @@
 import type { NodeModelBindingInput, NodeModelBindingResult } from '../providers/store.ts';
 import type { FrameReviewer } from '../remake/keyframe-review.ts';
 import type { TakeReviewer } from '../remake/take-observer.ts';
-import type { CanvasDocument, ModelDescriptor, VideoOrder } from '../../shared/types.ts';
+import type { CanvasDocument, ModelDescriptor, ProviderConfig, VideoOrder } from '../../shared/types.ts';
 import type { VideoOrderUpdate } from '../providers/media-recovery.ts';
 import { canonicalizeVideoMode } from '../../shared/model-capabilities.ts';
 import { referenceProtocol } from '../../shared/video-references.ts';
@@ -168,6 +168,8 @@ export async function validateBindings(gateway: ProviderGatewayLike, nodes: Canv
 export interface GenerationGateway {
   /** Adapters with asynchronous discovery check again immediately before submission. */
   checksDispatch?: boolean;
+  consistencyProviders?(): Promise<ProviderConfig[]>;
+  consistencyModels?(): readonly ModelDescriptor[] | undefined;
   isAccountImage?(node: CanvasNode, signal?: AbortSignal, context?: NodeModelValidationContext): Promise<boolean>;
   withWorkflowAccount?<T>(run: () => Promise<T>): Promise<T>;
   reviewFrames?: FrameReviewer;

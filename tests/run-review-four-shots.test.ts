@@ -126,7 +126,7 @@ async function fourShots(t: TestContext, afterReferenceRead?: (path: string) => 
     assert.equal(imageCalls.length + videoCalls.length, 0);
     assert.deepEqual(studio.executor.listJobs(project.id).map(job => job.id), jobsBeforeReview);
   };
-  return { studio, original, read, review, run, plan, selections, imageCalls, videoCalls, referencePath, zeroDispatch,
+  return { studio, original, read, review, run, plan, post, selections, imageCalls, videoCalls, referencePath, zeroDispatch,
     models, reusablePath, editPrompt: () => store.updateNode(project.id, canvas.id, '04', { data: { prompt: 'revised shot 04' } }) };
 }
 
@@ -406,4 +406,30 @@ test('a legacy reference is checked and dispatched from its owner even with a sa
   const result = await run(updated.signature);
   assert.equal(result.status, 200, await result.text());
   assert.deepEqual(imageCalls[0].referenceImages, [ownerPath]);
+});
+
+test('mixed HTTP confirmation preserves the compatible image policy from the review', async t => {
+  const { studio, original, post, models } = await fourShots(t);
+  const { store, providers, executor } = studio;
+  const channel = { id: 'studio', kind: 'openai-compatible', name: 'Studio', enabled: true, baseUrl: 'https://studio.invalid/v1' };
+  t.mock.method(providers, 'listProviders', async () => [channel]);
+  models.push({ ...models[1], id: 'scene', providerId: channel.id, providerKind: 'openai-compatible',
+    supportedModes: ['text-to-image'], categories: ['TEXT-TO-IMAGE'], supportsReferenceImages: false });
+  await store.updateProject(original.projectId, { entities: [{ id: 'hero', kind: 'character', name: 'Hero', description: '',
+    visualPrompt: 'red coat', refAssetPath: 'https://example.invalid/ignored.png' }] });
+  const shot = original.nodes[3];
+  Object.assign(shot.data, { model: 'scene', providerId: channel.id });
+  const canvas = await store.updateCanvas(original.projectId, original.id, {
+    nodes: [original.nodes[1], shot], consistencyLock: { locked: true, characterIds: ['hero'] },
+  });
+  const scope = { all: true, expectedRevision: canvas.revision };
+  const response = await post('run-review', scope);
+  const result = await response.json() as RunReview;
+  assert.equal(response.status, 200, JSON.stringify(result));
+  assert.deepEqual(result.rows.map(row => row.state), ['blocked', 'run']);
+  assert.ok(result.rows[0].choices.length);
+  const dispatch = t.mock.method(executor, 'runWorkflow', async () => ({ canvas }));
+  const confirmed = await post('run?wait=1', { ...scope, confirmation: { signature: result.signature, selections: { '02': 0 } } });
+  assert.equal(confirmed.status, 200, await confirmed.text());
+  assert.equal(dispatch.mock.callCount(), 1);
 });
