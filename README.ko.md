@@ -32,7 +32,7 @@
 
 ✨ OpenTV는 **오픈소스·로컬 퍼스트 Higgsfield & LibTV 대안**이자, **ReelShort·DramaBox·PineDrama·DramaWave·Vigloo·NetShort** 같은 글로벌 숏드라마와 모션 코믹을 **💸 1/10 비용으로 제작하고 바로 감상할 수 있는** 올인원 AI 영상 스튜디오입니다.
 
-- 🤖 **네이티브 BYOA: 내 코딩 에이전트로 숏드라마 전편 연출.** **49개 Headless MCP 도구**를 통해 **GPT-6.3 Astra**(프레임 분석·3D 이해·자막 추출), **Codex**, **Claude Code**, **DeepSeek(DSH)**, **Antigravity**, **WorkBuddy**가 무한 캔버스 DAG, 이미지·영상 생성, 립싱크, FFmpeg 마스터링까지 직접 실행합니다.
+- 🤖 **네이티브 BYOA: 내 코딩 에이전트로 숏드라마 전편 연출.** **50개 Headless MCP 도구**를 통해 **GPT-6.3 Astra**(프레임 분석·3D 이해·자막 추출), **Codex**, **Claude Code**, **DeepSeek(DSH)**, **Antigravity**, **WorkBuddy**가 무한 캔버스 DAG, 이미지·영상 생성, 립싱크, FFmpeg 마스터링까지 직접 실행합니다.
 - 🎬 **210+ 원클릭 리믹스 숏드라마 워크플로우.** 210+개 숏드라마, 모션 코믹, 디지털 휴먼 광고, A/B 비교 템플릿 기본 내장. 캐릭터·화풍·성우·다국어 더빙을 몇 분 만에 교체할 수 있습니다.
 - 🌍 **숏드라마 한 편으로 글로벌 수익화:** 🎨 제작 → 🗣️ 다국어 현지화 → 💰 글로벌 배포. **MiniMax H3**, **HappyWan**, **MAGI-2**, **Nano Banana 3**로 1/10 비용에 완성한 하나의 스토리보드에서 한·영·일·스페인어 더빙과 립싱크·자막을 원클릭 생성해 **Vigloo·DramaWave·ReelShort·DramaBox·PineDrama·BUMP·TikTok·Instagram Reels**에 동시 출시합니다.
 - 💻 **로컬 퍼스트 & 무제한 병렬 처리.** 투명한 로컬 폴더 저장 + 네이티브 Electron 데스크톱 앱. **로그인 없는 100% BYOK**(631+ 모델) 또는 **[OpenDesign Go](https://go.open-design.ai/?utm_source=github&utm_medium=referral&utm_campaign=opentv&utm_content=readme_ko)** 통합 구독으로 바로 시작할 수 있습니다.
@@ -216,7 +216,7 @@ OpenTV는 **210+개 원클릭 리믹스 영상 템플릿**(숏드라마·모션 
 
 | 비교 항목 | 클로즈드 SaaS 스튜디오 | OpenTV |
 | --- | --- | --- |
-| **에이전트 아키텍처** | 폐쇄형 내장 어시스턴트 | **네이티브 BYOA + 49 Headless MCP 도구** (GPT-6.3 Astra / Codex / Claude Code / DeepSeek DSH) |
+| **에이전트 아키텍처** | 폐쇄형 내장 어시스턴트 | **네이티브 BYOA + 50 Headless MCP 도구** (GPT-6.3 Astra / Codex / Claude Code / DeepSeek DSH) |
 | **동시성 및 배치 생성** | 엄격한 단일 작업 대기열 | **로컬 병렬 스케줄링** + 멀티 프로바이더 BYOK + SHA-256 낙관적 락 |
 | **모델 & 제작 단가** | 자체 크레딧 과금 (편당 `~$15–$50+`) | **오픈 BYOK** (631+ 모델) + **OpenDesign Go** 원가 직결 (**편당 `~$1.50–$3.50`**) |
 | **통합 플랜** | 코딩 에이전트와 영상 크레딧 별도 결제 | **원플랜 동기화**: 데스크톱 `cc-switch` 연동(예정)으로 에이전트+영상 통합 이용 |
@@ -296,7 +296,7 @@ OpenTV는 **210+개 원클릭 리믹스 영상 템플릿**(숏드라마·모션 
 | 영역 | 현재 지원 | 로드맵 (개발 중) |
 | --- | --- | --- |
 | **100+ 인기 템플릿** | 기본 4종 템플릿 + 캔버스 저장 + `.opentv.zip` | **TOP 100 숏드라마·연재 모션 코믹·광고 템플릿** (Vigloo / ReelShort / DramaBox 스타일) |
-| **원플랜 에이전트 동기화** | OpenDesign Go 로그인 + `npm run setup` + 49 MCP 도구 | **데스크톱 `cc-switch` 동기화** (Codex / Claude / Antigravity / Hermes / OpenCode) + **DSH / WorkBuddy / ChatGPT** |
+| **원플랜 에이전트 동기화** | OpenDesign Go 로그인 + `npm run setup` + 50 MCP 도구 | **데스크톱 `cc-switch` 동기화** (Codex / Claude / Antigravity / Hermes / OpenCode) + **DSH / WorkBuddy / ChatGPT** |
 | **고급 VLM & 3D 프리비즈** | `text` / `script` / `director` LLM 노드 | **GPT-6.3 Astra 프레임 분석 & 자동 자막** + **Blender / 순수 Rust 3D (`Sculta`)** 블록아웃 렌더링 |
 | **로컬 `$0/s` GPU 추론** | 듀얼 게이트웨이 (OpenDesign Go + BYOK) + Electron | **데스크톱 원클릭 로컬 MiniMax H3 / ComfyUI** (API 비용 없이 무제한 생성) |
 | **플러그인 & Skill 마켓** | 기본 3종 Skill + MCP Resources | **Feishu / Notion / 웹소설 연동 플러그인** + **OpenTV Skill 마켓플레이스** |
@@ -304,7 +304,7 @@ OpenTV는 **210+개 원클릭 리믹스 영상 템플릿**(숏드라마·모션 
 
 <a id="technical-guide"></a>
 
-## 🛠️ Headless MCP 설정 및 49개 도구
+## 🛠️ Headless MCP 설정 및 50개 도구
 
 <a id="agent-setup"></a> <a id="choose-agent"></a>
 
@@ -363,7 +363,7 @@ Stdio (`~/.opentv/run-mcp.mjs`) 및 Streamable HTTP (`http://127.0.0.1:41730/mcp
 }
 ```
 
-### 49개 Headless MCP 도구
+### 50개 Headless MCP 도구
 
 | 그룹 | 도구 | 용도 |
 | --- | --- | --- |

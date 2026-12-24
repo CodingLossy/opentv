@@ -32,7 +32,7 @@
 
 ✨ OpenTV es la **alternativa open-source y local-first a Higgsfield & LibTV** — y la **mejor herramienta open-source para crear y ver microdramas y cómics animados virales** para **ReelShort, DramaBox, PineDrama y Hongguo** a **💸 1/10 del coste de producción**.
 
-- 🤖 **BYOA nativo — Dirige microdramas completos con tu agente de programación.** Controla el desglose de guion, DAGs en lienzo infinito, fotogramas clave, vídeo, sincronización labial y masterización con FFmpeg directamente desde **GPT-6.3 Astra** (lectura de fotogramas / 3D / subtítulos), **Codex**, **Claude Code**, **DeepSeek (DSH)**, **Antigravity** o **WorkBuddy** mediante **49 herramientas MCP headless**.
+- 🤖 **BYOA nativo — Dirige microdramas completos con tu agente de programación.** Controla el desglose de guion, DAGs en lienzo infinito, fotogramas clave, vídeo, sincronización labial y masterización con FFmpeg directamente desde **GPT-6.3 Astra** (lectura de fotogramas / 3D / subtítulos), **Codex**, **Claude Code**, **DeepSeek (DSH)**, **Antigravity** o **WorkBuddy** mediante **50 herramientas MCP headless**.
 - 🎬 **210+ flujos de trabajo de microdramas remezclables en un clic.** Parte de más de 210 plantillas integradas de microdrama, cómic animado, anuncios con lip-sync y pruebas A/B: cambia reparto, estilo artístico, voces e idiomas en minutos.
 - 🌍 **Crea un microdrama, monetiza globalmente:** 🎨 Crea → 🗣️ Localiza → 💰 Distribuye. Produce a 1/10 de coste con **MiniMax H3**, **HappyWan**, **MAGI-2** y **Nano Banana 3**, y luego convierte un storyboard maestro en doblajes EN/JA/KO/ES, lip-sync y SRT para monetizar simultáneamente en **ReelShort, DramaBox, PineDrama, BUMP, Vigloo, Hongguo, TikTok e Instagram Reels**.
 - 💻 **Local-First y concurrencia sin límites.** Carpetas locales simples + aplicación de escritorio Electron nativa. Ejecuta **100% sin inicio de sesión con BYOK** (`631+` modelos), o inicia sesión con **[OpenDesign Go](https://go.open-design.ai/?utm_source=github&utm_medium=referral&utm_campaign=opentv&utm_content=readme_es)** para acceso unificado a LLMs de frontera y modelos multimodales.
@@ -218,7 +218,7 @@ OpenTV incluye **210+ plantillas de vídeo listas para remezclar** (microdramas,
 
 | Dimensión | Estudios SaaS cerrados | OpenTV |
 | --- | --- | --- |
-| **Arquitectura de agentes** | Asistente integrado cerrado | **BYOA nativo + 49 herramientas MCP headless** (GPT-6.3 Astra / Codex / Claude Code / DeepSeek DSH) |
+| **Arquitectura de agentes** | Asistente integrado cerrado | **BYOA nativo + 50 herramientas MCP headless** (GPT-6.3 Astra / Codex / Claude Code / DeepSeek DSH) |
 | **Concurrencia** | Colas en la nube de un solo trabajo (`HTTP 429`) | **Planificación local sin límite** + BYOK multiprovider + bloqueos optimistas SHA-256 |
 | **Modelos y coste** | Créditos propietarios (`~$15–$50+`/ep.) | **BYOK abierto** (631+ modelos) + **OpenDesign Go** al coste (**`~$1.50–$3.50`/ep.**) |
 | **Sincronización en un plan** | Facturas separadas para agente y vídeo | **Sincronización `cc-switch` de escritorio**: un plan para agentes y vídeo multimodal |
@@ -361,7 +361,7 @@ Construye el guion y storyboard una vez — usa OpenTV para generar doblajes mul
 | Área | Disponible hoy | Hoja de ruta (en curso) |
 | --- | --- | --- |
 | **100+ plantillas virales** | 4 plantillas integradas + Guardar cualquier lienzo + `.opentv.zip` | **TOP 100 plantillas de microdrama, cómic multi-episodio y anuncios** (ReelShort / DramaBox / Hongguo) |
-| **Sincronización de agente en un plan** | Inicio de sesión OpenDesign Go + `npm run setup` + 49 herramientas MCP | **Sincronización LLM `cc-switch` de escritorio** hacia Codex / Claude / Antigravity / Hermes / OpenCode + **DSH / WorkBuddy / ChatGPT** |
+| **Sincronización de agente en un plan** | Inicio de sesión OpenDesign Go + `npm run setup` + 50 herramientas MCP | **Sincronización LLM `cc-switch` de escritorio** hacia Codex / Claude / Antigravity / Hermes / OpenCode + **DSH / WorkBuddy / ChatGPT** |
 | **VLM y previsualización 3D** | Nodos LLM dedicados `text`, `script` y `director` | **Lectura de fotogramas y autosubtitulado GPT-6.3 Astra** + **Computer Use Blender / 3D Rust puro (`Sculta`)** para reducir costes otro 10× |
 | **Runtime GPU local `$0/s`** | Pasarela dual (OpenDesign Go + BYOK) + app Electron | **MiniMax H3 / ComfyUI local en un clic** para generación local ilimitada a `$0/s` |
 | **Plugins y Marketplace de Skills** | 3 Skills integrados + Recursos MCP | **Plugins Feishu / Notion / Web-Novel** (lleva guiones directo al lienzo) + **Marketplace de Skills** |
@@ -369,7 +369,7 @@ Construye el guion y storyboard una vez — usa OpenTV para generar doblajes mul
 
 <a id="technical-guide"></a>
 
-## 🛠️ Configuración headless y 49 herramientas MCP
+## 🛠️ Configuración headless y 50 herramientas MCP
 
 <a id="agent-setup"></a> <a id="choose-agent"></a>
 
@@ -428,7 +428,7 @@ Expone control headless completo mediante Stdio gestionado (`~/.opentv/run-mcp.m
 }
 ```
 
-### 49 herramientas MCP headless
+### 50 herramientas MCP headless
 
 - **Cambio en la API de flujos.** Para `opentv_run_workflow` y `POST /api/projects/:id/canvases/:cid/run`, envía `nodeIds` único y no vacío o `all: true` explícito. Se rechazan alcances faltantes, ambiguos o vacíos. Si una ejecución de agente tiene un resultado desconocido, revisa el trabajo y el proveedor antes de regenerar manualmente en Studio.
 - En Studio, selecciona nodos para identificar el sujeto. Elige explícitamente el alcance de ejecución y la fuente de medios para acotar el turno. Para un resultado parcial en una sesión de Studio, usa la herramienta indicada por `readMore.tool` con el ID de llamada y desplazamiento devueltos. Los clientes MCP independientes pueden fijar una fuente de medios con `requiredProviderId` en llamadas de ejecución.

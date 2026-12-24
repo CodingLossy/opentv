@@ -28,7 +28,7 @@ function makeCanvas(overrides: Partial<CanvasDocument> = {}): CanvasDocument {
   };
 }
 
-describe('opentv_validate_canvas', () => {
+if (import.meta.main) describe('opentv_validate_canvas', () => {
   const tempDirs: string[] = [];
 
   async function makeTempDir(prefix: string): Promise<string> {

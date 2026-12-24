@@ -107,6 +107,7 @@ test('all 38 project tools execute in process against a session project', async 
   t.mock.method(providers, 'listProviders', async () => []);
   t.mock.method(providers, 'getAccountStatus', async () => null);
   t.mock.method(providers, 'listModels', async () => []);
+  t.mock.method(providers, 'listModelsWithWarnings', async () => ({ models: [], warnings: [] }));
   t.mock.method(providers, 'generateText', async () => ({
     content: JSON.stringify({ entities: [{ name: 'June', kind: 'character', description: 'Lead' }] }),
   }));
