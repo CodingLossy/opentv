@@ -3,7 +3,7 @@ import type { LocalVideoEngine } from './local-video.ts';
 type LocalFailure = 'engine_not_ready' | 'endpoint_unsupported' | 'invalid_request' | 'connection_failed'
   | 'weights' | 'executable' | 'input' | 'output' | 'backend_route' | 'backend_response' | 'unsupported';
 const inputCodes = new Set(['media_input_missing', 'media_input_empty', 'media_input_corrupt', 'media_input_cross_project',
-  'video_ref_missing_image', 'video_i2v_missing_first_frame']);
+  'video_ref_missing_image', 'video_ref_single_image', 'video_i2v_missing_first_frame']);
 const engines = new Set<LocalVideoEngine>(['h3c', 'h3-ncnn', 'comfyui', 'freevideo', 'sglang', 'tela']);
 
 // Keep HTTP error mapping independent of the lazy video preflight module.

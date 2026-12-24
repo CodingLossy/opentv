@@ -30,13 +30,13 @@
 
 # 📺 OpenTV ile Tanışın
 
-✨ OpenTV, **Higgsfield ve LibTV’ye açık kaynaklı, yerel öncelikli alternatiftir**. **ReelShort, DramaBox, PineDrama ve Hongguo** için **hit kısa diziler ve hareketli çizgi romanlar hem üretmek hem izlemek üzere en iyi açık kaynak araçtır**; üstelik **💸 1/10 üretim maliyetiyle**.
+✨ OpenTV, **Higgsfield ve LibTV’ye açık kaynaklı, yerel öncelikli alternatiftir**. **ReelShort, DramaBox, PineDrama ve Hongguo** için **hit kısa dizi ve hareketli çizgi roman üretmenin de izlemenin de en iyi açık kaynak aracıdır**; üstelik **💸 üretim maliyetinin 1/10’uyla**.
 
-- 🤖 **Yerleşik BYOA (kendi ajanını getir) — Kodlama Ajanınızla Baştan Sona Kısa Dizi Yönetin.** Senaryo dökümünü, sonsuz tuvaldeki DAG’leri, anahtar kareleri, videoyu, dudak senkronunu ve FFmpeg ile son işlemi **50 arayüzsüz (headless) MCP aracı** üzerinden doğrudan **GPT-6.3 Astra** (kare okuma / 3D / altyazı), **Codex**, **Claude Code**, **DeepSeek (DSH)**, **Antigravity** veya **WorkBuddy** ile yürütün.
+- 🤖 **Yerleşik BYOA (kendi ajanınızı getirin) — Kodlama Ajanınızla Baştan Sona Kısa Dizi Yönetin.** Senaryo dökümünü, sonsuz tuvaldeki DAG’leri, anahtar kareleri, videoyu, dudak senkronunu ve FFmpeg ile son işlemi **50 arayüzsüz (headless) MCP aracı** üzerinden doğrudan **GPT-6.3 Astra** (kare okuma / 3D / altyazı), **Codex**, **Claude Code**, **DeepSeek (DSH)**, **Antigravity** veya **WorkBuddy** ile yürütün.
 - 🎬 **Tek Tıkla Uyarlanabilen 210+ Kısa Dizi İş Akışı.** 210+ hazır kısa dizi, hareketli çizgi roman, dudak senkronlu reklam ve A/B şablonundan başlayın; oyuncuları, görsel stili, sesleri ve dilleri dakikalar içinde değiştirin.
 - 🌍 **Tek Kısa Dizi Üretin, Tüm Dünyada Gelir Elde Edin:** 🎨 Üret → 🗣️ Yerelleştir → 💰 Dağıt. **MiniMax H3**, **HappyWan**, **MAGI-2** ve **Nano Banana 3** ile 1/10 maliyetle üretin; ardından tek bir ana storyboard’dan EN/JA/KO/ES dublaj, dudak senkronu ve SRT çıkarın. **ReelShort, DramaBox, PineDrama, BUMP, Vigloo, Hongguo, TikTok ve Instagram Reels** üzerinde aynı anda gelir elde edin.
-- 💻 **Yerel Öncelikli ve Sınırsız Eşzamanlılık.** Düz yerel klasörler + Electron masaüstü uygulaması. **BYOK (kendi anahtarını getir) ile hiç oturum açmadan** çalıştırın (`631+` model) ya da öncü LLM’lere ve çok modlu modellere tek yerden erişmek için **[OpenDesign Go](https://go.open-design.ai/?utm_source=github&utm_medium=referral&utm_campaign=opentv&utm_content=readme_tr)** ile oturum açın.
-- 🎥 **[Seedance 2.6 OpenTV’de yayında · Masaüstünde %85,7’ye varan indirim](https://open-design.ai/pricing/?utm_source=github&utm_medium=referral&utm_campaign=seedance_26_launch&utm_content=readme_opentv_multimodal_tr)** — Aylık ve yıllık Pro, Max ve Ultra planlarında Seedance 2.6 7 gün boyunca yarı fiyatına. OpenTV’nin yıllık Ultra planında (ilk yıl ayda 200 $) çok modlu kredilerinizin tamamını kampanya süresince kullanırsanız 720p video maliyeti resmî fiyata göre %85,7’ye varan oranda düşebilir. [Web teklifleri · Yıllık planlarda %60’a varan indirim · Go ile DeepSeek ilk ay 8 $](https://open-design.ai/pricing/?utm_source=github&utm_medium=referral&utm_campaign=seedance_26_launch&utm_content=readme_opentv_multimodal_plans_tr)
+- 💻 **Yerel Öncelikli ve Sınırsız Eşzamanlılık.** Düz yerel klasörler + Electron masaüstü uygulaması. **BYOK (kendi anahtarınızı getirin) ile hiç oturum açmadan** çalıştırın (`631+` model) ya da öncü LLM’lere ve çok modlu modellere tek yerden erişmek için **[OpenDesign Go](https://go.open-design.ai/?utm_source=github&utm_medium=referral&utm_campaign=opentv&utm_content=readme_tr)** ile oturum açın.
+- 🎥 **[Seedance 2.6 OpenTV’de yayında · Masaüstünde %85,7’ye varan indirim](https://open-design.ai/pricing/?utm_source=github&utm_medium=referral&utm_campaign=seedance_26_launch&utm_content=readme_opentv_multimodal_tr)** — Aylık ve yıllık Pro, Max ve Ultra planlarında Seedance 2.6’yı 7 gün boyunca yarı fiyatına kullanabilirsiniz. OpenTV’nin yıllık Ultra planında (ilk yıl ayda 200 $) çok modlu kredilerinizin tamamını kampanya süresince kullanırsanız 720p video maliyeti resmî fiyata göre %85,7’ye varan oranda düşebilir. [Web teklifleri · Yıllık planlarda %60’a varan indirim · Go ile DeepSeek ilk ay 8 $](https://open-design.ai/pricing/?utm_source=github&utm_medium=referral&utm_campaign=seedance_26_launch&utm_content=readme_opentv_multimodal_plans_tr)
 
 <a id="workspace"></a>
 
@@ -94,7 +94,7 @@
 
 ### 1. Masaüstü Uygulamasını Başlatın (macOS, Windows ve Linux)
 
-Paketle gelen yerel motoru, sistemin kendi klasör seçicisini ve yerel CLI ajanlarının otomatik bulunmasını içerir.
+Uygulama, yerel motoruyla birlikte gelir, sistemin kendi klasör seçicisini kullanır ve bilgisayarınızdaki CLI ajanlarını otomatik olarak bulur.
 
 **En son kararlı sürümü indirin**
 
@@ -112,7 +112,7 @@ cd desktop && npm install && npm run dev
 
 ### 2. 22 Yerel Kodlama Ajanını Tek Komutla Bağlayın (BYOA)
 
-Ajan ortamınızı yapılandırır, yerleşik Skill’leri kurar ve MCP el sıkışmasını doğrular ([`install.md`](install.md) dosyasına veya Studio içindeki `/mcp-hub` sayfasına bakın):
+Ajan ortamınızı yapılandırır, yerleşik Skill’leri kurar ve MCP bağlantısını (handshake) doğrular ([`install.md`](install.md) dosyasına veya Studio içindeki `/mcp-hub` sayfasına bakın):
 
 ```sh
 npm run setup -- --host codex   # diğerleri: claude | agy | cursor | opencode | workbuddy | deepseek
@@ -122,24 +122,24 @@ npm run mcp:check
 Ardından ajanınıza doğrudan yazın:
 
 ```text
-OpenTV MCP araçlarını ve opentv://skills/short-drama kaynağını kullanarak karakter ve stil tutarlılığı kilitli, 9:16 siberpunk bir gizem kısa dizisi oluştur; çekimleri MiniMax H3 ve HappyWan ile üret, seslendirmeyi Gemini TTS ile yap ve FFmpeg ile gömülü SRT altyazılı final.mp4 dosyasını birleştir.
+OpenTV MCP araçlarını ve opentv://skills/short-drama kaynağını kullanarak karakter ve stil tutarlılığı kilitli, 9:16 siberpunk bir gizem kısa dizisi oluştur; çekimleri MiniMax H3 ve HappyWan ile üret, seslendirmeyi Gemini TTS ile yap ve FFmpeg ile gömülü SRT altyazılı final.mp4 olarak birleştir.
 ```
 
 ### 3. Yerleşik Prodüksiyon Skill’leri
 
 [`skills/`](skills/) klasöründedir ve 5 MCP kaynağı olarak sunulur (ayrıca canlı tuval durumu: `opentv://project/current/canvas`):
-- **`opentv-director`** (`opentv://skills/director`): Sonsuz tuval DAG’leri, varlık kilitleri ve çoklu deneme (take) yönetimi.
-- **`opentv-short-drama`** (`opentv://skills/short-drama`): `9:16` dikey kanca temposu ve 1/10 maliyetli model yönlendirme.
+- **`opentv-director`** (`opentv://skills/director`): Sonsuz tuval DAG’leri, öğe (karakter, mekân, aksesuar) kilitleri ve çoklu deneme (take) yönetimi.
+- **`opentv-short-drama`** (`opentv://skills/short-drama`): İzleyiciyi ilk anda yakalayan `9:16` dikey anlatım temposu ve 1/10 maliyetli model yönlendirme.
 - **`opentv-drama-adaptation`** (`opentv://skills/drama-adaptation`): Bir kısa dizi için sahne dökümü, senaryo yazımı ve yönetmenlik adımlarını izler.
 - **`opentv-comic-drama`** (`opentv://skills/comic-drama`): Romandan storyboard panellerine, karakter sayfaları ve animasyonlu sentez.
-- **`opentv-3d-sculta`** (`opentv://skills/sculta-3d`): Anahtar karelere ve videoya bağlanan, GPU gerektirmeyen, tamamen Rust ile yazılmış **Sculta** 3D beyaz kutu sahne yerleşimi.
+- **`opentv-3d-sculta`** (`opentv://skills/sculta-3d`): Anahtar karelere ve videoya bağlanan, GPU gerektirmeyen, tamamen Rust ile yazılmış **Sculta** ile kaba modellerle (white-box) 3D sahne yerleşimi.
 
 ### 4. Web Studio’yu Kaynak Koddan Çalıştırın (Tarayıcı Modu)
 
 ```sh
 git clone https://github.com/nexu-io/opentv.git
 cd opentv && npm install
-cp .env.example .env.local   # ATLASCLOUD_API_KEY ekleyin (veya Ayarlar’dan OpenDesign Go’ya giriş yapın)
+cp .env.example .env.local   # ATLASCLOUD_API_KEY ekleyin (veya Settings bölümünden OpenDesign Go’ya giriş yapın)
 npm run build && npm start   # http://127.0.0.1:41730 adresini açın (anında yenileme için `npm run dev`)
 ```
 
@@ -232,7 +232,7 @@ OpenTV; **uyarlamaya hazır 210+ video şablonu** (kısa diziler, hareketli çiz
 
 ### 1. Kapalı SaaS Stüdyolarıyla Karşılaştırma (LibTV / Higgsfield / OpenArt)
 
-| Boyut | Kapalı SaaS Stüdyoları | OpenTV |
+| Özellik | Kapalı SaaS Stüdyoları | OpenTV |
 | --- | --- | --- |
 | **Ajan Mimarisi** | Kapalı, yerleşik asistan | **Yerleşik BYOA + 50 Arayüzsüz MCP Aracı** (GPT-6.3 Astra / Codex / Claude Code / DeepSeek DSH) |
 | **Eşzamanlılık** | Tek işlik bulut kuyrukları (`HTTP 429`) | **Sınırsız yerel zamanlama** + çok sağlayıcılı BYOK + SHA-256 iyimser kilitler |
@@ -245,7 +245,7 @@ OpenTV; **uyarlamaya hazır 210+ video şablonu** (kısa diziler, hareketli çiz
 
 ```text
 # 1. 9:16 dikey gizem kısa dizisi (kilitli oyuncular + SRT)
-9:16 siberpunk bir dedektif dizisi için opentv_create_project ve opentv_extract_entities araçlarını kullan. Karakteri ve stili kilitle, anahtar kareleri nano-banana-3 ile üret, 5 saniyelik çekimleri minimax/h3-developer ve happywan ile oluştur, seslendirmeyi gemini-2.5-flash-tts ile yap ve final.mp4 dosyasını SRT ile birleştir.
+9:16 siberpunk bir dedektif dizisi için opentv_create_project ve opentv_extract_entities araçlarını kullan. Karakteri ve stili kilitle, anahtar kareleri nano-banana-3 ile üret, 5 saniyelik çekimleri minimax/h3-developer ve happywan ile oluştur, seslendirmeyi gemini-2.5-flash-tts ile yap ve SRT altyazıyla final.mp4 olarak birleştir.
 ```
 
 ```text
@@ -278,7 +278,7 @@ assets/scripts/ klasörünü oku, karakterlere farklı sesler ver, panelleri gpt
 
 | Katman | 1/10 Maliyetli Ana Modeller | Amiral Gemisi ve Uzman Seçenekler |
 | --- | --- | --- |
-| **Senaryo, Yönetmen ve Görme** | `DeepSeek V4.1 Flash` (`$0.14/1M`), `MiMo V2.6` | `GPT-6.3 Astra` (kare okuma / 3D / altyazı), `Claude`, `Gemini` |
+| **Senaryo, Yönetmenlik ve Görüntü Anlama** | `DeepSeek V4.1 Flash` (`$0.14/1M`), `MiMo V2.6` | `GPT-6.3 Astra` (kare okuma / 3D / altyazı), `Claude`, `Gemini` |
 | **Anahtar Kareler ve Paneller** | `GPT Image 2.5 Flare` (`$0.003/img`), `Nano Banana 3` (`$0.017/img`) | `GPT Image 2.6`, `Seedream 5.5`, `FLUX`, `Image Upscaler` |
 | **Çekim Videosu ve Oyunculuk** | `MiniMax H3 Dev` (`$0.015/s`), `HappyWan` (`$0.045/s`) | `MAGI-2` (`$0.08/s`), `Kling 4.5`, `Seedance 2.5`, `Veo` |
 | **Dudak Senkronu, Uzatma ve Büyütme** | `VEED Lip-Sync` (`$0.013`), `Video Upscaler` (`$0.018`) | `Sync Lip-Sync v3`, `H3 Ref2V`, `HappyWan Extend` |
@@ -290,13 +290,13 @@ assets/scripts/ klasörünü oku, karakterlere farklı sesler ver, panelleri gpt
 | --- | --- | --- | --- |
 | **Küresel Bulut Amiral Gemileri** (ref.) | Artlist / Runway | `~$0.37 – $0.50/s` | `$25 – $50+` |
 | **Kapalı Tuval Stüdyoları** (ref.) | Higgsfield / OpenArt / LibTV | `~$0.12 – $0.265/s` | `$15 – $25+` |
-| **Amiral Gemisi API Tabanı** | `bytedance/seedance-2.5` | `$0.125/s` | `~$8.50` |
+| **Amiral Gemisi API Referansı** | `bytedance/seedance-2.5` | `$0.125/s` | `~$8.50` |
 | **OpenTV Standart Karışım** | `happywan` · `magi-2` | **`$0.045 – $0.080/s`** | **`~$3.00 – $5.10`** |
 | **OpenTV 1/10 Maliyetli Karışım** | `minimax/h3-developer` · `nano-banana-3` | **`$0.015/s` · `$0.017/img`** | **`~$1.50 – $3.50`** |
 | **OpenTV Yerel H3** (Yol Haritası) | Masaüstünde tek tıkla yerel MiniMax H3 | **`$0/s`** | **`$0`** çıkarım |
 
 <details>
-<summary><strong>Seçilmiş 52 modeli ve takma adı genişlet (<code>shared/model-presets.ts</code>)</strong></summary>
+<summary><strong>Seçilmiş 52 modeli ve kısa adı göster (<code>shared/model-presets.ts</code>)</strong></summary>
 
 | Tür | Model kimliği | Ücret | En uygun kullanım |
 | --- | --- | --- | --- |
@@ -314,9 +314,9 @@ assets/scripts/ klasörünü oku, karakterlere farklı sesler ver, panelleri gpt
 
 > OpenTV yazılım aboneliği ücreti almaz. **Settings → Providers** altında kendi anahtarlarınızı ekleyin (AtlasCloud, Fal, WaveSpeed, ImagineArt, OpenRouter, OpenAI uyumlu) veya **[OpenDesign Go](https://go.open-design.ai/?utm_source=github&utm_medium=referral&utm_campaign=opentv&utm_content=readme_tr)** hesabınızla oturum açın.
 
-**OpenAI uyumlu video** için uç noktanın API temel URL’sini (gerekiyorsa `/v1` dahil) ve anahtarını girin, ardından model listesini yenileyin. Bir video düğümünde model seçin. Uç nokta `GET /models` yanıtında `type: "video"` veya `modality: "video"` bildirmelidir; dilerseniz açık bir model geçersiz kılması da verebilirsiniz. OpenTV `POST /videos` isteğini gönderir, `GET /videos/{id}` ile durumu sorgular ve MP4’ü `GET /videos/{id}/content` adresinden indirir.
+**OpenAI uyumlu video** için uç noktanın API temel URL’sini (gerekiyorsa `/v1` dahil) ve anahtarını girin, ardından model listesini yenileyin. Bir video düğümünde model seçin. Uç nokta `GET /models` yanıtında `type: "video"` veya `modality: "video"` bildirmelidir; bildirmiyorsa model türünü kendiniz de belirtebilirsiniz. OpenTV `POST /videos` isteğini gönderir, `GET /videos/{id}` ile durumu sorgular ve MP4’ü `GET /videos/{id}/content` adresinden indirir.
 
-Tek başına bir kimlik, modelin seçicide gruplanmasına yardımcı olabilir ama Videos API desteğini kanıtlamaz. Ayarlarda model türü seçici yoktur. Türü geçersiz kılmak için `POST /api/providers` adresine gönderilen sağlayıcı yapılandırmasına `customModels` ekleyin. Sunucunun döndürdüğü kimliği aynen kullanın, `modality` değerini `"video"` yapın ve varsa mevcut özel kayıtları koruyun. Aşağıda sağlayıcı yükünden örnek bir parça var:
+Model kimliği, modelin seçim listesinde gruplanmasına yardımcı olabilir ama Videos API’yi desteklediğini tek başına göstermez. Settings bölümünde model türü seçeneği yoktur. Model türünü kendiniz belirlemek için `POST /api/providers` adresine gönderilen sağlayıcı yapılandırmasına `customModels` ekleyin. Sunucunun döndürdüğü kimliği aynen kullanın, `modality` değerini `"video"` yapın ve varsa mevcut özel kayıtları koruyun. Aşağıda, gönderilen sağlayıcı yapılandırmasından örnek bir parça var:
 
 ```json
 {
@@ -335,22 +335,22 @@ Tek başına bir kimlik, modelin seçicide gruplanmasına yardımcı olabilir am
 
 Model `capabilities.first_frame` veya `capabilities.input_reference` bildiriyorsa **First Frame** seçeneğini kullanın ve tek bir ilk kare bağlayın. OpenTV bunu `input_reference` olarak gönderir. `reference_images`, pozitif bir `max_reference_images` ya da `reference-to-video` modu bildiren modellerde klibi sıralı görsellerle yönlendirmek için **Reference** seçin. Yalnızca genel bir `max_input_images` sınırı bu modu etkinleştirmez. Bu mod isteğe bağlı `reference_images` uzantısını kullanır. Her yerel JPEG, PNG veya WebP ayrı bir multipart alanı olarak gönderilir.
 
-**Video Edit** için ağ geçidinin `type: "video-to-video"` bildirmesi veya bir video modelinin `supported_modes` alanında (ya da elle verdiğiniz `supportedModes` geçersiz kılmasında) `"video-to-video"` bulunması gerekir. En fazla 256 MiB boyutunda bir yerel MP4 bağlayın. Düğümde mod seçili değilse OpenTV, yalnızca düzenleme yapan bir modelde veya düzenleme desteği bildiren ve kaynak videosu olan bir modelde **Video Edit** seçer. Açıkça seçilen mod önceliklidir. Yalnızca model adı düzenleme yolunu seçemez. Düzenleme beklerken klibi değiştirirseniz özgün siparişi kontrol edebilir veya yeni bir siparişi onaylayabilirsiniz. Her ikisi de ücretlendirilebilir. OpenTV `model`, `prompt` ve `video` olarak kaynak dosyayı `POST /videos/edits` adresine gönderir. Süreyi ve boyutları kaynak belirler. Durum sorgulama ve indirme, üretimle aynı yolları kullanır.
+**Video Edit** için ağ geçidinin `type: "video-to-video"` bildirmesi veya bir video modelinin `supported_modes` alanında (ya da elle girdiğiniz `supportedModes` ayarında) `"video-to-video"` bulunması gerekir. En fazla 256 MiB boyutunda bir yerel MP4 bağlayın. Düğümde mod seçili değilse OpenTV, yalnızca düzenleme yapan bir modelde veya düzenleme desteği bildiren ve kaynak videosu olan bir modelde **Video Edit** seçer. Açıkça seçilen mod önceliklidir. Model adı, düzenleme yolunun seçilmesi için tek başına yeterli değildir. Düzenleme beklerken klibi değiştirirseniz özgün siparişi kontrol edebilir veya tek bir yeni siparişi onaylayabilirsiniz. Her iki sipariş için de ücret alınabilir. OpenTV `model`, `prompt` ve `video` olarak kaynak dosyayı `POST /videos/edits` adresine gönderir. Süreyi ve boyutları kaynak belirler. Durum sorgulama ve indirme, üretimle aynı yolları kullanır.
 
-Stil görsellerini doğrudan düzenleme düğümüne bağlayın. OpenAI uyumlu video düzenlemelerinde tutarlılık kilitleri yalnızca istem metnine katkı sağlar. OpenDesign hesabı ve AtlasCloud düzenlemeleri mevcut karakter referanslarını korur. Stil görselleri, ağ geçidinde `capabilities.edit_reference_images: true` uzantısını gerektirir. OpenTV bunları sırayla, yinelenen `reference_images` alanları olarak ve `max_input_images` sınırına kadar (varsayılan bir) gönderir. Yalnızca üretim için görsel kabul eden bir ağ geçidi, düzenlemelerde stil görseli alamaz. Doğrudan Ark bağlantısı (Native Ark), barındırılan bir kaynak URL’si veya sağlayıcı varlık kimliği ister; bu nedenle orada yerel MP4 düzenlemesi kullanılamaz.
+Stil görsellerini doğrudan düzenleme düğümüne bağlayın. OpenAI uyumlu video düzenlemelerinde tutarlılık kilitleri yalnızca istem metnine katkı sağlar. OpenDesign hesabı ve AtlasCloud düzenlemeleri mevcut karakter referanslarını kullanmaya devam eder. Stil görselleri, ağ geçidinde `capabilities.edit_reference_images: true` uzantısını gerektirir. OpenTV bunları sırayla, yinelenen `reference_images` alanları olarak ve `max_input_images` sınırına kadar (varsayılan değer 1) gönderir. Yalnızca üretim için görsel kabul eden bir ağ geçidi, düzenlemelerde stil görseli alamaz. Doğrudan Ark bağlantısı (Native Ark), barındırılan bir kaynak URL’si veya sağlayıcı varlık kimliği ister; bu nedenle orada yerel MP4 düzenlemesi kullanılamaz.
 
-Açıkça verilen `capabilities.protocol` kanalla eşleşmelidir. Genel sözleşme için `openai-videos` kullanın. Aktarıcılardaki Seedance ve Agnes kimliklerinin etkinleşmesi için bu açık bildirim gerekir. Doğrudan Ark bağlantısı, Seedance kimlikleriyle `ark-video` kullanır. Resmî Agnes sunucuları `agnes-video` kullanır ve `/agnesapi` adresini `video_id` ile sorgular. Bu protokoller hiçbir zaman birbirinin yerine geçmez. Aynı kanal metin veya görselleri anahtarsız sunsa bile video için anahtar gerekir.
+Açıkça verilen `capabilities.protocol` kanalla eşleşmelidir. Genel OpenAI uyumlu video arayüzü için `openai-videos` kullanın. Aracı (relay) sunuculardaki Seedance ve Agnes kimliklerinin etkinleşmesi için bunu açıkça belirtmeniz gerekir. Doğrudan Ark bağlantısı, Seedance kimlikleriyle `ark-video` kullanır. Resmî Agnes sunucuları `agnes-video` kullanır ve `/agnesapi` adresini `video_id` ile sorgular. Bu protokoller hiçbir zaman birbirinin yerine geçmez. Aynı kanal metin veya görselleri anahtarsız sunsa bile video için anahtar gerekir.
 
-[Runway](https://docs.dev.runwayml.com/api) üzerinde **ilk ve son kareler** için `https://api.dev.runwayml.com/v1` adresini ve Runway anahtarınızı kullanın. Yukarıdaki özel model geçersiz kılmasıyla `veo3.1` veya `veo3.1_fast` ekleyin: `modality: "video"`, `supportedModes: ["first-last-frame"]` ve `categories: ["FIRST-LAST-FRAME"]`. İlk ve son kare bağlantı noktalarını açıkça bağlayın; 4, 6 veya 8 saniye, 720p veya 1080p ve 16:9 veya 9:16 seçin. OpenTV iki görseli `POST /image_to_video` isteğinde sıralı `promptImage` konumları olarak Runway’e gönderir, sessiz video ister ve `GET /tasks/{id}` ile durumu sorgular. Kodlanmış her yerel kare 5 MiB’lik bir data URI’ye sığmalıdır. Runway hesabınızı ücretlendirebilir. Genel `/videos` uç noktaları iki referansı kare çifti olarak kullanamaz.
+[Runway](https://docs.dev.runwayml.com/api) ile **ilk ve son kareden** video üretmek için API adresi olarak `https://api.dev.runwayml.com/v1` girin ve Runway anahtarınızı ekleyin. Ardından yukarıda anlatılan `customModels` ayarıyla `veo3.1` veya `veo3.1_fast` modelini şu değerlerle tanımlayın: `modality: "video"`, `supportedModes: ["first-last-frame"]` ve `categories: ["FIRST-LAST-FRAME"]`. Video düğümünde ilk ve son kareyi kendi girişlerine ayrı ayrı bağlayın. Süreyi 4, 6 veya 8 saniye, çözünürlüğü 720p veya 1080p, en boy oranını 16:9 veya 9:16 olarak seçin. OpenTV iki görseli `POST /image_to_video` isteğindeki `promptImage` alanında sırasıyla ilk ve son kare olarak gönderir, videoyu sessiz ister ve işin durumunu `GET /tasks/{id}` ile takip eder. Bilgisayarınızdan eklediğiniz her kare, kodlanmış haliyle 5 MiB’lik data URI sınırını aşmamalıdır. Bu işlem için Runway hesabınızdan ücret alınabilir. Genel `/videos` uç noktaları, iki referans görselini ilk ve son kare olarak kullanamaz.
 
-Çalışan bir sunucuda aynı uç nokta, hesap, idempotency anahtarı ve yükle yapılan yeniden denemeler, kabul edilmiş iş kimliğini tekrar kullanır. Gönderim, kimlik gelmeden kesildiyse yeni iş oluşturmadan önce sağlayıcıdaki siparişleri kontrol edin. Geçici durum sorgusu hatalarında aynı kabul edilmiş iş yeniden sorgulanır. Sunucu otomatik olarak yeniden gönderim yapmaz veya sağlayıcı değiştirmez. Saklanan anahtar sayısı 10.000’e ulaştığında, mevcut makbuzları ve sonuçlanmamış gönderimleri korumak için yeni anahtarlı siparişler engellenir.
+Çalışan bir sunucuda aynı uç nokta, hesap, idempotency anahtarı ve istek içeriğiyle yapılan yeniden denemeler, daha önce kabul edilen işin kimliğini kullanır. Gönderim, kimlik gelmeden kesildiyse yeni iş oluşturmadan önce sağlayıcıdaki siparişleri kontrol edin. Geçici durum sorgusu hatalarında aynı kabul edilmiş iş yeniden sorgulanır. Sunucu otomatik olarak yeniden gönderim yapmaz veya sağlayıcı değiştirmez. Saklanan anahtar sayısı 10.000’e ulaştığında, mevcut kayıtları ve sonuçlanmamış gönderimleri korumak için anahtar içeren yeni siparişler engellenir.
 
 **Agnes ile metinden videoya** üretim için, anahtarınıza uygun temel URL ile OpenAI uyumlu bir sağlayıcı ekleyin
 ([Çin](https://agnes-ai.cn/zh-Hans/docs/agnes-video-25) `https://api.agnes-ai.cn/v1` veya
 [uluslararası](https://agnes-ai.com/en/docs/agnes-video-25) `https://apihub.agnes-ai.com/v1`).
 Modelleri kaydedip eşitleyin, ardından bir video düğümünde kullanılabilir olan `agnes-video-2.5`, `agnes-video-2.5-flash` veya
 `agnes-video-3.0-preview` modelini seçin. Flash 720p kullanır. Preview için 1080p, 16:9 ve
-5 saniye kullanın. Yerel kareler ve referanslar desteklenmez. Üretim, sağlayıcı tarafından ücretlendirilebilir.
+5 saniye kullanın. Yerel kareler ve referanslar desteklenmez. Sağlayıcı, üretim için ücret alabilir.
 
 ### 3. Otomatik Prodüksiyon Döngüsü
 
@@ -358,7 +358,7 @@ Modelleri kaydedip eşitleyin, ardından bir video düğümünde kullanılabilir
 2. **Tutarlılık Kilitleri**: Kilitli görsel özellikleri ve referans kareleri sonraki her görsele ve `Ref2V` çekimine aktarın.
 3. **A/B Dalları ve Deneme Geçmişi**: Her çekimde modelleri paralel karşılaştırın, denemeler arasında geçiş yapın veya etkin işleri temiz biçimde iptal edin.
 4. **Storyboard ve Çok Kanallı Zaman Çizelgesi**: Çekimleri sırayla inceleyin, replikleri ve sesleri yerinde düzenleyin, TTS ile BGM/SFX’i hizalayın.
-5. **Belirlenimci Yerel FFmpeg Son İşlemi**: `9:16` / `16:9` `1080p` çıktıyı normalize edin, sesi karıştırın ve SRT’yi videoya ekleyin.
+5. **Her Seferinde Aynı Sonucu Veren Yerel FFmpeg Son İşlemi**: `9:16` / `16:9` `1080p` çıktıyı normalize edin, sesi karıştırın ve SRT’yi videoya ekleyin.
 
 <a id="publish-monetize"></a> <a id="roadmap"></a>
 
@@ -372,10 +372,10 @@ Senaryoyu ve storyboard’u bir kez hazırlayın; ilk **100 bin dolarlık hit di
 | --- | --- | --- |
 | **🇺🇸 Amerika Birleşik Devletleri (1 Numaralı IAP Pazarı)** | **ReelShort**, **DramaBox**, **PineDrama** | **Dünyanın 1 Numaralı IAP Gelir Pazarı**: yüksek LTV’li izleyiciler için tek tıkla İngilizce dublaj ve SRT |
 | **🇬🇧🇨🇦🇦🇺🇪🇺 Birleşik Krallık, Kanada, Avustralya ve Avrupa** | **ReelShort**, **DramaBox**, **FlickReels** | **Çok Dilli Arbitraj**: yeniden çekim maliyeti olmadan tek DAG’i EN/FR/DE/ES dublaj ve dudak senkronu için yeniden kullanın |
-| **🇨🇳 Çin Anakarası** | **Hongguo (红果短剧)**, **Douyin**, **Kuaishou**, **Xiaohongshu**, **Bilibili** | **Reklam Geliri Paylaşımı ve Ücretli Bölümler**: 9:16 viral diziler ve seri hareketli çizgi romanlar |
+| **🇨🇳 Çin Anakarası** | **Hongguo (红果短剧)**, **Douyin**, **Kuaishou**, **Xiaohongshu**, **Bilibili** | **Reklam Geliri Paylaşımı ve Ücretli Bölümler**: 9:16 viral diziler ve bölüm bölüm yayınlanan hareketli çizgi romanlar |
 | **🇯🇵🇰🇷 Japonya ve Güney Kore** | **NetShort**, **DramaBox**, **DramaWave**, **BUMP**, **Million**, **Vigloo** | **Yüksek ARPU’lu Abonelik Pazarları**: yerelleştirilmiş anime/çizgi roman dizileri ve dikey gerilimler |
-| **🇮🇩🇮🇳 Güneydoğu Asya ve Hindistan** | **Melolo**, **PineDrama**, **FreeReels**, **Story TV**, **QuickTV**, **Kuku TV** | **Hızlı Büyüyen Ölçek**: gelişen pazarlara hızla ulaşmak için 1/10 maliyetle toplu yerelleştirme |
-| **🌍 Küresel Sosyal Medya ve Reklam** | **Instagram Reels**, **TikTok**, **YouTube Shorts**, **Meta / AppLovin** | **Performans Reklamı ve UA Geliri**: 3 saniyelik kancalı UGC reklamları + **OpenTV × OpenGame** oynanabilir reklam döngüleri |
+| **🇮🇩🇮🇳 Güneydoğu Asya ve Hindistan** | **Melolo**, **PineDrama**, **FreeReels**, **Story TV**, **QuickTV**, **Kuku TV** | **Hızla Büyüyen Pazarlar**: gelişen pazarlara hızla ulaşmak için 1/10 maliyetle toplu yerelleştirme |
+| **🌍 Küresel Sosyal Medya ve Reklam** | **Instagram Reels**, **TikTok**, **YouTube Shorts**, **Meta / AppLovin** | **Performans Reklamı ve Kullanıcı Kazanımı (UA) Geliri**: izleyiciyi ilk 3 saniyede yakalayan UGC reklamları + **OpenTV × OpenGame** oynanabilir reklam döngüleri |
 
 ### Bugün Hazır Olanlar ve Yol Haritası
 
@@ -396,7 +396,7 @@ Senaryoyu ve storyboard’u bir kez hazırlayın; ilk **100 bin dolarlık hit di
 
 ### Yerel Ajanınızı Bağlayın (QR Yok · Özel `/mcp-hub`)
 
-Yönetilen Stdio (`~/.opentv/run-mcp.mjs`) veya Streamable HTTP (`http://127.0.0.1:41730/mcp`) üzerinden tam arayüzsüz denetim sunar: OAuth QR kodu yok, doğrudan yerel varlık içe aktarma, sınırsız yerel çalıştırma, SHA-256 iyimser kilitleme ve 1200 saniyelik render zaman aşımı. `npm run setup -- --host <agent>` komutunu çalıştırın veya `/mcp-hub` sayfasını açın:
+Yönetilen Stdio (`~/.opentv/run-mcp.mjs`) veya Streamable HTTP (`http://127.0.0.1:41730/mcp`) üzerinden tam arayüzsüz denetim sunar: OAuth QR kodu yok, yerel dosyaları doğrudan içe aktarma, sınırsız yerel çalıştırma, SHA-256 iyimser kilitleme ve 1200 saniyelik render zaman aşımı. `npm run setup -- --host <agent>` komutunu çalıştırın veya `/mcp-hub` sayfasını açın:
 
 <p>
   <a href="#codex-setup"><img src="docs/assets/readme/agents/codex-badge.svg" width="138" height="32" alt="Codex CLI" /></a>&nbsp;&nbsp;
@@ -452,7 +452,7 @@ Yönetilen Stdio (`~/.opentv/run-mcp.mjs`) veya Streamable HTTP (`http://127.0.0
 ### 50 Arayüzsüz MCP Aracı
 
 - **İş akışı API değişikliği.** `opentv_run_workflow` ve `POST /api/projects/:id/canvases/:cid/run` için ya boş olmayan ve yinelenmeyen `nodeIds` ya da açıkça `all: true` gönderin. Eksik, belirsiz veya boş kapsamlar reddedilir. Bir ajan çalıştırmasının sonucu bilinmiyorsa Studio’da elle yeniden üretmeden önce işi ve sağlayıcıyı kontrol edin.
-- Studio’da konuyu belirtmek için düğümleri seçin. Turu sınırlamak için çalıştırma kapsamını ve medya kaynağını açıkça belirleyin. Studio oturumunda sonuç kısmi gelirse, `readMore.tool` ile belirtilen aracı dönen çağrı kimliği ve ofsetle kullanın. Bağımsız MCP istemcileri, çalıştırma çağrılarında `requiredProviderId` ile medya kaynağını sabitleyebilir.
+- Studio’da konuyu belirtmek için düğümleri seçin. Ajanın o turda yapacaklarını sınırlamak için çalıştırma kapsamını ve medya kaynağını açıkça belirleyin. Studio oturumunda sonuç kısmi gelirse, `readMore.tool` ile belirtilen aracı dönen çağrı kimliği ve ofsetle kullanın. Bağımsız MCP istemcileri, çalıştırma çağrılarında `requiredProviderId` ile medya kaynağını sabitleyebilir.
 
 | Grup | Araçlar | Amaç |
 | --- | --- | --- |
@@ -461,7 +461,7 @@ Yönetilen Stdio (`~/.opentv/run-mcp.mjs`) veya Streamable HTTP (`http://127.0.0
 | **Etkileşimli Film-Oyun (8)** | `opentv_interactive_list`, `opentv_interactive_get`, `opentv_interactive_create`, `opentv_interactive_import_canvas`, `opentv_interactive_save`, `opentv_interactive_validate`, `opentv_interactive_simulate`, `opentv_interactive_export` | Etkileşimli film-oyun hikâyelerini yazar, doğrular, simüle eder ve dışa aktarır |
 | **Projeler ve Tanılama (7)** | `opentv_doctor`, `opentv_list_projects`, `opentv_create_project`, `opentv_open_project`, `opentv_open_preview`, `opentv_list_canvases`, `opentv_create_canvas` | FFmpeg/sağlayıcı tanılama, projeler, önizlemeler ve tuval sekmeleri |
 | **Tuval Grafiği (8)** | `opentv_get_canvas`, `opentv_get_node`, `opentv_add_node`, `opentv_update_node`, `opentv_delete_node`, `opentv_connect_nodes`, `opentv_disconnect_nodes`, `opentv_batch_build_workflow` | Düğüm CRUD işlemleri, deneme değiştirme, atomik toplu DAG kurulumu ve kilitler |
-| **Varlıklar ve Kalite Kontrol (4)** | `opentv_list_assets`, `opentv_import_asset`, `opentv_extract_entities`, `opentv_inspect_media` | Doğrudan dosya içe aktarma, varlık/ses çıkarma ve FFprobe ile kalite kontrol |
+| **Varlıklar ve Kalite Kontrol (4)** | `opentv_list_assets`, `opentv_import_asset`, `opentv_extract_entities`, `opentv_inspect_media` | Doğrudan dosya içe aktarma, öğe/ses çıkarma ve FFprobe ile kalite kontrol |
 | **Çalıştırma ve Modeller (7)** | `opentv_validate_canvas`, `opentv_run_node`, `opentv_run_workflow`, `opentv_get_job`, `opentv_list_jobs`, `opentv_cancel_job`, `opentv_list_models` | Ön doğrulama, tek çekim/DAG çalıştırma, eşzamansız işler ve 631+ model |
 | **3D Yerleşim ve Yerel H3 (4)** | `opentv_build_3d_sculta`, `opentv_render_3d_views`, `opentv_stage_update`, `opentv_local_h3_status` | Rust Sculta `.glb` setleri, çok açılı görünümler, `stage3d` kameraları ve yerel H3 GPU kontrolü |
 | **Son İşlem ve Şablonlar (4)** | `opentv_stitch_video`, `opentv_export_project`, `opentv_list_templates`, `opentv_instantiate_template` | FFmpeg ile birleştirme + SRT ekleme, `.opentv.zip` ve şablonlar |
@@ -479,7 +479,7 @@ Yönetilen Stdio (`~/.opentv/run-mcp.mjs`) veya Streamable HTTP (`http://127.0.0
 
 ## 🤝 OpenTV’yi Birlikte Geliştirelim
 
-Dizi ve reklam şablonları ([`server/projects/templates.ts`](server/projects/templates.ts)), zanaat Skill’leri ([`skills/`](skills/)), yerel GPU / BYOK bağdaştırıcıları ([`server/providers/`](server/providers/)) ve Feishu / Notion / 3D köprü eklentileri için katkılarınızı bekliyoruz.
+Dizi ve reklam şablonları ([`server/projects/templates.ts`](server/projects/templates.ts)), yapım Skill’leri ([`skills/`](skills/)), yerel GPU / BYOK bağdaştırıcıları ([`server/providers/`](server/providers/)) ve Feishu / Notion / 3D köprü eklentileri için katkılarınızı bekliyoruz.
 
 [Issue açın](https://github.com/nexu-io/opentv/issues) · [Discord](https://discord.com/invite/M7NnHS9gNa) · [@OpenDesignHQ](https://x.com/OpenDesignHQ) · [@OpenDesignDevs](https://x.com/OpenDesignDevs)
 

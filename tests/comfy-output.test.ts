@@ -1,13 +1,20 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ProviderService } from '../server/providers/store.ts';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { it, type TestContext } from 'node:test';
+import { it, beforeEach, type TestContext } from 'node:test';
+import { isolateLocalWorkflows } from './helpers/local-workflows.ts';
 import { generateLocalImage, generateLocalVideo } from '../server/providers/local-video.ts';
 import { localDiagnostics } from '../server/providers/local-diagnostics.ts';
+import { formatUserError } from '../web/src/utils/errorDisplay.ts';
+import { localMediaMessage } from '../web/src/i18n/local-media.ts';
+import { classifyTrackingError } from '../shared/tracking-config.ts';
+import { operationFailure } from '../server/workflows/http-jobs.ts';
+
+beforeEach(t => { if ('mock' in t) isolateLocalWorkflows(t); });
 
 const png = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
 const mp4 = Buffer.from('000000186674797069736f6d0000020069736f6d6d703431', 'hex');
@@ -87,6 +94,34 @@ it('isolates concurrent requests and retains matching outputs across preview and
   assert.equal(video.outputs[0].mimeType, 'video/mp4');
 });
 
+it('keeps saved images in batch order and falls back to previews only when no saved image succeeds', async t => {
+  const files: Candidate[] = [
+    ['small.png', png, 'image/png', 200, 'temp'],
+    ['first.png', png, 'image/png', 200, 'output'],
+    ['crop.png', png, 'image/png', 200, 'temp'],
+    ['second.png', png],
+  ];
+  const names = async (candidates: Candidate[]) => {
+    const result = await generateLocalImage(await workflow(t, candidates));
+    return result.outputs.map(o => new URL(o.sourceUrl!).searchParams.get('filename'));
+  };
+  assert.deepEqual(await names(files), ['first.png', 'second.png']);
+  assert.deepEqual(await names([files[0], files[2]]), ['small.png', 'crop.png']);
+  assert.deepEqual(await names([files[0], ['missing.png', png, 'image/png', 404]]), ['small.png']);
+});
+
+it('never downloads a ComfyUI input as the result of an image edit', async t => {
+  const input: Candidate = ['reference.png', png, 'image/png', 200, 'input'];
+  const preview: Candidate = ['preview.png', png, 'image/png', 200, 'temp'];
+  let downloads = 0;
+  const view = () => { downloads++; };
+  await assert.rejects(generateLocalImage(await workflow(t, [input], view)), { code: 'LOCAL_OUTPUT_INVALID' });
+  assert.equal(downloads, 0);
+  const result = await generateLocalImage(await workflow(t, [input, preview], view));
+  assert.equal(downloads, 1);
+  assert.equal(new URL(result.outputs[0].sourceUrl!).searchParams.get('filename'), 'preview.png');
+});
+
 it('preserves legacy image and video formats without specific MIME headers', async t => {
   const formats = [
     ['a.jpg', 'image/jpeg'], ['b.jpeg', 'image/jpeg'], ['c.webp', 'image/webp'], ['d.gif', 'image/gif'],
@@ -147,6 +182,37 @@ it('retains valid media before and after an expired preview but reports download
     assert.deepEqual(video.outputs.map(o => o.buffer), [mp4]);
   }
   await assert.rejects(generateLocalVideo(await workflow(t, [expired])), /HTTP 404/);
+});
+
+it('keeps the previous clip when a ComfyUI video download returns an error document', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'comfy-video-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const saveToPath = join(dir, 'take.mp4');
+  await writeFile(saveToPath, mp4);
+  const files: Candidate[] = [
+    ['clip.mp4', Buffer.from('<html>private-detail</html>'), 'application/octet-stream'],
+    ['other.mp4', Buffer.from('{"error":"private-detail"}'), 'video/mp4'],
+  ];
+  const { baseUrl, notes } = await workflow(t, files);
+  const service = new ProviderService(join(dir, 'config.json'));
+  const id = 'local-minimax-h3';
+  await service.upsertProvider({ id, kind: 'local-video', name: 'Test', enabled: true, baseUrl, notes });
+  await assert.rejects(service.generateVideo({
+    model: 'local-h3', prompt: 'blue', providerId: id, requiredProviderId: id, saveToPath,
+  }), { code: 'LOCAL_OUTPUT_INVALID' });
+  assert.deepEqual(await readFile(saveToPath), mp4);
+  files[1][1] = mp4;
+  const result = await generateLocalVideo({ baseUrl, notes, model: 'local-h3', prompt: 'blue' });
+  assert.deepEqual(result.outputs.map(o => o.buffer), [mp4]);
+});
+
+it('keeps a usable FreeVideo preview when the saved clip contains a JSON error', async t => {
+  const opts = await workflow(t, [
+    ['clip.mp4', Buffer.from('{"error":"private-detail"}')],
+    ['preview.mp4', mp4, 'video/mp4', 200, 'temp'],
+  ]);
+  const result = await generateLocalVideo({ ...opts, notes: 'engine=freevideo' });
+  assert.deepEqual(result.outputs.map(o => o.buffer), [mp4]);
 });
 
 it('downloads a ComfyUI file once when videos and gifs both reference it', async t => {
@@ -317,18 +383,142 @@ it('keeps polling after a transient history failure without resubmitting the pro
   assert.equal(polls, 4);
 });
 
+for (const [engine, generate] of [['comfyui', generateLocalVideo], ['freevideo', generateLocalImage]] as const) {
+  it(engine + ' reports the failing node without copying inputs or tracebacks into the canvas error', async t => {
+    const calls: string[] = [];
+    t.mock.method(globalThis, 'fetch', async (url: string) => {
+      const path = new URL(url).pathname;
+      calls.push(path);
+      if (path === '/object_info') return Response.json({});
+      // ComfyUI can accept a prompt even when another output failed validation.
+      if (path === '/prompt') return Response.json({ prompt_id: 'private-job', node_errors: { 7: { errors: [] } } });
+      assert.equal(path, '/history/private-job');
+      return Response.json({ 'private-job': {
+        status: { status_str: 'error', messages: [
+          ['execution_start', { prompt_id: 'private-job' }],
+          ['execution_error', {
+            node_id: '402', exception_message: 'private-exception', traceback: ['private-trace'],
+            current_inputs: { text: ['private-prompt API key is missing'] },
+          }],
+        ] },
+        outputs: { 2: { images: [{ filename: 'partial.png' }] } },
+      } });
+    });
+    await assert.rejects(generate({ notes: 'engine=' + engine, model: 'local-h3', prompt: 'blue' }), error => {
+      assert.ok(error instanceof Error);
+      assert.doesNotMatch(error.message, /private-|API key/i);
+      assert.match(error.message, /^#402 · Local generation failed/);
+      assert.equal(classifyTrackingError(error), 'runtime');
+      assert.equal(operationFailure(error), undefined);
+      assert.equal(localDiagnostics(engine, error, true).local_failure_source, 'backend_response');
+      const messages = new Set<string>();
+      for (const locale of ['en-US', 'zh-CN', 'ja-JP', 'ko-KR'] as const) {
+        const displayed = formatUserError(error.message, locale, { context: 'node' });
+        assert.equal(displayed, localMediaMessage(error.message, locale));
+        assert.match(displayed, /^#402 · /);
+        messages.add(displayed);
+      }
+      assert.equal(messages.size, 4);
+      return true;
+    });
+    assert.deepEqual(calls.filter(path => path !== '/object_info'), ['/prompt', '/history/private-job']);
+  });
+}
+
+for (const [status, body, prefix] of [
+  [400, { error: { type: 'prompt_outputs_failed_validation', details: 'private-input API key is missing' },
+    node_errors: { 42: { errors: [{ extra_info: { received_value: 'private-input' } }] } } }, '#42 · '],
+  [400, { error: { type: 'missing_node_type', extra_info: { node_id: '17' } }, node_errors: {} }, '#17 · '],
+  [422, { error: { message: 'private-input' }, node_errors: ['private-id'] }, 'HTTP 422'],
+  [422, { error: { extra_info: { node_id: '' } }, node_errors: { 402: {} } }, '#402 · '],
+  [400, { error: { extra_info: { node_id: 'private-id' } }, node_errors: { 'private-id': {}, '041': {} } }, '#041 · '],
+  [200, { node_errors: { 1429: {} } }, '#1429 · '],
+  [200, { error: { extra_info: { node_id: 0 } }, node_errors: { 401: {} } }, '#0 · '],
+  [200, { error: { message: 'private-text' }, node_errors: { 'private-id': {} } }, 'Local H3 rejected'],
+] as const) {
+  it(`reports rejected video prompts without echoing inputs (HTTP ${status}, ${prefix.trim()})`, async t => {
+    const calls: string[] = [];
+    t.mock.method(globalThis, 'fetch', async (url: string) => {
+      if (url.endsWith('/object_info')) return Response.json({});
+      calls.push(new URL(url).pathname);
+      return Response.json(body, { status });
+    });
+    await assert.rejects(generateLocalVideo({ notes: 'engine=comfyui', model: 'local-h3', prompt: 'test' }), error => {
+      assert.ok(error instanceof Error);
+      assert.doesNotMatch(error.message, /private-|API key/i);
+      assert.ok(error.message.startsWith(prefix));
+      assert.equal(classifyTrackingError(error), 'validation');
+      assert.deepEqual(operationFailure(error), { status: 400, code: 'local_video_invalid_request' });
+      const detail = localDiagnostics('comfyui', error, true);
+      assert.equal(detail.local_failure_source, 'invalid_request');
+      assert.equal(detail.http_status, status === 200 ? undefined : status);
+      assert.match(formatUserError(error.message, 'zh-CN', { context: 'node' }), /本地 H3 拒绝/);
+      return true;
+    });
+    assert.deepEqual(calls, ['/prompt']);
+  });
+}
+
+for (const [status, category] of [[401, 'auth'], [402, 'runtime'], [403, 'auth'], [429, 'rate_limit'], [500, 'server_error']] as const) {
+  it('cancels a non-validation prompt response without reading it, HTTP ' + status, async t => {
+    let cancelled = false;
+    const body = new ReadableStream({ cancel() { cancelled = true; } });
+    const response = new Response(body, { status });
+    const json = t.mock.method(response, 'json', async () => assert.fail('unexpected JSON read'));
+    t.mock.method(globalThis, 'fetch', async (url: string) => url.endsWith('/object_info') ? Response.json({}) : response);
+    await assert.rejects(generateLocalVideo({ notes: 'engine=freevideo', model: 'local-h3', prompt: 'test' }), error => {
+      assert.ok(error instanceof Error);
+      assert.match(error.message, new RegExp('HTTP ' + status));
+      assert.equal(localDiagnostics('freevideo', error, true).http_status, status);
+      assert.equal(classifyTrackingError(error), category);
+      return true;
+    });
+    assert.equal(json.mock.callCount(), 0);
+    assert.equal(cancelled, true);
+  });
+}
+
+it('preserves cancellation while reading a rejected ComfyUI prompt', async t => {
+  const controller = new AbortController();
+  const response = new Response(null, { status: 422 });
+  t.mock.method(response, 'json', async () => {
+    controller.abort(new Error('cancelled by caller'));
+    throw new DOMException('interrupted read', 'AbortError');
+  });
+  t.mock.method(globalThis, 'fetch', async (url: string) => url.endsWith('/object_info') ? Response.json({}) : response);
+  await assert.rejects(generateLocalVideo({
+    notes: 'engine=comfyui', model: 'local-h3', prompt: 'test', signal: controller.signal,
+  }), error => controller.signal.aborted && error === controller.signal.reason);
+});
+
+it('ignores malformed validation JSON without leaking the response', async t => {
+  t.mock.method(globalThis, 'fetch', async (url: string) => url.endsWith('/object_info')
+    ? Response.json({}) : new Response('private-response', { status: 400 }));
+  await assert.rejects(generateLocalVideo({ notes: 'engine=comfyui', model: 'local-h3', prompt: 'test' }), error => {
+    assert.ok(error instanceof Error);
+    assert.doesNotMatch(error.message, /private-|#/);
+    assert.equal(classifyTrackingError(error), 'validation');
+    return true;
+  });
+});
+
 it('reports a failed history entry before downloading any partial outputs', async t => {
   t.mock.method(globalThis, 'fetch', async (url: string) => {
     if (url.endsWith('/prompt')) return Response.json({ prompt_id: 'job' });
     assert.ok(url.endsWith('/history/job'));
     return Response.json({ job: {
-      status: { status_str: 'error', messages: ['node failed'] },
+      status: { status_str: 'failed', messages: ['private detail', ['execution_error', { node_id: 'private-id' }]] },
       outputs: { 2: { images: [{ filename: 'partial.png' }] } },
     } });
   });
   await assert.rejects(
     generateLocalImage({ notes: 'engine=comfyui', model: 'local-h3', prompt: 'blue' }),
-    /Local generation failed .*node failed/,
+    error => {
+      assert.ok(error instanceof Error);
+      assert.match(error.message, /^Local generation failed/);
+      assert.doesNotMatch(error.message, /private/);
+      return true;
+    },
   );
 });
 

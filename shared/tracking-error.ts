@@ -23,6 +23,7 @@ export function structuredTrackingError(error: unknown): string | undefined {
     if (localCode === 'connection_failed') return 'network';
     if (localCode === 'engine_not_ready') return status === 503 ? 'server_error' : 'validation';
     if (localCode === 'endpoint_unsupported' || localCode === 'invalid_request') return 'validation';
+    if (errCode === 'comfy_execution_failed') return 'runtime';
     if (errCode === 'local_video_backend_response') {
       if (status === 401 || status === 403) return 'auth';
       if (status === 429) return 'rate_limit';

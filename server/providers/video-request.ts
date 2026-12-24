@@ -1,6 +1,7 @@
 import { generationStep } from '../generation-tracking.ts';
 import { hasReferenceMedia, referenceProtocol } from '../../shared/video-references.ts';
-import { NodeValidationError } from '../../shared/node-validation.ts';
+import { NodeValidationError, validationMessage } from '../../shared/node-validation.ts';
+import { detectLocalVideoEngine } from '../../shared/local-video-engine.ts';
 import type { ModelDescriptor, ProviderConfig } from '../../shared/types.ts';
 import { validateProviderMediaInput } from '../media/validate-media.ts';
 import type { VideoEditInputs } from '../workflows/execution-provider.ts';
@@ -50,6 +51,14 @@ export interface VideoGenerationRequest {
   onProgress?: (status: string) => void | Promise<void>;
   onProgressUpdate?: (progress: number, message?: string) => void;
   signal?: AbortSignal;
+}
+
+export function assertVideoReferenceCount(provider: ProviderConfig, mode: string | undefined, count: number) {
+  if (mode !== 'reference-to-video' || count <= 1) return;
+  const engine = provider.kind === 'local-video' ? detectLocalVideoEngine(provider) : undefined;
+  if (provider.kind === 'fal' || provider.kind === 'wavespeed' || engine === 'sglang' || engine === 'comfyui' || engine === 'freevideo') {
+    throw new NodeValidationError(validationMessage('video_ref_single_image', 'en-US'), 'video_ref_single_image');
+  }
 }
 
 export async function validateVideoRequest(model: ModelDescriptor, provider: ProviderConfig, req: VideoGenerationRequest,

@@ -10,7 +10,7 @@ import { ProviderService } from '../server/providers/store.ts';
 import { VALID_MP4_BUFFER } from './fixtures/media.ts';
 
 for (const engine of ['tela', 'sglang'] as const) {
-  test(engine + ' rejects empty videos before saving any files or cleaning up the job', async t => {
+  test(engine + ' rejects empty videos and error documents before saving files or cleaning up the job', async t => {
     const dir = await mkdtemp(join(tmpdir(), 'local-video-'));
     t.after(() => rm(dir, { recursive: true, force: true }));
     const target = join(dir, 'take.mp4');
@@ -20,7 +20,7 @@ for (const engine of ['tela', 'sglang'] as const) {
     const valid = VALID_MP4_BUFFER.toString('base64');
     let result: object = {};
     let polled: object = { data: [{ b64_json: '' }] };
-    let contentReady = false;
+    let content: 'empty' | 'html' | 'video' = 'empty';
     const calls: string[] = [];
     const server = createServer((req, res) => {
       req.resume();
@@ -30,10 +30,15 @@ for (const engine of ['tela', 'sglang'] as const) {
       calls.push(route);
       if (route === 'POST /v1/videos') return json({ id: 'job', status: 'completed', ...result });
       if (route === 'GET /v1/videos/job') return json({ status: 'completed', ...polled });
-      if (route === 'GET /valid.mp4' || (route === 'GET /v1/videos/job/content' && contentReady)) {
+      if (route === 'GET /valid.mp4' || (route === 'GET /v1/videos/job/content' && content === 'video')) {
         return res.writeHead(200, { 'Content-Type': 'video/mp4; charset=binary' }).end(VALID_MP4_BUFFER);
       }
       if (route === 'GET /empty.mp4') return res.writeHead(200, { 'Content-Type': 'video/mp4' }).end();
+      if (route === 'GET /error.mp4') return res.writeHead(200, { 'Content-Type': 'video/mp4' }).end(' \n{"error":"private-detail"}');
+      if (route === 'GET /fallback') return res.writeHead(200, { 'Content-Type': 'application/octet-stream' }).end(VALID_MP4_BUFFER);
+      if (route === 'GET /v1/videos/job/content' && content === 'html') {
+        return res.writeHead(200, { 'Content-Type': 'text/html' }).end('\uFEFF\n<!DOCTYPE html><html>private-detail</html>');
+      }
       if (route === 'GET /v1/videos/job/content') return res.writeHead(204).end();
       if (route === 'DELETE /v1/videos/job') return res.writeHead(204).end();
       return res.writeHead(404).end();
@@ -54,7 +59,12 @@ for (const engine of ['tela', 'sglang'] as const) {
       providerId, requiredProviderId: providerId, model: 'local-h3', prompt: 'rain', saveToPath: target,
     });
 
-    for (const [body, downloads] of [
+    for (const [body, downloads, contentType] of [
+      [{}, ['GET /v1/videos/job/content'], 'html'],
+      [{ video_url: '/error.mp4' }, ['GET /error.mp4']],
+      [{ data: [{ b64_json: valid }, { url: '/error.mp4' }] }, ['GET /error.mp4']],
+      [{ data: [{ b64_json: Buffer.from('<html>private-detail</html>').toString('base64') }] }, []],
+      [{ data: [{ b64_json: Buffer.from('[{"error":"private-detail"}]').toString('base64') }] }, []],
       [{ video_url: '/empty.mp4' }, ['GET /empty.mp4']],
       [{ data: [{ b64_json: valid }, { url: '/empty.mp4' }] }, ['GET /empty.mp4']],
       [{ data: [{ b64_json: '  ' }] }, []],
@@ -68,9 +78,11 @@ for (const engine of ['tela', 'sglang'] as const) {
       [{ data: [{ b64_json: '' }] }, ['GET /v1/videos/job/content']],
     ] as const) {
       result = body;
+      content = contentType ?? 'empty';
       calls.length = 0;
       await assert.rejects(run(), error => {
         assert.equal((error as NodeJS.ErrnoException).code, 'LOCAL_OUTPUT_INVALID');
+        assert.doesNotMatch(String(error), /private-detail/);
         assert.equal(localDiagnostics(engine, error, true).local_failure_source, 'output');
         return true;
       });
@@ -80,10 +92,11 @@ for (const engine of ['tela', 'sglang'] as const) {
     }
 
     // A single empty inline field can be a placeholder for a separate download.
-    contentReady = true;
+    content = 'video';
     const data = [{ b64_json: '' }];
     for (const [body, downloads] of [
       [{ data, video_url: '/valid.mp4' }, ['GET /valid.mp4']],
+      [{ video_url: '/fallback' }, ['GET /fallback']],
       [{ data: [{}], video_url: '/valid.mp4' }, ['GET /valid.mp4']],
       [{ data }, ['GET /v1/videos/job/content']],
       [{ data, status: 'queued' }, ['GET /v1/videos/job', 'GET /v1/videos/job/content']],

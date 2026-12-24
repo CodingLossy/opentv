@@ -6,11 +6,23 @@ import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { templateMediaErrors } from '../../shared/template-media-errors.ts';
 import { NodeValidationError } from '../../shared/node-validation.ts';
-import type { ProjectMetadata } from '../../shared/types.ts';
-import type { TemplateMediaSource } from '../projects/asset-paths.ts';
+import { timelineTemplateAsset, type TimelineMediaRef } from '../../shared/media-refs.ts';
+import type { CanvasDocument, ProjectMetadata } from '../../shared/types.ts';
+import { templateMediaSource, type TemplateMediaSource } from '../projects/asset-paths.ts';
 import { resolveInputAsset, type ProjectAccess } from '../projects/source-access.ts';
 import type { ProjectStore } from '../projects/store.ts';
 import { MAX_TEMPLATE_MEDIA_BYTES as MAX_BYTES, validateMediaFile } from './validate-media.ts';
+
+export async function cacheTimelineMedia(
+  store: ProjectStore, project: ProjectMetadata, canvas: CanvasDocument, clip: TimelineMediaRef,
+  signal: AbortSignal, access: ProjectAccess,
+) {
+  const ref = timelineTemplateAsset(canvas, clip);
+  const source = ref && templateMediaSource(ref);
+  if (!source) throw new NodeValidationError(templateMediaErrors.download, 'editor_missing_media');
+  const file = await cacheTemplateMedia(store, project, source, signal, access);
+  return { file, relativePath: source.cachePath };
+}
 
 export async function cacheTemplateMedia(
   store: ProjectStore, project: ProjectMetadata, source: TemplateMediaSource,

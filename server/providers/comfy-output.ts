@@ -1,5 +1,27 @@
 import path from 'node:path';
-import { localResponseError } from './local-diagnostics.ts';
+import errors from '../../shared/local-image-errors.json' with { type: 'json' };
+import { localFailure, localResponseError } from './local-diagnostics.ts';
+import { isVideoErrorDocument } from './local-video-output.ts';
+
+// Both validation details and execution tracebacks can contain inputs. The canvas saves this message.
+function numericNodeId(id: unknown): id is string | number {
+  return (typeof id === 'string' || typeof id === 'number') && /^\d{1,9}$/.test(String(id));
+}
+
+export interface ComfyPromptResponse {
+  prompt_id?: string;
+  error?: { extra_info?: { node_id?: unknown } };
+  node_errors?: Record<string, unknown>;
+}
+
+export function comfyPromptNodeLabel(result: ComfyPromptResponse | null) {
+  const id = result?.error?.extra_info?.node_id;
+  if (numericNodeId(id)) return '#' + id;
+  const nodes = result?.node_errors;
+  if (!nodes || typeof nodes !== 'object' || Array.isArray(nodes)) return;
+  const fallback = Object.keys(nodes).find(numericNodeId);
+  if (fallback) return '#' + fallback;
+}
 
 export async function readComfyHistoryEntry(response: Response, promptId: string) {
   if (!response.ok) {
@@ -19,7 +41,12 @@ export async function readComfyHistoryEntry(response: Response, promptId: string
   const status = entry.status as { status_str?: string; completed?: boolean; messages?: unknown[] } | undefined;
   const state = status?.status_str?.toLowerCase();
   if (state === 'error' || state === 'failed') {
-    throw new Error(`Local generation failed (${promptId}): ${JSON.stringify(status?.messages ?? status)}`);
+    const messages = Array.isArray(status?.messages) ? status.messages : [];
+    const event = messages.find(item => Array.isArray(item) && item[0] === 'execution_error');
+    const id = Array.isArray(event) ? event[1]?.node_id : undefined;
+    const hint = errors.backend_response['en-US'];
+    const error = new Error(numericNodeId(id) ? '#' + id + ' · ' + hint : hint);
+    throw localFailure(Object.assign(error, { code: 'comfy_execution_failed' }), 'backend_response');
   }
   return { entry, completed: status?.completed === true || state === 'success' };
 }
@@ -94,6 +121,7 @@ function comfyOutputMime(buffer: Buffer, header: string | null, filename: string
 }
 
 export function matchingComfyMime(buffer: Buffer, header: string | null, filename: string, image = false) {
+  if (!image && isVideoErrorDocument(buffer)) return;
   const mime = comfyOutputMime(buffer, header, filename);
   // Animated GIF is also a video output format in ComfyUI.
   if (mime === 'image/gif') return mime;

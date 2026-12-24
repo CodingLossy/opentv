@@ -64,7 +64,6 @@ import type {
   AssetRole,
   CanvasDocument,
   CanvasNode,
-  EditorTimelineClip,
   EditorTimelineState,
   ImportedBlockedNode,
   LocalAgentInfo,
@@ -125,6 +124,7 @@ import { assetThumbnail } from './media/thumbnails.ts';
 import { isAssetAccessFailure, resolveStitchAsset } from './media/asset-access.ts';
 import { validateStitchInputs } from './media/stitch-inputs.ts';
 import { inspectCanvasMediaHealth } from './media/validate-media.ts';
+import type { TimelineMediaRef } from '../shared/media-refs.ts';
 import type { ConsumedMediaRef, MediaInputKind } from '../shared/node-validation.ts';
 import { hostedApiPrefix, standaloneApiPrefix } from '../shared/api-prefix.ts';
 import { assetResponse, serializeAssets } from './asset-response.ts';
@@ -1057,6 +1057,23 @@ export async function createServer(
     return c.json({ canvas });
   });
 
+  api.post('/projects/:id/canvases/:cid/template-media', async c => {
+    const { cacheTimelineMedia } = await import('./media/template-media.ts');
+    const project = await store.getProject(c.req.param('id'));
+    const canvas = await store.getCanvas(project.id, c.req.param('cid'));
+    try {
+      const clip = await c.req.json<TimelineMediaRef>();
+      const { relativePath } = await cacheTimelineMedia(store, project, canvas, clip,
+        c.req.raw.signal, id => canReadProject(c, id));
+      return c.json({ relativePath });
+    } catch (error) {
+      if (c.req.raw.signal.aborted) return c.body(null, 204);
+      if (error instanceof NodeValidationError) return c.json({ error: error.message }, 400);
+      if (error instanceof SyntaxError) return c.json({ error: 'Invalid media reference' }, 400);
+      throw error;
+    }
+  });
+
   api.on(['GET', 'POST'], '/projects/:id/canvases/:cid/media-health', async (c) => {
     const projectId = c.req.param('id');
     const canvasId = c.req.param('cid');
@@ -1773,46 +1790,10 @@ export async function createServer(
       }
       if (plan.scope === 'timeline') {
         const timeline = body.timeline!;
-        const videoTimelineClips = plan.clips.sort((a, b) => a.startSec - b.startSec);
-        const resolveClipPath = (clip: EditorTimelineClip) => {
-          const owner = clip.sourceProjectId || projectId;
-          if (!canReadProject(c, owner)) throw new Error('Asset not found');
-          return store.resolveAssetAbsolutePath(owner, clip.assetPath);
-        };
-
-        for (const cl of videoTimelineClips) {
-          const abs = await resolveStitchAsset(() => resolveClipPath(cl));
-          absClips.push({
-            path: abs,
-            trimStartSec: cl.trimStartSec,
-            trimEndSec: cl.trimEndSec,
-            durationSec: cl.durationSec,
-            speed: cl.speed,
-            volume: cl.volume,
-            muted: cl.muted,
-            brightness: cl.brightness,
-            contrast: cl.contrast,
-            saturation: cl.saturation,
-            filterPreset: cl.filterPreset,
-            transitionIn: cl.transitionIn,
-            transitionDurationSec: cl.transitionDurationSec,
-          });
-        }
-
-        for (const cl of timeline.clips) {
-          if (cl.track === 'video' || cl.muted) continue;
-          const abs = await resolveStitchAsset(() => resolveClipPath(cl));
-          const role: 'voiceover' | 'bgm' | 'sfx' =
-            cl.track === 'audio-bgm' ? 'bgm' : cl.track === 'audio-sfx' ? 'sfx' : 'voiceover';
-          absAudios.push({
-            path: abs,
-            role,
-            startSec: cl.startSec,
-            trimStartSec: cl.trimStartSec,
-            durationSec: cl.durationSec,
-            volume: cl.volume ?? (role === 'bgm' ? 0.25 : 1.0),
-          });
-        }
+        const { resolveTimelineInputs } = await import('./media/timeline-inputs.ts');
+        const inputs = await resolveTimelineInputs(store, project, canvas, timeline, plan.clips, signal, id => canReadProject(c, id));
+        absClips.push(...inputs.clips);
+        absAudios = inputs.audio;
 
         if (useEditorCaptions && timeline.subtitles?.length) {
           subtitleCues = timeline.subtitles.map((s) => ({

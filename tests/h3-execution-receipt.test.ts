@@ -142,7 +142,7 @@ for (const transport of ['http', 'stdio'] as const) {
   });
 }
 
-test('all other local video engines respect a failed dispatch guard before I/O', async t => {
+test('only ComfyUI node discovery can run before a failed video dispatch guard', async t => {
   const home = await isolateHome(t);
   const h3Bin = path.join(home, 'h3');
   const h3Models = path.join(home, 'h3-models');
@@ -155,7 +155,13 @@ test('all other local video engines respect a failed dispatch guard before I/O',
     file === h3Bin ? originalSpawn(process.execPath, ['-e', 'process.exit(0)'], opts) : originalSpawn(file, args, opts));
   syncBuiltinESMExports();
   t.after(() => { spawnMock.mock.restore(); syncBuiltinESMExports(); });
-  const fetch = t.mock.method(globalThis, 'fetch', () => { throw new Error('unexpected HTTP'); });
+  const runtime = t.mock.property(process, 'env');
+  runtime.env = { ...runtime.env, OPENTV_LOCAL_H3_WORKFLOW: '' };
+  const calls: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    calls.push(init.method + ' ' + new URL(url).pathname);
+    return Response.json({});
+  });
   const stopped = new Error('blocked by guard');
   for (const engine of ['h3c', 'sglang', 'tela', 'freevideo', 'comfyui']) {
     const h3Notes = engine === 'h3c' ? `engine=h3c;h3cBin=${h3Bin};h3cModelDir=${h3Models}` : undefined;
@@ -164,6 +170,6 @@ test('all other local video engines respect a failed dispatch guard before I/O',
       notes: h3Notes ?? 'engine=' + engine, model: 'synthetic', prompt: 'fixture',
       beforeDispatch: async () => { throw stopped; },
     }), error => error === stopped);
+    assert.deepEqual(calls.splice(0), ['freevideo', 'comfyui'].includes(engine) ? ['GET /object_info'] : []);
   }
-  assert.equal(fetch.mock.callCount(), 0);
 });

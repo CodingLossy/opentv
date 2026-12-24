@@ -9,6 +9,7 @@ import { VALID_MP4_BUFFER, VALID_WAV_BUFFER } from './fixtures/media.ts';
 import { mimeTypeFromFilename } from '../server/projects/store.ts';
 import { formatUserError, registerTemplateMediaMessage } from '../web/src/utils/errorDisplay.ts';
 import { templateMediaMessage } from '../web/src/i18n/template-media.ts';
+import { buildInitialTimelineFromCanvas } from '../web/src/components/workbenches/videoeditor/timelineUtils.ts';
 import type { AssetRef, CanvasNode } from '../shared/types.ts';
 
 const cdn = 'https://libtv-res.liblib.art';
@@ -58,8 +59,76 @@ async function fixture(t: TestContext) {
     assert.ok(init.signal);
     return reply(String(input));
   });
-  return { root, project, connect, health, stitch, calls, respond: (fn: typeof reply) => { reply = fn; } };
+  const post = (route: string, body: unknown, signal?: AbortSignal) => server.app.request(base + route, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal,
+  });
+  return { root, project, server, post, connect, health, stitch, calls, respond: (fn: typeof reply) => { reply = fn; } };
 }
+
+test('editor preview, timeline export and Quick Stitch reuse verified template files', async t => {
+  const { project, server, post, connect, stitch, calls } = await fixture(t);
+  const video = { ...remote('video', 'v.mp4'), url: 'https://files.tapnow.media/v.mp4' };
+  const audio = remote('audio', 'voice.wav');
+  const canvas = await connect(video, audio);
+  const timeline = buildInitialTimelineFromCanvas('ed', canvas, project.id);
+  assert.deepEqual(timeline.clips.map(clip => clip.thumbnailUrl), [video.url, audio.url]);
+  const clips = timeline.clips.map(clip => ({ ...clip, durationSec: 1, trimEndSec: 1, volume: 2 }));
+  for (const clip of clips) {
+    const response = await post('/template-media', clip);
+    assert.equal(response.status, 200);
+    const { relativePath } = await response.json() as { relativePath: string };
+    assert.match(relativePath, /^assets\/\.template-media\/[a-f0-9]{64}\.(mp4|wav)$/);
+    const media = await server.app.request('/api/projects/' + project.id + '/assets/file?path=' + encodeURIComponent(relativePath),
+      { headers: { Range: 'bytes=0-15' } });
+    assert.equal(media.status, 206);
+    assert.deepEqual(Buffer.from(await media.arrayBuffer()),
+      (clip.kind === 'video' ? VALID_MP4_BUFFER : VALID_WAV_BUFFER).subarray(0, 16));
+    assert.equal((await post('/template-media', clip)).status, 200);
+  }
+  // Older editor saves kept only the audio node and its placeholder path.
+  delete clips[1].thumbnailUrl;
+  const result = await post('/stitch?wait=1', { nodeId: 'ed', timeline: { ...timeline, clips } });
+  assert.equal(result.status, 200, await result.text());
+  assert.equal((await stitch()).status, 200);
+  assert.deepEqual(calls, [video.url, audio.url]);
+});
+
+test('cancelling a template preview during download returns no content and allows retry', async t => {
+  const { post, connect, respond } = await fixture(t);
+  const video = remote('video', 'v.mp4');
+  await connect(video);
+  const clip = { kind: 'video', assetPath: video.relativePath, sourceNodeId: 'n0' };
+  const controller = new AbortController();
+  respond(() => {
+    controller.abort();
+    throw controller.signal.reason;
+  });
+  assert.equal((await post('/template-media', clip, controller.signal)).status, 204);
+  respond(() => new Response(new Uint8Array(VALID_MP4_BUFFER)));
+  assert.equal((await post('/template-media', clip)).status, 200);
+});
+
+test('preview requires a matching trusted output, disambiguates paths and allows retry', async t => {
+  const { post, connect, calls, respond } = await fixture(t);
+  const video = remote('video', 'v.mp4');
+  const other = { ...video, url: cdn + '/another.mp4' };
+  const clip = { kind: 'video', assetPath: video.relativePath };
+  await connect(video, other, { ...video, url: 'https://example.invalid/video.mp4' });
+  for (const patch of [{}, { sourceNodeId: 'n2' }, { sourceNodeId: 'n1', thumbnailUrl: video.url },
+    { sourceProjectId: 'other', sourceNodeId: 'n0' }, { thumbnailUrl: cdn + '/unknown.mp4?signature=private' }]) {
+    const result = await post('/template-media', { ...clip, ...patch });
+    assert.equal(result.status, 400);
+    assert.doesNotMatch(await result.text(), /signature|private/);
+  }
+  assert.deepEqual(calls, []);
+  const preview = () => post('/template-media', { ...clip, sourceNodeId: 'n1' });
+  respond(() => new Response(null, { status: 403 }));
+  assert.equal((await preview()).status, 400);
+  respond(() => new Response(new Uint8Array(VALID_MP4_BUFFER)));
+  assert.equal((await preview()).status, 200);
+  assert.equal((await post('/template-media', { ...clip, thumbnailUrl: video.url })).status, 200);
+  assert.deepEqual(calls, [other.url, other.url, video.url]);
+});
 
 test('OPEND-7525: first-party origins match the active environment for audio and video only', () => {
   const script = `

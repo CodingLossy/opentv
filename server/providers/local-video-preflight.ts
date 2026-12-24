@@ -1,7 +1,8 @@
-import { existsSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
 import copy from '../../shared/local-video-errors.json' with { type: 'json' };
+import { comfyPromptNodeLabel } from './comfy-output.ts';
 import { localFailure, LocalVideoRequestError } from './local-diagnostics.ts';
+import { prepareComfyVideoOutput, type ComfyObjectInfo } from './comfy-video-output.ts';
+export { addComfyVideoOutput } from './comfy-video-output.ts';
 
 export class LocalVideoError extends LocalVideoRequestError {
   readonly code: string;
@@ -30,6 +31,15 @@ export async function submitLocalVideo(url: string, init: RequestInit, request: 
   }
   if (response.ok) return response;
   const status = response.status;
+  if ((status === 400 || status === 422) && new URL(url).pathname.endsWith('/prompt')) {
+    const body = await response.json().catch(error => {
+      init.signal?.throwIfAborted();
+      if (error instanceof Error && ['AbortError', 'TimeoutError'].includes(error.name)) throw error;
+      return null;
+    });
+    init.signal?.throwIfAborted();
+    throw new LocalVideoError('invalid_request', status, comfyPromptNodeLabel(body));
+  }
   await response.body?.cancel();
   if (status === 404 || status === 405) {
     const route = new URL(url).pathname.endsWith('/prompt') ? '/prompt' : '/v1/videos';
@@ -114,34 +124,22 @@ export async function comfyVideoPlan(base: string, headers: Record<string, strin
   const known = keys.some(key => /^(?:MiniMaxH3|FreeVideo|LoadImage$|SaveVideo$|VHS_|KSampler$)/i.test(key)
     || (record(catalog[key]) && record(catalog[key].input)));
   const freeVideoNode = keys.find(key => /^(FreeVideoMiniMaxH3|FreeVideoGenerate|MiniMaxH3Generate)$/i.test(key));
-  const saveNode = keys.includes('SaveVideo') ? 'SaveVideo' : 'VHS_VideoCombine';
   const loader = freeVideoNode ?? 'MiniMaxH3Loader';
   const complete = record(info) && known && !('error' in info) && Object.values(info).every(record);
+  const output = prepareComfyVideoOutput(complete ? catalog as ComfyObjectInfo : {}, freeVideoNode ?? 'MiniMaxH3Sampler');
+  if (output.image < 0 && output.video < 0) throw new LocalVideoError('invalid_request');
   if (complete) {
     const required = freeVideoNode ? [loader] : [loader, 'MiniMaxH3Sampler'];
-    required.push(saveNode);
+    required.push(keys.includes('SaveVideo') || output.image < 0 ? 'SaveVideo' : 'VHS_VideoCombine');
     if (images) required.push('LoadImage');
     const missing = required.filter(key => !keys.includes(key));
     if (missing.length) throw new LocalVideoError('node', undefined, missing.join(', '));
   }
+  if (output.image < 0 && !output.native) throw new LocalVideoError('node', undefined, 'SaveVideo');
+  if (output.native && output.video < 0 && !catalog.CreateVideo && !catalog.VHS_VideoCombine) {
+    throw new LocalVideoError('node', undefined, 'CreateVideo');
+  }
   const options = complete ? modelOptions(catalog[loader], freeVideoNode ? 'model' : 'model_name') : undefined;
   const fallback = freeVideoNode ? model : model.includes('ref2va') ? 'minimax-h3-ref2va' : 'minimax-h3-fl2va';
-  return { freeVideoNode, saveNode, checkpoint: (options && resolveVideoModel(options, model, true)) ?? fallback };
-}
-
-export async function loadCustomWorkflowTemplate(spec: string | undefined, vars: Record<string, string | number>): Promise<Record<string, unknown> | null> {
-  if (!spec) return null;
-
-  let rawText = spec;
-  if (!spec.startsWith('{') && existsSync(spec)) {
-    rawText = await readFile(spec, 'utf8');
-  }
-
-  let substituted = rawText;
-  for (const [key, val] of Object.entries(vars)) {
-    const token = `{{${key}}}`;
-    const replacement = typeof val === 'number' ? String(val) : JSON.stringify(val).slice(1, -1);
-    substituted = substituted.split(token).join(replacement);
-  }
-  return JSON.parse(substituted) as Record<string, unknown>;
+  return { freeVideoNode, output, checkpoint: (options && resolveVideoModel(options, model, true)) ?? fallback };
 }

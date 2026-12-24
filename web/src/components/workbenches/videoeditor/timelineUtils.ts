@@ -1,5 +1,6 @@
 import { buildAssetUrl, isExternalAssetUrl, localAssetLocation, timelineThumbnailUrl } from '../../../../../shared/asset-urls.ts';
 import { incomingTransition, transitionDurationSec } from '../../../../../shared/editor-transition.ts';
+import { isTemplateMedia } from '../../../../../shared/media-refs.ts';
 import type {
   AspectRatio,
   AssetRef,
@@ -31,7 +32,6 @@ export function resolveMediaTrack(
   if (target === 'audio-bgm' || hint === 'audio-bgm' || asset.role === 'bgm') return 'audio-bgm';
   return 'audio-vo';
 }
-
 
 export interface ActiveVideoFrameState {
   activeClip: EditorTimelineClip | null;
@@ -316,8 +316,7 @@ export function buildInitialTimelineFromCanvas(
       videoCursor = roundSec(videoCursor + durationSec);
     }
 
-    const audioAssets = getNodeAudioAssets(node);
-    for (const asset of audioAssets) {
+    for (const asset of getNodeAudioAssets(node)) {
       clipCounter += 1;
       const track = resolveAudioTrackKind(node, asset);
       const rawDuration =
@@ -355,6 +354,7 @@ export function buildInitialTimelineFromCanvas(
         volume: track === 'audio-bgm' ? 0.25 : track === 'audio-sfx' ? 0.8 : 1,
         muted: false,
         sourceNodeId: node.id,
+        ...(isTemplateMedia(asset) ? { thumbnailUrl: asset.url } : {}),
         ...(asset.sourceProjectId ? { sourceProjectId: asset.sourceProjectId } : {}),
       });
     }

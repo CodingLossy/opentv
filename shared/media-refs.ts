@@ -1,6 +1,6 @@
 import { endpoints } from './api-environment.ts';
 import { hasAnySelectedPreset } from './node-presets.ts';
-import type { AssetRef, CanvasDocument, CanvasNode, StoryEntity } from './types.ts';
+import type { AssetRef, CanvasDocument, CanvasNode, EditorTimelineClip, StoryEntity } from './types.ts';
 
 export type MediaInputKind = 'image' | 'video' | 'audio';
 
@@ -63,6 +63,27 @@ export function isTemplateMedia(ref: AssetRef): ref is AssetRef & { url: string;
   return ['libtv-res.liblib.art', 'liblibai-online.liblib.cloud', 'files.tapnow.art',
     'files.tapnow.media', 'app.tapnow.media'].includes(url.hostname) ||
     (url.hostname === 'storage.googleapis.com' && url.pathname.startsWith('/tablabs-453508-data-agent/'));
+}
+
+export type TimelineMediaRef = Pick<EditorTimelineClip,
+  'assetPath' | 'kind' | 'sourceNodeId' | 'sourceProjectId' | 'thumbnailUrl'>;
+
+// Only a persisted template output can authorize a download. Older audio clips
+// omit the URL, so accept a path-only match only when it identifies one source.
+export function timelineTemplateAsset(canvas: CanvasDocument | null | undefined, clip: TimelineMediaRef) {
+  if (!canvas || !clip || clip.sourceProjectId || typeof clip.assetPath !== 'string' ||
+      !clip.assetPath.startsWith('remote/') || (clip.kind !== 'video' && clip.kind !== 'audio')) return;
+  let found: AssetRef | undefined;
+  for (const node of canvas.nodes) {
+    if (clip.sourceNodeId && node.id !== clip.sourceNodeId) continue;
+    for (const ref of node.data.outputAssets ?? []) {
+      if (ref.relativePath !== clip.assetPath || ref.kind !== clip.kind ||
+          (clip.thumbnailUrl && ref.url !== clip.thumbnailUrl) || !isTemplateMedia(ref)) continue;
+      if (found && found.url !== ref.url) return;
+      found = ref;
+    }
+  }
+  return found;
 }
 
 // Leave finished sources in the graph so consumers validate the actual files,

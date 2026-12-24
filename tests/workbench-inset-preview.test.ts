@@ -8,7 +8,7 @@ import { describe, it, type TestContext } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { launchBrowser } from './helpers/browser.ts';
 import { createServer } from '../server/index.ts';
-import { storedCanvas } from '../server/projects/asset-paths.ts';
+import { storedCanvas, templateMediaSource } from '../server/projects/asset-paths.ts';
 import {
   buildExportTimeline,
   computeActualContentEndSec,
@@ -240,6 +240,33 @@ describe('Video Editor & 3D Director Workbench Desktop Insets & Preview Monitor'
   const editorCard = '.react-flow__node[data-id="edit"]';
   const openEditor = '[data-testid="open-video-editor-btn"]';
   const workbench = '[data-testid="video-editor-workbench"]';
+
+  it('fills the duration of cached template audio without extending a trimmed copy', async t => {
+    const fixture = await editorFixture(t);
+    if (!fixture) return;
+    await seedCaptions(fixture);
+    const { handle, project, canvas, page, probe, open } = fixture;
+    const { nodes } = await handle.store.getCanvas(project.id, canvas.id);
+    const url = 'https://files.tapnow.media/test.wav';
+    const assetPath = 'remote/test.wav';
+    const asset = { id: 'wav', kind: 'audio', relativePath: assetPath, name: 'test.wav', url, createdAt: project.createdAt } as const;
+    const wav = path.join(project.rootDir, templateMediaSource(asset)!.cachePath);
+    await mkdir(path.dirname(wav), { recursive: true });
+    execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'anullsrc=r=8000:d=8', wav]);
+    nodes.push({ id: 'sound', type: 'audio', position: { x: 550, y: 100 }, data: {
+      nodeType: 'audio', status: 'completed', label: 'Sound', outputAssets: [asset],
+    } });
+    const audio = { kind: 'audio', track: 'audio-vo', assetPath, sourceNodeId: 'sound', startSec: 0 } as const;
+    nodes[0].data.editorTimeline!.clips.push(
+      { ...audio, id: 'full', label: 'Full', durationSec: 4, trimEndSec: 4 },
+      { ...audio, id: 'trim', label: 'Trim', durationSec: 2, trimEndSec: 2 },
+    );
+    await handle.store.updateCanvas(project.id, canvas.id, { nodes });
+    probe.resolve();
+    await open();
+    await page.waitForSelector('.otv-ve-clip[title="Full (8.0s)"]');
+    assert.ok(await page.$('.otv-ve-clip[title="Trim (2.0s)"]'));
+  });
 
   it('deletes the selected timeline clip without deleting its canvas node', async t => {
     const fixture = await editorFixture(t);

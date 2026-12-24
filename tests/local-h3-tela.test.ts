@@ -67,6 +67,134 @@ describe('Local MiniMax H3 BYO Tela Server Suite', () => {
     }
   });
 
+  it('stopping a queued Tela render removes only the accepted job before the first poll', async () => {
+    const controller = new AbortController();
+    const queue = new Set(['other']);
+    const calls: string[] = [];
+    const { baseUrl } = await startMockServer((req, res) => {
+      if (req.url === '/tela/v1/models') return res.end('{"data":[]}');
+      calls.push(req.method + ' ' + req.url);
+      if (req.method === 'POST') {
+        queue.add('my job');
+        return res.writeHead(202).end('{"id":"my job","status":"queued"}');
+      }
+      if (req.method === 'DELETE' && req.headers.authorization === 'Bearer fixture') {
+        queue.delete(decodeURIComponent(req.url?.split('/').at(-1) ?? ''));
+        return res.writeHead(204).end();
+      }
+      res.writeHead(404).end();
+    });
+    await assert.rejects(generateLocalVideo({
+      baseUrl: baseUrl + '/tela/v1', notes: 'engine=tela', apiKey: 'fixture', prompt: 'test',
+      model: 'local-h3', signal: controller.signal,
+      onProgress(message) { if (message.startsWith('Tela rendering')) controller.abort(); },
+    }), /cancel|abort/i);
+    assert.deepEqual([...queue], ['other']);
+    assert.deepEqual(calls, ['POST /tela/v1/videos', 'DELETE /tela/v1/videos/my%20job']);
+  });
+
+  it('stopping at acceptance cancels an ID-only Tela job but leaves direct output alone', async t => {
+    const calls: string[] = [];
+    let controller: AbortController;
+    let job: { id: string; url?: string };
+    t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+      const path = new URL(url).pathname;
+      if (path === '/v1/models') return Response.json({ data: [] });
+      calls.push(init.method + ' ' + path);
+      if (init.method === 'POST') {
+        controller.abort();
+        return Response.json(job);
+      }
+      return new Response(null, { status: 409 });
+    });
+    for (job of [{ id: 'queued' }, { id: 'done', url: '/clip.mp4' }]) {
+      controller = new AbortController();
+      await assert.rejects(generateLocalVideo({
+        notes: 'engine=tela', model: 'local-h3', prompt: 'test', signal: controller.signal,
+      }), { name: 'AbortError' });
+    }
+    assert.deepEqual(calls, ['POST /v1/videos', 'DELETE /v1/videos/queued', 'POST /v1/videos']);
+  });
+
+  it('an aborted Tela poll keeps its error even when cancellation fails', async t => {
+    const controller = new AbortController();
+    const reason = new Error('stopped during poll');
+    const calls: string[] = [];
+    let cleanup: RequestInit | undefined;
+    t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+      const path = new URL(url).pathname;
+      if (path === '/v1/models') return Response.json({ data: [] });
+      calls.push(init.method + ' ' + path);
+      if (init.method === 'POST') return Response.json({ id: 'mine', status: 'in_progress' });
+      if (init.method === 'GET') {
+        controller.abort(reason);
+        init.signal?.throwIfAborted();
+      }
+      cleanup = init;
+      throw new Error('server unavailable');
+    });
+    await assert.rejects(generateLocalVideo({
+      notes: 'engine=tela', model: 'local-h3', prompt: 'test', signal: controller.signal,
+    }), error => error === reason);
+    assert.deepEqual(calls, ['POST /v1/videos', 'GET /v1/videos/mine', 'DELETE /v1/videos/mine']);
+    assert.equal(cleanup?.signal?.aborted, false);
+    assert.equal(cleanup?.redirect, 'error');
+  });
+
+  for (const outcome of ['poll timeout', 'queued', 'completed', 'failed']) {
+    it('handles the final Tela poll at the deadline: ' + outcome, async t => {
+      const calls: string[] = [];
+      const poll = new AbortController();
+      const timeout = AbortSignal.timeout.bind(AbortSignal);
+      t.mock.method(AbortSignal, 'timeout', (ms: number) => ms === 15_000 ? poll.signal : timeout(ms));
+      let now = Date.now();
+      t.mock.method(Date, 'now', () => now);
+      t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+        const path = new URL(url).pathname;
+        if (path === '/v1/models') return Response.json({ data: [] });
+        calls.push(init.method + ' ' + path);
+        if (init.method === 'POST') return Response.json({ id: 'mine', status: 'queued' });
+        if (init.method === 'DELETE') return new Response(null, { status: 204 });
+        if (path.endsWith('/content')) return new Response(new Uint8Array(SYNTHETIC_MP4));
+        if (outcome === 'poll timeout') {
+          poll.abort(new DOMException('Poll timed out', 'TimeoutError'));
+          init.signal?.throwIfAborted();
+        }
+        now += 15 * 60_000;
+        return Response.json({ status: outcome });
+      });
+      const render = generateLocalVideo({ notes: 'engine=tela', model: 'local-h3', prompt: 'test' });
+      if (outcome === 'completed') assert.deepEqual((await render).outputs[0].buffer, SYNTHETIC_MP4);
+      else if (outcome === 'poll timeout') await assert.rejects(render, { name: 'TimeoutError' });
+      else await assert.rejects(render, outcome === 'failed' ? /job failed/ : /job mine timed out/);
+      const expected = ['POST /v1/videos', 'GET /v1/videos/mine'];
+      if (outcome === 'completed') expected.push('GET /v1/videos/mine/content');
+      if (outcome !== 'failed') expected.push('DELETE /v1/videos/mine');
+      assert.deepEqual(calls, expected);
+    });
+  }
+
+  for (const completed of [false, true]) {
+    it('does not cancel Tela jobs on ' + (completed ? 'an interrupted download' : 'a poll error'), async t => {
+      const controller = new AbortController();
+      const calls: string[] = [];
+      t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+        const path = new URL(url).pathname;
+        if (path === '/v1/models') return Response.json({ data: [] });
+        calls.push(init.method + ' ' + path);
+        if (init.method === 'POST') return Response.json({ id: 'job', status: completed ? 'completed' : 'queued' });
+        if (completed) controller.abort();
+        init.signal?.throwIfAborted();
+        return new Response(null, { status: 503 });
+      });
+      await assert.rejects(generateLocalVideo({
+        notes: 'engine=tela', model: 'local-h3', prompt: 'test', signal: controller.signal,
+      }), completed ? /abort/i : /poll failed/i);
+      controller.abort();
+      assert.deepEqual(calls, ['POST /v1/videos', 'GET /v1/videos/job' + (completed ? '/content' : '')]);
+    });
+  }
+
   it('auto-detects, connects, and renders video & image via BYO tela serve HTTP endpoints', async () => {
     assert.equal(isTelaEndpointUrl('http://127.0.0.1:8765'), true);
     assert.equal(isTelaEndpointUrl('http://192.168.1.42:8765/v1'), true);

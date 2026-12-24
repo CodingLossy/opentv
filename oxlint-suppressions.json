@@ -938,10 +938,10 @@
       "count": 7
     },
     "od/no-process-env": {
-      "count": 17
+      "count": 16
     },
     "od/no-swallowed-catch": {
-      "count": 41
+      "count": 39
     },
     "unicorn/no-useless-fallback-in-spread": {
       "count": 1
@@ -2913,10 +2913,10 @@
   },
   "web/src/components/canvas/nodes/EditorNode.tsx": {
     "od/no-cjk-literal": {
-      "count": 20
+      "count": 16
     },
     "od/no-locale-branch": {
-      "count": 20
+      "count": 16
     }
   },
   "web/src/components/canvas/nodes/ImageNode.tsx": {
@@ -3713,10 +3713,10 @@
   },
   "web/src/components/workbenches/videoeditor/VideoEditorWorkbench.tsx": {
     "od/no-cjk-literal": {
-      "count": 50
+      "count": 46
     },
     "od/no-locale-branch": {
-      "count": 50
+      "count": 46
     },
     "od/no-swallowed-catch": {
       "count": 3

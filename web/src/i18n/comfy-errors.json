@@ -1,0 +1,14 @@
+{
+  "history": {
+    "zh-CN": "本地 ComfyUI 拒绝查询任务状态。任务可能已提交，请先查看 ComfyUI 队列。",
+    "en-US": "Local ComfyUI denied access to the job status. The job may already be queued. Check the ComfyUI queue first.",
+    "ja-JP": "ローカルの ComfyUI がジョブの状態確認を拒否しました。送信済みの可能性があるため、まず ComfyUI のキューを確認してください。",
+    "ko-KR": "로컬 ComfyUI에서 작업 상태 조회를 거부했습니다. 이미 제출된 작업일 수 있으니 먼저 ComfyUI 대기열을 확인하세요."
+  },
+  "upload": {
+    "zh-CN": "参考素材上传失败，请检查网络或素材格式后重试",
+    "en-US": "Reference upload failed. Check your network or file format and try again.",
+    "ja-JP": "参照素材のアップロードに失敗しました。ネットワークまたはファイル形式を確認してから再試行してください。",
+    "ko-KR": "참조 자료 업로드에 실패했습니다. 네트워크나 파일 형식을 확인한 후 다시 시도하세요."
+  }
+}

@@ -1247,7 +1247,7 @@ test('OPEND-7114 / OPEND-7117: video roles from canvas through OpenDesign HTTP',
       await assert.rejects(() => providers.generateVideo({
         ...request, referenceImages: [...request.referenceImages, sampleImages.actor],
         beforeDispatch: async () => assert.fail('invalid references must not mark the job as submitted'),
-      }), /一张参考图/);
+      }), { code: 'video_ref_single_image' });
       assert.equal(bodies.length, 1);
       context.mock.restoreAll();
     }
@@ -1257,7 +1257,7 @@ test('OPEND-7114 / OPEND-7117: video roles from canvas through OpenDesign HTTP',
       context.mock.method(globalThis, 'fetch', () => assert.fail('must reject before uploading'));
       await assert.rejects(() => providers.generateVideo({
         mode: 'reference-to-video', prompt: 'walk', referenceImages: [sampleImages.one, sampleImages.two],
-      }), /一张参考图/);
+      }), { code: 'video_ref_single_image' });
       context.mock.restoreAll();
     }
   });

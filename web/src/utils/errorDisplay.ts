@@ -4,11 +4,12 @@ import { localVideoJobMessage } from '../i18n/local-video-job.ts';
 import { byok } from '../i18n/byok.ts';
 import { failureGuide, localizeWorkflowSummary } from '../i18n/workflow-failure.ts';
 import videoErrors from '../../../shared/local-video-errors.json' with { type: 'json' };
-import { localVideoHttpFailure, localMediaMessage } from '../i18n/local-media.ts';
+import { comfyOperationMessage, localVideoHttpFailure, localMediaMessage } from '../i18n/local-media.ts';
 import { extractRequiredCredits, localH3WeightMessage, requiredCreditsLabel } from '../../../shared/media-limit.ts';
 import { scultaSetup } from '../i18n/sculta-setup.ts';
 import type { TranslationDict } from '../i18n/index.ts';
 import { DISPLAY_NAMES } from '../../../shared/brand.ts';
+import singleImage from '../../../shared/single-reference-image.json' with { type: 'json' };
 import { contentPolicyCategory, isInputImageRejection } from '../../../shared/content-policy.ts';
 import { inputImageNotice, outputPolicyNotice } from '../i18n/content-policy.ts';
 import type { Locale } from '../i18n/locale.ts';
@@ -226,10 +227,13 @@ export function formatUserError(
 ): string {
   const isZh = locale === 'zh-CN';
   const message = extractRawMessage(input);
+  const comfy = comfyOperationMessage(message, locale);
+  if (comfy) return comfy;
   const imagineArt = imagineArtFailureMessage(message, isZh);
   if (imagineArt) return imagineArt;
   if (message === byokBalanceMessage('ImagineArt', false)) return byokBalanceMessage('ImagineArt', isZh);
   const raw = localizeWorkflowSummary(message, locale);
+  if (Object.values(singleImage).includes(raw)) return singleImage[locale];
   if (opts?.errorCode === 'input_image_rejected' || isInputImageRejection(raw)) return inputImageNotice[locale];
   const mediaHint = imagineArtCopy.publicMedia;
   if (raw.endsWith(mediaHint['en-US'])) return raw.slice(0, -mediaHint['en-US'].length) + mediaHint[locale];

@@ -31,4 +31,4 @@ jobs:
         with:
           prompt: ${{ inputs.prompt }}
           push: disabled
-          shell: disabled
+          shell: restricted

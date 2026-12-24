@@ -3,6 +3,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test, type TestContext } from 'node:test';
+import { isolateLocalWorkflows } from './helpers/local-workflows.ts';
 import { createWorkflowProviderAdapter, ProviderService } from '../server/providers/store.ts';
 import { GenerationTrace } from '../server/generation-tracking.ts';
 import { OpenTvTracker } from '../server/tracking.ts';
@@ -29,8 +30,19 @@ async function fixture(t: TestContext, overrides: { id?: string; enabled?: boole
     { id: 'opendesign-account', kind: 'opendesign-account', enabled: false },
   ] }));
   const service = new ProviderService(config);
-  return { service, validate: createWorkflowProviderAdapter(service).validateMediaBindings };
+  return { service, env: isolateLocalWorkflows(t), validate: createWorkflowProviderAdapter(service).validateMediaBindings };
 }
+
+test('ComfyUI without an edit workflow rejects one or more direct images with the same model conflict', async t => {
+  const { service } = await fixture(t, { notes: 'engine=comfyui' });
+  const fetch = t.mock.method(globalThis, 'fetch', async () => assert.fail('unexpected request'));
+  for (const count of [1, 2]) {
+    await assert.rejects(service.generateImage({
+      providerId, model, prompt: 'Rain', referenceImages: Array(count).fill('unread.png'),
+    }), { code: 'image_reference_model_conflict' });
+  }
+  assert.equal(fetch.mock.callCount(), 0);
+});
 
 test('Tela without a base URL uses its own default for workflow probes and generation', async t => {
   const { service, validate } = await fixture(t);
@@ -98,6 +110,77 @@ for (const requireProvider of [false, true]) {
     });
   }
 }
+
+for (const engine of ['comfyui', 'freevideo']) {
+  test(engine + ' checks readiness without requiring the built-in image node for custom graphs', async t => {
+    const { validate, service, env } = await fixture(t, { notes: 'engine=' + engine });
+    env.OPENTV_LOCAL_H3_IMAGE_WORKFLOW = JSON.stringify({
+      1: { class_type: 'CLIPTextEncode', inputs: { text: '{{PROMPT}}' } },
+    });
+    const paths: string[] = [];
+    let ready = true;
+    t.mock.method(globalThis, 'fetch', async (url: string) => {
+      const path = new URL(url).pathname;
+      paths.push(path);
+      return Response.json(path === '/system_stats' ? { ready } : {});
+    });
+    const beforeDispatch = t.mock.fn(async () => { throw new Error('dispatch reached'); });
+    const run = () => service.generateImage({ providerId, model, prompt: 'Rain', beforeDispatch });
+    await assert.rejects(run(), /dispatch reached/);
+    const batch = () => validate([image('first', model), image('second', model)], undefined, new Map(), true);
+    await batch();
+    assert.deepEqual(paths, ['/system_stats', '/system_stats']);
+    ready = false;
+    await assert.rejects(run(), { code: 'local_image_engine_not_ready' });
+    await assert.rejects(batch(), { code: 'local_image_engine_not_ready' });
+    assert.equal(beforeDispatch.mock.callCount(), 1);
+    ready = true;
+    env.OPENTV_LOCAL_H3_IMAGE_WORKFLOW = '';
+    await assert.rejects(batch(), { code: 'local_image_endpoint_unsupported' });
+    assert.equal(paths.at(-1), '/object_info/MiniMaxH3ImageGenerate');
+  });
+}
+
+test('optional character references cannot hide missing or gapped edit slots', async t => {
+  const { validate, env } = await fixture(t, { notes: 'engine=comfyui' });
+  const locked = { hasReferenceImages: false, imagePaths: [], consistencyImagePaths: ['a.png', 'b.png', 'c.png'] };
+  const probe = t.mock.method(globalThis, 'fetch', async () => Response.json({ ready: true, MiniMaxH3ImageGenerate: {} }));
+  for (const slots of [[], [2], [1, 3]]) {
+    env.OPENTV_LOCAL_H3_IMAGE_EDIT_WORKFLOW = JSON.stringify({
+      1: { class_type: 'Edit', inputs: { text: '{{PROMPT}}', images: slots.map(n => '{{REF_IMAGE_' + n + '}}') } },
+    });
+    await assert.rejects(validate([image('locked', model)], undefined, new Map([['locked', locked]]), true), error => {
+      assert.ok(error instanceof Error);
+      assert.match(error.message, /OPENTV_LOCAL_H3_IMAGE_EDIT_WORKFLOW.*REF_IMAGE_1/);
+      assert.deepEqual(operationFailure(error), { status: 400, code: 'node_validation_error' });
+      return true;
+    });
+  }
+  assert.equal(probe.mock.callCount(), 0);
+});
+
+test('batch preflight validates the slot count for each edit before running upstream nodes', async t => {
+  const { validate, env } = await fixture(t, { notes: 'engine=comfyui' });
+  env.OPENTV_LOCAL_H3_IMAGE_EDIT_WORKFLOW = JSON.stringify({
+    1: { class_type: 'Edit', inputs: { text: '{{PROMPT}}', image: '{{REF_IMAGE_1}}' } },
+  });
+  const paths: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    paths.push(new URL(url).pathname);
+    return Response.json({ ready: true, MiniMaxH3ImageGenerate: {} });
+  });
+  const locked = { hasReferenceImages: false, imagePaths: [], consistencyImagePaths: ['a.png', 'b.png'] };
+  const one = { hasReferenceImages: true, imagePaths: ['__planned_image__:source'] };
+  const two = { ...one, imagePaths: [...one.imagePaths, 'second.png'] };
+  await assert.rejects(validate([image('locked', model), image('one', model), image('two', model)],
+    undefined, new Map([['locked', locked], ['one', one], ['two', two]]), true), error => {
+    assert.ok(error instanceof Error);
+    assert.match(error.message, /Expected 2, found 1/);
+    assert.deepEqual(operationFailure(error), { status: 400, code: 'node_validation_error' });
+    return true;
+  });
+  assert.deepEqual(paths, ['/system_stats', '/object_info/MiniMaxH3ImageGenerate', '/system_stats']);
+});
 
 test('Tela probes edits for consistency images even after caching a plain generation', async t => {
   const { validate } = await fixture(t);

@@ -1,7 +1,7 @@
 import { videoUpscaleProtocol } from '../../shared/video-upscale.ts';
 import { runwayModel, runwayVideoModel, runwayProviderId, runwayUrl, usesRunway } from '../../shared/runway.ts';
 import type { ProviderGatewayLike } from '../workflows/executor.ts';
-import { validateVideoRequest, type VideoGenerationRequest } from './video-request.ts';
+import { assertVideoReferenceCount, validateVideoRequest, type VideoGenerationRequest } from './video-request.ts';
 export type { VideoGenerationRequest } from './video-request.ts';
 import type { NodeModelValidationContext, WorkflowVideoInput } from '../workflows/execution-provider.ts';
 import { isSpeechRequest } from './compatible-speech.ts';
@@ -125,8 +125,9 @@ import { localFailure } from './local-diagnostics.ts';
 import { generateLocalAgentText } from './local-agent-text.ts';
 import {
   DEFAULT_LOCAL_H3_URL, detectLocalVideoEngine, generateLocalImage, generateLocalVideo,
-  listLocalVideoModels, preflightLocalImage, testLocalVideoConnection,
+  listLocalVideoModels, localSeed, testLocalVideoConnection,
 } from './local-video.ts';
+import { prepareLocalImageRequest, preflightLocalImageRequest } from './local-image-request.ts';
 import {
   clearOpenDesignCaches, withWorkflowAccount, hasWorkflowAccount,
   generateOpenDesignAudio, generateOpenDesignImage, generateOpenDesignText, generateOpenDesignVideo,
@@ -2697,9 +2698,13 @@ export class ProviderService {
     checkMaskDestination(provider, model, req.resolvedMask);
     if (provider.kind === 'runway') return (await import('./runway.ts')).upscale(req, provider, this.configPath);
     if (req.upscaleReview) throw new NodeValidationError('Runway provider changed.');
-    req = { ...req, referenceImages: withConsistencyImages(model, provider, req.referenceImages, req.consistencyImagePaths) };
+    const references = withConsistencyImages(model, provider, req.referenceImages, req.consistencyImagePaths);
+    if (references?.length) assertImageReferenceSupport(model, provider, req.mode);
+    const local = provider.kind === 'local-video'
+      ? await prepareLocalImageRequest(provider, model.id, req, references)
+      : undefined;
+    req = { ...req, referenceImages: local ? local.referenceImages : references };
     checkCompatibleLimits(model, req);
-    if (req.referenceImages?.length) assertImageReferenceSupport(model, provider, req.mode);
     // ImagineArt inputs are checked against the model catalog before the
     // dispatch hook, so an unsupported request never consumes a receipt.
     if (provider.kind === 'imagineart') await validateImagineArtImage(provider, model, req);
@@ -2847,15 +2852,11 @@ export class ProviderService {
 
     if (provider.kind === 'imagineart') return generateImagineArtImage(provider, model, req, saveOutputIfRequested);
 
-    if (provider.kind === 'local-video') {
-      const res = await generateLocalImage({
-        baseUrl: provider.baseUrl, apiKey: provider.apiKey, notes: provider.notes,
-        model: model.id, prompt: req.prompt, aspectRatio: req.aspectRatio, resolution: req.resolution,
-        referenceImages: req.referenceImages, signal: req.signal,
-        beforeDispatch: req.beforeDispatch, onProgress: req.onProgress,
-      });
+    if (local) {
+      const res = await generateLocalImage(local);
       const outputs = await saveOutputIfRequested(res.outputs, req.saveToPath);
       return {
+        imageEdited: Boolean(local.referenceImages?.length),
         modelId: model.id,
         providerId: provider.id,
         predictionId: res.predictionId,
@@ -2913,9 +2914,7 @@ export class ProviderService {
       throw new NodeValidationError('Ref2VA requires a reference image.', 'video_ref_missing_image');
     }
     const singleInput = provider.kind === 'fal' || provider.kind === 'wavespeed' || engine === 'sglang';
-    if (referenceOnly && (singleInput || engine === 'comfyui' || engine === 'freevideo') && (req.referenceImages?.length ?? 0) > 1) {
-      throw new Error('当前视频通道仅支持一张参考图，请移除多余图片或切换到支持多参考图的通道。');
-    }
+    assertVideoReferenceCount(provider, videoMode, req.referenceImages?.length ?? 0);
     const image = referenceOnly && singleInput ? req.referenceImages?.[0] ?? (engine ? req.image : undefined) : req.image;
     if (singleInput) currentGeneration()?.frames(!!image, engine === 'sglang' && !!req.lastImage);
     if (provider.kind === 'imagineart') await validateImagineArtVideo(provider, model, req, image);
@@ -3075,13 +3074,13 @@ export class ProviderService {
         notes: provider.notes,
         model: model.id,
         prompt: req.prompt,
+        negativePrompt: typeof req.extraParams?.negative_prompt === 'string' ? req.extraParams.negative_prompt : undefined,
         image,
         lastImage: req.lastImage,
         referenceImages: req.referenceImages,
         duration: req.duration,
-        resolution: req.resolution,
-        aspectRatio: req.aspectRatio,
-        seed: typeof req.extraParams?.seed === 'number' ? req.extraParams.seed : undefined,
+        resolution: req.resolution, aspectRatio: req.aspectRatio,
+        seed: localSeed(req.extraParams?.seed),
         signal: req.signal,
         onProgress: req.onProgress,
       });
@@ -3412,10 +3411,7 @@ export function createWorkflowProviderAdapter(service: ProviderService = getProv
           checkMaskDestination(binding.provider, binding.model, context.resolvedMask);
           const paths = withConsistencyImages(binding.model, binding.provider, context.imagePaths, context.consistencyImagePaths);
           if (workflowPreflight && binding.provider.kind === 'local-video' && binding.model.id === 'local/minimax-h3-image') {
-            const edit = Boolean(context.hasReferenceImages || paths?.length);
-            const probe = JSON.stringify(['local-image', binding.provider.id, edit]);
-            if (!checked.has(probe)) await preflightLocalImage(binding.provider, edit, signal);
-            checked.add(probe);
+            await preflightLocalImageRequest(binding.provider, binding.model.id, context, paths?.length ?? 0, checked, signal);
           } else if (binding.provider.kind === 'openai-compatible') {
             if (context.missingImageInput) throw new ModelUnavailableError(binding.model.id, 'Missing source image. 请检查原图文件或先生成上游图片。');
             const params = { ...data, aspectRatio: context.aspectRatio ?? data.aspectRatio };
@@ -3431,9 +3427,11 @@ export function createWorkflowProviderAdapter(service: ProviderService = getProv
         const checkVideoSpecs = modeLower !== 'upscale' && (data.durationSec !== undefined || data.resolution);
         const inputs = context.videoInputs;
         const mixed = context.referenceReview || hasReferenceMedia(inputs?.references);
-        if (type === 'video' && (mixed || (rawModel && checkVideoSpecs) || (checkCompatible &&
+        const multipleRefs = context.mode === 'reference-to-video' && inputs && inputs.referenceImages.length > 1;
+        if (type === 'video' && (multipleRefs || mixed || (rawModel && checkVideoSpecs) || (checkCompatible &&
             (rawModel || data.providerId || inputs?.image || inputs?.lastImage || inputs?.referenceImages.length || inputs?.video)))) {
           const { model, provider } = await resolveBinding().catch(error => videoBindingError(error, data, compatibleProviders));
+          if (multipleRefs) assertVideoReferenceCount(provider, context.mode, inputs.referenceImages.length);
           if (mixed || referenceProtocol(model.compatible?.protocol)) {
             const { preflightReferences } = await import('./reference-inputs.ts');
             await preflightReferences(model, provider, data, context, workflowPreflight, signal);
