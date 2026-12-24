@@ -41,7 +41,7 @@ interface TurnBinding {
 }
 
 const readTools = new Set([
-  'list_models', 'get_canvas', 'get_node', 'list_assets', 'list_templates', 'get_job', 'list_jobs',
+  'list_models', 'get_canvas', 'validate_canvas', 'get_node', 'list_assets', 'list_templates', 'get_job', 'list_jobs',
   'get_project_snapshot', 'read_canvas_file', 'list_project_files', 'update_plan',
   'inspect_media', 'doctor', 'account_status', 'list_projects', 'list_canvases', 'read_tool_result',
   'interactive_list', 'interactive_get', 'interactive_validate', 'interactive_simulate',

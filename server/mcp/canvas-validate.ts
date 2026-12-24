@@ -1,22 +1,28 @@
-import { existsSync } from 'node:fs';
 import * as z from 'zod';
 import { workflowLevels, withReferenceDependencies } from '../../shared/canvas-inputs.ts';
-import { isTemplateMedia } from '../../shared/media-refs.ts';
-import { isModelAvailable } from '../../shared/model-capabilities.ts';
+import { isTemplateMedia, mediaHealthKey } from '../../shared/media-refs.ts';
+import { isModelAvailable, matchOpenDesignModel } from '../../shared/model-capabilities.ts';
+import { resolveModelAlias } from '../../shared/model-presets.ts';
 import {
+  collectConsumedNodeMediaRefs,
   formatWorkflowValidationIssue,
-  isLocalRelativeMediaPath,
   isWorkflowSource,
   workflowInputIssues,
+  type ConsumedMediaRef,
+  type MediaHealthMap,
   type NodeValidationLocale,
 } from '../../shared/node-validation.ts';
 import type {
   CanvasDocument,
   CanvasNode,
+  ModelCatalogWarning,
   ModelDescriptor,
+  ModelModality,
   NodeType,
   StoryEntity,
 } from '../../shared/types.ts';
+import { parseWorkflowScope } from '../../shared/workflow-scope.ts';
+import { inspectCanvasMediaHealth } from '../media/validate-media.ts';
 import { normalizeCanvasMedia } from '../projects/account-models.ts';
 import type { McpToolCategory, McpToolDefinition } from './tools.ts';
 
@@ -41,6 +47,23 @@ function resolveValidationLocale(locale?: string): NodeValidationLocale {
   return VALIDATION_LOCALE_TABLE[key] ?? 'en-US';
 }
 
+function modalityForNodeType(type: NodeType): ModelModality | undefined {
+  switch (type) {
+    case 'text':
+    case 'script':
+    case 'director':
+      return 'text';
+    case 'image':
+      return 'image';
+    case 'video':
+      return 'video';
+    case 'audio':
+      return 'audio';
+    default:
+      return undefined;
+  }
+}
+
 export type CanvasValidationSeverity = 'error' | 'warning';
 
 export interface CanvasValidationItem {
@@ -54,6 +77,7 @@ export interface CanvasValidationItem {
   mode?: string;
   relativePath?: string;
   modelId?: string;
+  providerId?: string;
 }
 
 export interface CanvasValidationSummary {
@@ -82,8 +106,9 @@ export interface ValidateCanvasOptions {
   nodeIds?: readonly string[];
   locale?: NodeValidationLocale;
   models?: readonly ModelDescriptor[];
+  catalogWarnings?: readonly ModelCatalogWarning[];
+  mediaHealth?: MediaHealthMap;
   checkModels?: boolean;
-  checkAssetExists?: (relativePath: string, sourceProjectId?: string) => Promise<boolean>;
 }
 
 function findCycleNodeIds(canvas: CanvasDocument, nodes: readonly CanvasNode[]): string[] {
@@ -147,24 +172,88 @@ function findCycleNodeIds(canvas: CanvasDocument, nodes: readonly CanvasNode[]):
 
 function matchCatalogModel(
   models: readonly ModelDescriptor[],
-  modelId: string,
+  rawModelId: string,
+  modality: ModelModality,
   providerId?: string,
 ): ModelDescriptor | undefined {
-  const trimmed = modelId.trim();
+  const trimmed = rawModelId.trim();
   if (!trimmed) return undefined;
-  return models.find((entry) => {
-    if (providerId && entry.providerId && entry.providerId !== providerId) return false;
-    return entry.id === trimmed || entry.id.endsWith(`/${trimmed}`);
-  });
+  const resolved = resolveModelAlias(trimmed);
+  const byModality = models.filter(
+    (entry) => entry.modality === modality && (!providerId || entry.providerId === providerId),
+  );
+  const direct = byModality.find(
+    (entry) =>
+      entry.id === trimmed ||
+      entry.id === resolved ||
+      entry.aliases?.includes(trimmed) ||
+      entry.aliases?.includes(resolved),
+  );
+  if (direct) return direct;
+  return matchOpenDesignModel(trimmed, resolved, modality, byModality);
+}
+
+export function collectWorkflowConsumedMediaRefs(
+  canvas: CanvasDocument,
+  options: {
+    nodeIds?: readonly string[];
+    entities?: readonly StoryEntity[];
+    models?: readonly ModelDescriptor[];
+  } = {},
+): ConsumedMediaRef[] {
+  const targetSet = options.nodeIds !== undefined ? new Set(options.nodeIds) : undefined;
+  const executableNodes = canvas.nodes.filter(
+    (node) => (!targetSet || targetSet.has(node.id)) && !isWorkflowSource(canvas, node),
+  );
+  const levels = workflowLevels(withReferenceDependencies(canvas, options.entities), executableNodes);
+  if (!levels) return [];
+
+  const templateImageKeys = new Set<string>();
+  for (const node of canvas.nodes) {
+    for (const ref of node.data?.outputAssets ?? []) {
+      if (isTemplateMedia(ref) && ref.kind === 'image') {
+        templateImageKeys.add(mediaHealthKey(ref.kind, ref.relativePath));
+      }
+    }
+  }
+
+  const refs: ConsumedMediaRef[] = [];
+  const planned = new Set<string>();
+  for (const level of levels) {
+    for (const node of level) {
+      for (const ref of collectConsumedNodeMediaRefs(canvas, node, {
+        plannedUpstreamNodeIds: planned,
+        entities: options.entities,
+        catalog: options.models,
+      })) {
+        if (templateImageKeys.has(mediaHealthKey(ref.kind, ref.relativePath))) continue;
+        refs.push(ref);
+      }
+    }
+    for (const node of level) planned.add(node.id);
+  }
+  return refs;
+}
+
+function isCatalogFailureWarning(warning: ModelCatalogWarning): boolean {
+  return (
+    warning.code === 'text_catalog_failed' ||
+    warning.code === 'media_catalog_failed' ||
+    warning.code === 'provider_catalog_failed'
+  );
 }
 
 export async function validateCanvasWorkflow(
   options: ValidateCanvasOptions,
 ): Promise<CanvasValidationReport> {
-  const { canvas, entities, nodeIds, models, checkAssetExists } = options;
+  const { canvas, entities, nodeIds, models, catalogWarnings, mediaHealth } = options;
   const locale: NodeValidationLocale = options.locale ?? 'en-US';
   const issues: CanvasValidationItem[] = [];
   const warnings: CanvasValidationItem[] = [];
+
+  if (nodeIds !== undefined) {
+    parseWorkflowScope({ nodeIds });
+  }
 
   const nodeById = new Map<string, CanvasNode>(canvas.nodes.map((node) => [node.id, node]));
 
@@ -189,7 +278,7 @@ export async function validateCanvasWorkflow(
     }
   }
 
-  const targetSet = nodeIds && nodeIds.length > 0 ? new Set(nodeIds) : undefined;
+  const targetSet = nodeIds !== undefined ? new Set(nodeIds) : undefined;
   if (targetSet) {
     for (const requestedId of targetSet) {
       if (!nodeById.has(requestedId)) {
@@ -221,7 +310,7 @@ export async function validateCanvasWorkflow(
     });
   } else {
     executionLevels = levels.map((level) => level.map((node) => node.id));
-    for (const entry of workflowInputIssues(canvas, nodeIds, locale, entities, models)) {
+    for (const entry of workflowInputIssues(canvas, nodeIds, locale, entities, models, mediaHealth)) {
       const formatted = formatWorkflowValidationIssue(
         entry.issue,
         entry.node,
@@ -239,65 +328,44 @@ export async function validateCanvasWorkflow(
     }
   }
 
-  if (checkAssetExists) {
-    const checkedPaths = new Map<string, boolean>();
-    const verifyLocalAsset = async (
-      node: CanvasNode,
-      rawPath: string | undefined,
-      sourceProjectId?: string,
-    ) => {
-      const rel = rawPath?.trim();
-      if (!rel || !isLocalRelativeMediaPath(rel)) return;
-      const cacheKey = `${sourceProjectId ?? ''}:${rel}`;
-      let exists = checkedPaths.get(cacheKey);
-      if (exists === undefined) {
-        exists = await checkAssetExists(rel, sourceProjectId);
-        checkedPaths.set(cacheKey, exists);
-      }
-      if (!exists) {
-        issues.push({
-          severity: 'error',
-          code: 'media_input_missing',
-          nodeId: node.id,
-          nodeType: node.type,
-          relativePath: rel,
-          message: `Node "${node.data.label?.trim() || node.id}" references missing local asset "${rel}".`,
-        });
-      }
-    };
-
-    for (const node of scopedNodes) {
-      for (const ref of node.data.inputAssets ?? []) {
-        if (!isTemplateMedia(ref)) await verifyLocalAsset(node, ref.relativePath, ref.sourceProjectId);
-      }
-      for (const ref of node.data.outputAssets ?? []) {
-        if (!isTemplateMedia(ref)) await verifyLocalAsset(node, ref.relativePath, ref.sourceProjectId);
-      }
-      if (node.data.imageMask) {
-        await verifyLocalAsset(node, node.data.imageMask.relativePath);
-      }
-      for (const cam of node.data.stage3d?.cameras ?? []) {
-        await verifyLocalAsset(node, cam.lastCapturePath);
-      }
-      for (const clip of node.data.editorTimeline?.clips ?? []) {
-        await verifyLocalAsset(node, clip.assetPath);
-      }
+  const failedCatalogModalities = new Set<ModelModality>();
+  const failedCatalogProviders = new Set<string>();
+  let hasGlobalCatalogFailure = false;
+  if (options.checkModels !== false && catalogWarnings?.length) {
+    for (const warning of catalogWarnings) {
+      if (!isCatalogFailureWarning(warning)) continue;
+      if (warning.modality) failedCatalogModalities.add(warning.modality);
+      else if (warning.providerId) failedCatalogProviders.add(warning.providerId);
+      else hasGlobalCatalogFailure = true;
+      warnings.push({
+        severity: 'warning',
+        code: warning.code,
+        providerId: warning.providerId,
+        message: warning.message,
+      });
     }
   }
 
-  if (options.checkModels !== false && models && models.length > 0) {
+  if (options.checkModels !== false && models) {
     for (const node of executableNodes) {
       const boundModel = node.data.model?.trim();
-      if (!boundModel) continue;
-      const matched = matchCatalogModel(models, boundModel, node.data.providerId);
+      const modality = modalityForNodeType(node.type);
+      if (!boundModel || !modality) continue;
+      const matched = matchCatalogModel(models, boundModel, modality, node.data.providerId);
       if (!matched) {
+        const providerFailed = node.data.providerId
+          ? failedCatalogProviders.has(node.data.providerId)
+          : failedCatalogProviders.size > 0;
+        if (hasGlobalCatalogFailure || failedCatalogModalities.has(modality) || providerFailed) {
+          continue;
+        }
         warnings.push({
           severity: 'warning',
           code: 'model_not_found',
           nodeId: node.id,
           nodeType: node.type,
           modelId: boundModel,
-          message: `Node "${node.data.label?.trim() || node.id}" binds model "${boundModel}", which was not found in the active model catalog.`,
+          message: `Node "${node.data.label?.trim() || node.id}" binds model "${boundModel}", which was not found in the active ${modality} model catalog.`,
         });
       } else if (!isModelAvailable(matched)) {
         warnings.push({
@@ -337,7 +405,7 @@ export function createValidateCanvasMcpTools(): McpToolDefinition[] {
       name: 'opentv_validate_canvas',
       title: 'Validate Canvas Workflow',
       description:
-        'Preflight-validate a canvas DAG before running paid nodes: checks dangling/self-loop edges, dependency cycles, topological execution levels, required node inputs, local referenced assets, and bound model availability.',
+        'Preflight-validate a canvas DAG before running paid nodes: checks dangling/self-loop edges, dependency cycles, topological execution levels, required node inputs, consumed media health, and bound model availability.',
       readOnlyHint: true,
       inputShape: {
         projectId: z.string().min(1),
@@ -346,6 +414,11 @@ export function createValidateCanvasMcpTools(): McpToolDefinition[] {
         checkModels: z.boolean().optional(),
       },
       handler: async (args, deps) => {
+        const nodeIds = Array.isArray(args.nodeIds) ? (args.nodeIds as string[]) : undefined;
+        if (nodeIds !== undefined) {
+          parseWorkflowScope({ nodeIds });
+        }
+
         const projectId = String(args.projectId);
         const project = await deps.projectStore.getProject(projectId);
         const canvas = await deps.projectStore.getCanvas(projectId, args.canvasId);
@@ -354,24 +427,31 @@ export function createValidateCanvasMcpTools(): McpToolDefinition[] {
           deps.state.currentProjectId = canvas.projectId;
           deps.state.currentCanvasId = canvas.id;
         }
-        const { models } = await deps.providers.listModelsWithWarnings();
+
+        const { models, warnings: catalogWarnings } = await deps.providers.listModelsWithWarnings({
+          signal: deps.signal,
+        });
+        const consumedRefs = collectWorkflowConsumedMediaRefs(canvas, {
+          nodeIds,
+          entities: project.entities,
+          models,
+        });
+        const mediaHealth = consumedRefs.length
+          ? await inspectCanvasMediaHealth(deps.projectStore, project, canvas, {
+              signal: deps.signal,
+              assets: consumedRefs,
+            })
+          : {};
+
         const report = await validateCanvasWorkflow({
           canvas,
           entities: project.entities,
-          nodeIds: Array.isArray(args.nodeIds) ? (args.nodeIds as string[]) : undefined,
+          nodeIds,
           locale: resolveValidationLocale(deps.locale),
           models,
+          catalogWarnings,
+          mediaHealth,
           checkModels: args.checkModels !== false,
-          checkAssetExists: async (relativePath, sourceProjectId) => {
-            try {
-              const targetProjectId = sourceProjectId?.trim() || projectId;
-              const absPath = await deps.projectStore.resolveAssetAbsolutePath(targetProjectId, relativePath);
-              return existsSync(absPath);
-            } catch (err) {
-              if (err instanceof Error) return false;
-              return false;
-            }
-          },
         });
         return { ...report };
       },

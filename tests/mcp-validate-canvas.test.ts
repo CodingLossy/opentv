@@ -3,8 +3,11 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
+import { TurnGuard } from '../server/agents/turn-guard.ts';
 import { validateCanvasWorkflow } from '../server/mcp/canvas-validate.ts';
 import { callOpenTvMcpTool, createDefaultMcpDeps } from '../server/mcp/tools.ts';
+import { classifyAgentTool } from '../shared/agent-utils.ts';
+import { NodeValidationError } from '../shared/node-validation.ts';
 import type { CanvasDocument, ModelDescriptor } from '../shared/types.ts';
 
 export const validateCanvasTools = {
@@ -75,7 +78,7 @@ describe('opentv_validate_canvas', () => {
     assert.deepEqual(report.executionLevels, [['n-text'], ['n-img'], ['n-vid']]);
   });
 
-  it('detects dependency cycles, dangling edges, and self-loops', async () => {
+  it('detects dependency cycles (excluding downstream nodes), dangling edges, and self-loops', async () => {
     const canvas = makeCanvas({
       nodes: [
         {
@@ -117,181 +120,269 @@ describe('opentv_validate_canvas', () => {
     assert.deepEqual(report.executionLevels, []);
   });
 
-  it('reports missing node inputs, missing local assets, and unavailable model warnings', async () => {
+  it('reports catalog load failures as warnings instead of model_not_found and respects modality matching', async () => {
     const canvas = makeCanvas({
       nodes: [
         {
-          id: 'n-img-empty',
+          id: 'n-img',
           type: 'image',
           position: { x: 0, y: 0 },
           data: {
             nodeType: 'image',
-            label: 'Empty Image',
+            label: 'Image Shot',
             status: 'idle',
             mode: 'text-to-image',
-            model: 'provider/unavailable-model',
-          },
-        },
-        {
-          id: 'n-vid-missing-asset',
-          type: 'video',
-          position: { x: 300, y: 0 },
-          data: {
-            nodeType: 'video',
-            label: 'Missing Asset Shot',
-            status: 'idle',
-            mode: 'image-to-video',
-            prompt: 'Pan left',
-            inputAssets: [
-              {
-                id: 'asset-1',
-                kind: 'image',
-                name: 'missing.png',
-                relativePath: 'assets/images/missing.png',
-                createdAt: '2026-01-01T00:00:00.000Z',
-              },
-            ],
+            prompt: 'A neon alley',
+            model: 'provider/shared-name',
           },
         },
       ],
-      edges: [],
     });
 
-    const models: ModelDescriptor[] = [
+    const wrongModalityOnly: ModelDescriptor[] = [
       {
-        id: 'provider/unavailable-model',
-        name: 'Unavailable Model',
-        displayName: 'Unavailable Model',
+        id: 'provider/shared-name',
+        name: 'Shared Name Video',
+        displayName: 'Shared Name Video',
         providerId: 'provider',
         providerKind: 'openai-compatible',
-        modality: 'image',
-        categories: ['image'],
+        modality: 'video',
+        categories: ['video'],
         costTier: 'standard',
-        available: false,
+        available: true,
       },
     ];
 
-    const report = await validateCanvasWorkflow({
+    const wrongModalityReport = await validateCanvasWorkflow({
       canvas,
       locale: 'en-US',
-      models,
-      checkAssetExists: async () => false,
+      models: wrongModalityOnly,
     });
+    assert.equal(wrongModalityReport.valid, true);
+    assert.ok(wrongModalityReport.warnings.some((w) => w.code === 'model_not_found' && w.nodeId === 'n-img'));
 
-    assert.equal(report.valid, false);
-    assert.ok(report.issues.some((i) => i.nodeId === 'n-img-empty' && i.code === 'image_t2i_missing_prompt'));
-    assert.ok(report.issues.some((i) => i.nodeId === 'n-vid-missing-asset' && i.code === 'media_input_missing'));
-    assert.ok(report.warnings.some((w) => w.nodeId === 'n-img-empty' && w.code === 'model_unavailable'));
-
-    const suppressed = await validateCanvasWorkflow({
+    const catalogFailedReport = await validateCanvasWorkflow({
       canvas,
       locale: 'en-US',
-      models,
-      checkModels: false,
-      checkAssetExists: async () => false,
-    });
-    assert.equal(suppressed.warnings.length, 0);
-    assert.ok(suppressed.issues.some((i) => i.nodeId === 'n-img-empty' && i.code === 'image_t2i_missing_prompt'));
-  });
-
-  it('skips template remote placeholders and passes sourceProjectId for cross-project assets', async () => {
-    const seen: Array<{ rel: string; sourceProjectId?: string }> = [];
-    const canvas = makeCanvas({
-      nodes: [
+      models: [],
+      catalogWarnings: [
         {
-          id: 'n-vid-tpl',
-          type: 'video',
-          position: { x: 0, y: 0 },
-          data: {
-            nodeType: 'video',
-            label: 'Template Shot',
-            status: 'idle',
-            mode: 'image-to-video',
-            prompt: 'Slow pan',
-            inputAssets: [
-              {
-                id: 'tpl-1',
-                kind: 'image',
-                name: 'frame.png',
-                relativePath: 'remote/frame-01.png',
-                url: 'https://files.tapnow.art/sample/frame-01.png',
-                createdAt: '2026-01-01T00:00:00.000Z',
-              },
-              {
-                id: 'xproj-1',
-                kind: 'image',
-                name: 'ref.png',
-                relativePath: 'assets/images/ref.png',
-                sourceProjectId: 'proj-other',
-                createdAt: '2026-01-01T00:00:00.000Z',
-              },
-            ],
-          },
+          providerId: 'provider',
+          modality: 'image',
+          code: 'media_catalog_failed',
+          message: 'Upstream catalog unreachable',
         },
       ],
     });
-
-    const report = await validateCanvasWorkflow({
-      canvas,
-      locale: 'en-US',
-      checkAssetExists: async (rel, sourceProjectId) => {
-        seen.push({ rel, sourceProjectId });
-        return sourceProjectId === 'proj-other';
-      },
-    });
-    assert.equal(report.valid, true);
-    assert.deepEqual(seen, [{ rel: 'assets/images/ref.png', sourceProjectId: 'proj-other' }]);
+    assert.equal(catalogFailedReport.valid, true);
+    assert.ok(catalogFailedReport.warnings.some((w) => w.code === 'media_catalog_failed'));
+    assert.equal(catalogFailedReport.warnings.some((w) => w.code === 'model_not_found'), false);
   });
 
-  it('executes end-to-end via callOpenTvMcpTool in an isolated temp workspace', async () => {
-    const tmpRoot = await makeTempDir('opentv-validate-mcp-');
+  it('treats remote template media and old outputs waiting to be regenerated as valid', async (t) => {
+    const tmpRoot = await makeTempDir('opentv-validate-tpl-');
     const deps = createDefaultMcpDeps({
       projectsRoot: path.join(tmpRoot, 'projects'),
       configPath: path.join(tmpRoot, 'config.json'),
     });
     deps.skipToolCallTracking = true;
+    t.mock.method(deps.providers, 'listModelsWithWarnings', async () => ({ models: [], warnings: [] }));
 
-    const created = await callOpenTvMcpTool(
-      'opentv_create_project',
-      { name: 'Validation Smoke', kind: 'short-drama' },
-      deps,
-    );
-    assert.equal(created.isError, undefined);
-    const createdBody = created.structuredContent as {
-      project: { id: string };
-      canvas: { id: string };
-    };
-    const projectId = createdBody.project.id;
-    const canvasId = createdBody.canvas.id;
-
-    const added = await callOpenTvMcpTool(
-      'opentv_add_node',
-      {
-        projectId,
-        canvasId,
-        type: 'image',
-        label: 'Promptless Image',
-        position: { x: 100, y: 100 },
-        mode: 'text-to-image',
+    // 1. Canvas with remote template media placeholder on an upstream source image node
+    const tplProj = await deps.projectStore.createProject({ name: 'Template Media', kind: 'short-drama' });
+    const tplImg = await deps.projectStore.addNode(tplProj.project.id, tplProj.canvas.id, {
+      type: 'image',
+      position: { x: 100, y: 100 },
+      data: {
+        label: 'Template Keyframe',
+        status: 'completed',
+        outputAssets: [
+          {
+            id: 'tpl-ref-1',
+            kind: 'image',
+            name: 'frame.png',
+            relativePath: 'remote/frame-01.png',
+            url: 'https://files.tapnow.art/sample/frame-01.png',
+            createdAt: '2026-01-01T00:00:00.000Z',
+          },
+        ],
       },
+    });
+    const tplVid = await deps.projectStore.addNode(tplProj.project.id, tplProj.canvas.id, {
+      type: 'video',
+      position: { x: 400, y: 100 },
+      data: {
+        label: 'Template Video',
+        status: 'idle',
+        mode: 'image-to-video',
+        prompt: 'Slow pan',
+      },
+    });
+    await deps.projectStore.connectNodes(tplProj.project.id, tplProj.canvas.id, {
+      source: tplImg.node.id,
+      target: tplVid.node.id,
+      targetHandle: 'first_frame',
+    });
+    const tplRes = await callOpenTvMcpTool(
+      'opentv_validate_canvas',
+      { projectId: tplProj.project.id, canvasId: tplProj.canvas.id },
       deps,
     );
-    assert.equal(added.isError, undefined);
+    assert.equal(tplRes.isError, undefined);
+    assert.equal((tplRes.structuredContent as { valid: boolean }).valid, true);
+
+    // 2. Canvas with an executable node whose old output file is missing (will be regenerated)
+    const regenProj = await deps.projectStore.createProject({ name: 'Regen Output', kind: 'short-drama' });
+    const imgNode = await deps.projectStore.addNode(regenProj.project.id, regenProj.canvas.id, {
+      type: 'image',
+      position: { x: 100, y: 100 },
+      data: {
+        label: 'Keyframe To Regenerate',
+        status: 'completed',
+        mode: 'text-to-image',
+        prompt: 'Hero standing in the rain',
+        outputAssets: [
+          {
+            id: 'old-out-1',
+            kind: 'image',
+            name: 'deleted-old.png',
+            relativePath: 'assets/images/deleted-old.png',
+            createdAt: '2026-01-01T00:00:00.000Z',
+          },
+        ],
+      },
+    });
+    const vidNode = await deps.projectStore.addNode(regenProj.project.id, regenProj.canvas.id, {
+      type: 'video',
+      position: { x: 400, y: 100 },
+      data: {
+        label: 'Downstream Video',
+        status: 'idle',
+        mode: 'image-to-video',
+        prompt: 'Zoom in slowly',
+      },
+    });
+    await deps.projectStore.connectNodes(regenProj.project.id, regenProj.canvas.id, {
+      source: imgNode.node.id,
+      target: vidNode.node.id,
+      targetHandle: 'first_frame',
+    });
+
+    const regenRes = await callOpenTvMcpTool(
+      'opentv_validate_canvas',
+      { projectId: regenProj.project.id, canvasId: regenProj.canvas.id },
+      deps,
+    );
+    assert.equal(regenRes.isError, undefined);
+    assert.equal((regenRes.structuredContent as { valid: boolean }).valid, true);
+
+    // 3. Running ONLY the downstream video node (outside nodeIds) MUST detect the missing upstream file
+    const partialRes = await callOpenTvMcpTool(
+      'opentv_validate_canvas',
+      { projectId: regenProj.project.id, canvasId: regenProj.canvas.id, nodeIds: [vidNode.node.id] },
+      deps,
+    );
+    assert.equal(partialRes.isError, undefined);
+    const partialReport = partialRes.structuredContent as { valid: boolean; issues: Array<{ code: string }> };
+    assert.equal(partialReport.valid, false);
+    assert.equal(partialReport.issues[0]?.code, 'media_input_missing');
+  });
+
+  it('matches the real WorkflowExecutor failure reason on an invalid canvas and rejects empty nodeIds', async (t) => {
+    const tmpRoot = await makeTempDir('opentv-validate-parity-');
+    const deps = createDefaultMcpDeps({
+      projectsRoot: path.join(tmpRoot, 'projects'),
+      configPath: path.join(tmpRoot, 'config.json'),
+    });
+    deps.skipToolCallTracking = true;
+    t.mock.method(deps.providers, 'listModelsWithWarnings', async () => ({ models: [], warnings: [] }));
+
+    const { project, canvas } = await deps.projectStore.createProject({ name: 'Parity Check', kind: 'short-drama' });
+    const imgNode = await deps.projectStore.addNode(project.id, canvas.id, {
+      type: 'image',
+      position: { x: 100, y: 100 },
+      data: { label: 'Promptless Image', status: 'idle', mode: 'text-to-image' },
+    });
+
+    // Empty nodeIds must fail just like parseWorkflowScope in a normal run
+    const emptyIdsRes = await callOpenTvMcpTool(
+      'opentv_validate_canvas',
+      { projectId: project.id, canvasId: canvas.id, nodeIds: [] },
+      deps,
+    );
+    assert.equal(emptyIdsRes.isError, true);
+
+    // Compare real WorkflowExecutor validation error code with opentv_validate_canvas
+    let executorErrorCode: string | undefined;
+    try {
+      await deps.executor.runWorkflow(project.id, canvas.id, { nodeIds: [imgNode.node.id] });
+    } catch (error) {
+      if (error instanceof NodeValidationError) executorErrorCode = error.code;
+    }
+    assert.equal(executorErrorCode, 'image_t2i_missing_prompt');
 
     const validated = await callOpenTvMcpTool(
       'opentv_validate_canvas',
-      { projectId, canvasId, checkModels: false },
+      { projectId: project.id, canvasId: canvas.id, nodeIds: [imgNode.node.id] },
       deps,
     );
     assert.equal(validated.isError, undefined);
-    const report = validated.structuredContent as {
-      valid: boolean;
-      issues: Array<{ code: string }>;
-      summary: { totalNodes: number; errorCount: number };
-    };
+    const report = validated.structuredContent as { valid: boolean; issues: Array<{ code: string }> };
     assert.equal(report.valid, false);
-    assert.equal(report.summary.totalNodes, 1);
-    assert.equal(report.summary.errorCount, 1);
-    assert.equal(report.issues[0]?.code, 'image_t2i_missing_prompt');
+    assert.equal(report.issues[0]?.code, executorErrorCode);
+  });
+
+  it('never mutates canvas, creates jobs, or invokes generation endpoints, and works in plan mode', async (t) => {
+    const tmpRoot = await makeTempDir('opentv-validate-readonly-');
+    const deps = createDefaultMcpDeps({
+      projectsRoot: path.join(tmpRoot, 'projects'),
+      configPath: path.join(tmpRoot, 'config.json'),
+    });
+    deps.skipToolCallTracking = true;
+    t.mock.method(deps.providers, 'listModelsWithWarnings', async () => ({ models: [], warnings: [] }));
+    const genText = t.mock.method(deps.providers, 'generateText', async () => {
+      throw new Error('generateText must not be called');
+    });
+    const genImage = t.mock.method(deps.providers, 'generateImage', async () => {
+      throw new Error('generateImage must not be called');
+    });
+    const genVideo = t.mock.method(deps.providers, 'generateVideo', async () => {
+      throw new Error('generateVideo must not be called');
+    });
+
+    assert.equal(classifyAgentTool('opentv_validate_canvas').readOnly, true);
+
+    const { project, canvas } = await deps.projectStore.createProject({ name: 'Plan Mode Check', kind: 'short-drama' });
+    const added = await deps.projectStore.addNode(project.id, canvas.id, {
+      type: 'text',
+      position: { x: 100, y: 100 },
+      data: { label: 'Beat 1', status: 'idle', prompt: 'Opening scene' },
+    });
+    const revisionBefore = added.canvas.revision!;
+
+    const turn = new TurnGuard({
+      projectId: project.id,
+      canvasId: canvas.id,
+      revision: revisionBefore,
+      mode: 'plan',
+      selectedNodeIds: [],
+      initialNodeIds: [added.node.id],
+      requiredProviderIds: {},
+    }, 'validate-plan-turn');
+
+    const planResult = await callOpenTvMcpTool(
+      'opentv_validate_canvas',
+      { projectId: project.id, canvasId: canvas.id },
+      { ...deps, turn },
+    );
+    assert.equal(planResult.isError, undefined);
+    assert.equal((planResult.structuredContent as { valid: boolean }).valid, true);
+
+    const canvasAfter = await deps.projectStore.getCanvas(project.id, canvas.id);
+    assert.equal(canvasAfter.revision, revisionBefore);
+    assert.equal(deps.executor.listJobs(project.id).length, 0);
+    assert.equal(genText.mock.callCount(), 0);
+    assert.equal(genImage.mock.callCount(), 0);
+    assert.equal(genVideo.mock.callCount(), 0);
   });
 });
