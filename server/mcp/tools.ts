@@ -50,7 +50,7 @@ import { downloadVideo } from '../remake/url-ingest.ts';
 import type { AdaptService } from '../remake/adapt.ts';
 import { loadCreativeSopBundle } from '../remake/creative-sop.ts';
 import { createAdaptMcpTools } from './adapt-tools.ts';
-import { createInteractiveMcpTools, INTERACTIVE_MCP_TOOL_CATEGORIES } from './interactive-tools.ts';
+import { createValidateCanvasMcpTools, VALIDATE_CANVAS_MCP_TOOL_CATEGORIES } from './canvas-validate.ts'; import { createInteractiveMcpTools, INTERACTIVE_MCP_TOOL_CATEGORIES } from './interactive-tools.ts';
 import { enrichAssetRefsWithDimensions } from '../media/image-dimensions.ts';
 import { assertValidMediaInputs } from '../media/validate-media.ts';
 import {
@@ -3452,7 +3452,7 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
     },
   },
   ...createAdaptMcpTools({ validateExternalMediaPath, videoExtensions: VIDEO_EXTENSIONS }),
-  ...createInteractiveMcpTools(),
+  ...createInteractiveMcpTools(), ...createValidateCanvasMcpTools(),
 ];
 
 const TOOL_CATEGORY_BY_NAME: Record<string, McpToolCategory> = {
@@ -3497,7 +3497,7 @@ const TOOL_CATEGORY_BY_NAME: Record<string, McpToolCategory> = {
   opentv_export_project: 'export',
   opentv_list_templates: 'export',
   opentv_instantiate_template: 'export',
-  ...INTERACTIVE_MCP_TOOL_CATEGORIES,
+  ...INTERACTIVE_MCP_TOOL_CATEGORIES, ...VALIDATE_CANVAS_MCP_TOOL_CATEGORIES,
 };
 
 export interface McpToolCatalogEntry {
