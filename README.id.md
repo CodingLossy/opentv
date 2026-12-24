@@ -408,7 +408,7 @@ Tersedia kontrol headless penuh melalui Stdio terkelola (`~/.opentv/run-mcp.mjs`
 | **Proyek & Diagnostik (7)** | `opentv_doctor`, `opentv_list_projects`, `opentv_create_project`, `opentv_open_project`, `opentv_open_preview`, `opentv_list_canvases`, `opentv_create_canvas` | Diagnostik FFmpeg/penyedia, proyek, pratinjau & tab kanvas |
 | **Graf Kanvas (8)** | `opentv_get_canvas`, `opentv_get_node`, `opentv_add_node`, `opentv_update_node`, `opentv_delete_node`, `opentv_connect_nodes`, `opentv_disconnect_nodes`, `opentv_batch_build_workflow` | CRUD node, pergantian take, penyusunan batch DAG atomik & penguncian |
 | **Aset & QA (4)** | `opentv_list_assets`, `opentv_import_asset`, `opentv_extract_entities`, `opentv_inspect_media` | Impor berkas langsung, ekstraksi entitas/suara & QA FFprobe |
-| **Eksekusi & Model (6)** | `opentv_run_node`, `opentv_run_workflow`, `opentv_get_job`, `opentv_list_jobs`, `opentv_cancel_job`, `opentv_list_models` | Eksekusi single-shot/DAG, tugas asinkron & 631+ model |
+| **Eksekusi & Model (7)** | `opentv_validate_canvas`, `opentv_run_node`, `opentv_run_workflow`, `opentv_get_job`, `opentv_list_jobs`, `opentv_cancel_job`, `opentv_list_models` | Validasi prapenerbangan, eksekusi single-shot/DAG, tugas asinkron & 631+ model |
 | **Blocking 3D & Local H3 (4)** | `opentv_build_3d_sculta`, `opentv_render_3d_views`, `opentv_stage_update`, `opentv_local_h3_status` | Set `.glb` Rust Sculta, tampilan multi-sudut, kamera `stage3d` & pemeriksaan GPU H3 lokal |
 | **Mastering & Templat (4)** | `opentv_stitch_video`, `opentv_export_project`, `opentv_list_templates`, `opentv_instantiate_template` | Penggabungan FFmpeg + mux SRT, `.opentv.zip` & templat |
 

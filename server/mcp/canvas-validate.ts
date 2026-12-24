@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import * as z from 'zod';
 import { workflowLevels, withReferenceDependencies } from '../../shared/canvas-inputs.ts';
+import { isTemplateMedia } from '../../shared/media-refs.ts';
 import { isModelAvailable } from '../../shared/model-capabilities.ts';
 import {
   formatWorkflowValidationIssue,
@@ -47,6 +48,7 @@ export interface CanvasValidationItem {
   code: string;
   message: string;
   nodeId?: string;
+  nodeIds?: string[];
   nodeType?: NodeType;
   edgeId?: string;
   mode?: string;
@@ -80,35 +82,67 @@ export interface ValidateCanvasOptions {
   nodeIds?: readonly string[];
   locale?: NodeValidationLocale;
   models?: readonly ModelDescriptor[];
-  checkAssetExists?: (relativePath: string) => Promise<boolean>;
+  checkModels?: boolean;
+  checkAssetExists?: (relativePath: string, sourceProjectId?: string) => Promise<boolean>;
 }
 
 function findCycleNodeIds(canvas: CanvasDocument, nodes: readonly CanvasNode[]): string[] {
   const nodeIds = new Set(nodes.map((node) => node.id));
-  const inDegree = new Map<string, number>();
   const outgoing = new Map<string, string[]>();
+  const selfLoops = new Set<string>();
   for (const node of nodes) {
-    inDegree.set(node.id, 0);
     outgoing.set(node.id, []);
   }
   for (const edge of canvas.edges) {
     if (!nodeIds.has(edge.source) || !nodeIds.has(edge.target)) continue;
-    outgoing.get(edge.source)?.push(edge.target);
-    inDegree.set(edge.target, (inDegree.get(edge.target) ?? 0) + 1);
-  }
-  const queue = nodes.filter((node) => (inDegree.get(node.id) ?? 0) === 0).map((node) => node.id);
-  const visited = new Set<string>();
-  while (queue.length > 0) {
-    const current = queue.shift();
-    if (!current) continue;
-    visited.add(current);
-    for (const next of outgoing.get(current) ?? []) {
-      const nextDegree = (inDegree.get(next) ?? 1) - 1;
-      inDegree.set(next, nextDegree);
-      if (nextDegree === 0) queue.push(next);
+    if (edge.source === edge.target) {
+      selfLoops.add(edge.source);
     }
+    outgoing.get(edge.source)?.push(edge.target);
   }
-  return nodes.filter((node) => !visited.has(node.id)).map((node) => node.id);
+
+  let index = 0;
+  const indices = new Map<string, number>();
+  const lowlink = new Map<string, number>();
+  const onStack = new Set<string>();
+  const stack: string[] = [];
+  const inCycle = new Set<string>();
+
+  const strongConnect = (id: string) => {
+    indices.set(id, index);
+    lowlink.set(id, index);
+    index += 1;
+    stack.push(id);
+    onStack.add(id);
+
+    for (const next of outgoing.get(id) ?? []) {
+      if (!indices.has(next)) {
+        strongConnect(next);
+        lowlink.set(id, Math.min(lowlink.get(id) ?? 0, lowlink.get(next) ?? 0));
+      } else if (onStack.has(next)) {
+        lowlink.set(id, Math.min(lowlink.get(id) ?? 0, indices.get(next) ?? 0));
+      }
+    }
+
+    if (lowlink.get(id) === indices.get(id)) {
+      const component: string[] = [];
+      let member = stack.pop();
+      while (member !== undefined) {
+        onStack.delete(member);
+        component.push(member);
+        if (member === id) break;
+        member = stack.pop();
+      }
+      if (component.length > 1 || (component.length === 1 && selfLoops.has(component[0]))) {
+        for (const memberId of component) inCycle.add(memberId);
+      }
+    }
+  };
+
+  for (const node of nodes) {
+    if (!indices.has(node.id)) strongConnect(node.id);
+  }
+  return nodes.filter((node) => inCycle.has(node.id)).map((node) => node.id);
 }
 
 function matchCatalogModel(
@@ -182,6 +216,7 @@ export async function validateCanvasWorkflow(
     issues.push({
       severity: 'error',
       code: 'workflow_cycle',
+      nodeIds: cycleNodeIds,
       message: `Canvas workflow contains a dependency cycle involving nodes: ${cycleNodeIds.join(', ')}.`,
     });
   } else {
@@ -206,31 +241,51 @@ export async function validateCanvasWorkflow(
 
   if (checkAssetExists) {
     const checkedPaths = new Map<string, boolean>();
+    const verifyLocalAsset = async (
+      node: CanvasNode,
+      rawPath: string | undefined,
+      sourceProjectId?: string,
+    ) => {
+      const rel = rawPath?.trim();
+      if (!rel || !isLocalRelativeMediaPath(rel)) return;
+      const cacheKey = `${sourceProjectId ?? ''}:${rel}`;
+      let exists = checkedPaths.get(cacheKey);
+      if (exists === undefined) {
+        exists = await checkAssetExists(rel, sourceProjectId);
+        checkedPaths.set(cacheKey, exists);
+      }
+      if (!exists) {
+        issues.push({
+          severity: 'error',
+          code: 'media_input_missing',
+          nodeId: node.id,
+          nodeType: node.type,
+          relativePath: rel,
+          message: `Node "${node.data.label?.trim() || node.id}" references missing local asset "${rel}".`,
+        });
+      }
+    };
+
     for (const node of scopedNodes) {
-      const refs = [...(node.data.inputAssets ?? []), ...(node.data.outputAssets ?? [])];
-      for (const ref of refs) {
-        const rel = ref.relativePath?.trim();
-        if (!rel || !isLocalRelativeMediaPath(rel)) continue;
-        let exists = checkedPaths.get(rel);
-        if (exists === undefined) {
-          exists = await checkAssetExists(rel);
-          checkedPaths.set(rel, exists);
-        }
-        if (!exists) {
-          issues.push({
-            severity: 'error',
-            code: 'media_input_missing',
-            nodeId: node.id,
-            nodeType: node.type,
-            relativePath: rel,
-            message: `Node "${node.data.label?.trim() || node.id}" references missing local asset "${rel}".`,
-          });
-        }
+      for (const ref of node.data.inputAssets ?? []) {
+        if (!isTemplateMedia(ref)) await verifyLocalAsset(node, ref.relativePath, ref.sourceProjectId);
+      }
+      for (const ref of node.data.outputAssets ?? []) {
+        if (!isTemplateMedia(ref)) await verifyLocalAsset(node, ref.relativePath, ref.sourceProjectId);
+      }
+      if (node.data.imageMask) {
+        await verifyLocalAsset(node, node.data.imageMask.relativePath);
+      }
+      for (const cam of node.data.stage3d?.cameras ?? []) {
+        await verifyLocalAsset(node, cam.lastCapturePath);
+      }
+      for (const clip of node.data.editorTimeline?.clips ?? []) {
+        await verifyLocalAsset(node, clip.assetPath);
       }
     }
   }
 
-  if (models && models.length > 0) {
+  if (options.checkModels !== false && models && models.length > 0) {
     for (const node of executableNodes) {
       const boundModel = node.data.model?.trim();
       if (!boundModel) continue;
@@ -299,18 +354,18 @@ export function createValidateCanvasMcpTools(): McpToolDefinition[] {
           deps.state.currentProjectId = canvas.projectId;
           deps.state.currentCanvasId = canvas.id;
         }
-        const models = args.checkModels === false
-          ? undefined
-          : (await deps.providers.listModelsWithWarnings()).models;
+        const { models } = await deps.providers.listModelsWithWarnings();
         const report = await validateCanvasWorkflow({
           canvas,
           entities: project.entities,
           nodeIds: Array.isArray(args.nodeIds) ? (args.nodeIds as string[]) : undefined,
           locale: resolveValidationLocale(deps.locale),
           models,
-          checkAssetExists: async (relativePath) => {
+          checkModels: args.checkModels !== false,
+          checkAssetExists: async (relativePath, sourceProjectId) => {
             try {
-              const absPath = await deps.projectStore.resolveAssetAbsolutePath(projectId, relativePath);
+              const targetProjectId = sourceProjectId?.trim() || projectId;
+              const absPath = await deps.projectStore.resolveAssetAbsolutePath(targetProjectId, relativePath);
               return existsSync(absPath);
             } catch (err) {
               if (err instanceof Error) return false;

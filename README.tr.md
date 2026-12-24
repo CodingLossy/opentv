@@ -462,7 +462,7 @@ Yönetilen Stdio (`~/.opentv/run-mcp.mjs`) veya Streamable HTTP (`http://127.0.0
 | **Projeler ve Tanılama (7)** | `opentv_doctor`, `opentv_list_projects`, `opentv_create_project`, `opentv_open_project`, `opentv_open_preview`, `opentv_list_canvases`, `opentv_create_canvas` | FFmpeg/sağlayıcı tanılama, projeler, önizlemeler ve tuval sekmeleri |
 | **Tuval Grafiği (8)** | `opentv_get_canvas`, `opentv_get_node`, `opentv_add_node`, `opentv_update_node`, `opentv_delete_node`, `opentv_connect_nodes`, `opentv_disconnect_nodes`, `opentv_batch_build_workflow` | Düğüm CRUD işlemleri, deneme değiştirme, atomik toplu DAG kurulumu ve kilitler |
 | **Varlıklar ve Kalite Kontrol (4)** | `opentv_list_assets`, `opentv_import_asset`, `opentv_extract_entities`, `opentv_inspect_media` | Doğrudan dosya içe aktarma, varlık/ses çıkarma ve FFprobe ile kalite kontrol |
-| **Çalıştırma ve Modeller (6)** | `opentv_run_node`, `opentv_run_workflow`, `opentv_get_job`, `opentv_list_jobs`, `opentv_cancel_job`, `opentv_list_models` | Tek çekim/DAG çalıştırma, eşzamansız işler ve 631+ model |
+| **Çalıştırma ve Modeller (7)** | `opentv_validate_canvas`, `opentv_run_node`, `opentv_run_workflow`, `opentv_get_job`, `opentv_list_jobs`, `opentv_cancel_job`, `opentv_list_models` | Ön doğrulama, tek çekim/DAG çalıştırma, eşzamansız işler ve 631+ model |
 | **3D Yerleşim ve Yerel H3 (4)** | `opentv_build_3d_sculta`, `opentv_render_3d_views`, `opentv_stage_update`, `opentv_local_h3_status` | Rust Sculta `.glb` setleri, çok açılı görünümler, `stage3d` kameraları ve yerel H3 GPU kontrolü |
 | **Son İşlem ve Şablonlar (4)** | `opentv_stitch_video`, `opentv_export_project`, `opentv_list_templates`, `opentv_instantiate_template` | FFmpeg ile birleştirme + SRT ekleme, `.opentv.zip` ve şablonlar |
 

@@ -90,10 +90,17 @@ describe('opentv_validate_canvas', () => {
           position: { x: 200, y: 0 },
           data: { nodeType: 'text', label: 'B', status: 'idle', prompt: 'Prompt B' },
         },
+        {
+          id: 'n-downstream',
+          type: 'text',
+          position: { x: 400, y: 0 },
+          data: { nodeType: 'text', label: 'Downstream', status: 'idle', prompt: 'Prompt C' },
+        },
       ],
       edges: [
         { id: 'e-ab', source: 'n-a', target: 'n-b' },
         { id: 'e-ba', source: 'n-b', target: 'n-a' },
+        { id: 'e-bc', source: 'n-b', target: 'n-downstream' },
         { id: 'e-self', source: 'n-a', target: 'n-a' },
         { id: 'e-dangling', source: 'n-a', target: 'n-missing' },
       ],
@@ -105,6 +112,8 @@ describe('opentv_validate_canvas', () => {
     assert.equal(codes.has('workflow_cycle'), true);
     assert.equal(codes.has('self_loop_edge'), true);
     assert.equal(codes.has('dangling_edge'), true);
+    const cycleIssue = report.issues.find((item) => item.code === 'workflow_cycle');
+    assert.deepEqual(cycleIssue?.nodeIds, ['n-a', 'n-b']);
     assert.deepEqual(report.executionLevels, []);
   });
 
@@ -173,6 +182,65 @@ describe('opentv_validate_canvas', () => {
     assert.ok(report.issues.some((i) => i.nodeId === 'n-img-empty' && i.code === 'image_t2i_missing_prompt'));
     assert.ok(report.issues.some((i) => i.nodeId === 'n-vid-missing-asset' && i.code === 'media_input_missing'));
     assert.ok(report.warnings.some((w) => w.nodeId === 'n-img-empty' && w.code === 'model_unavailable'));
+
+    const suppressed = await validateCanvasWorkflow({
+      canvas,
+      locale: 'en-US',
+      models,
+      checkModels: false,
+      checkAssetExists: async () => false,
+    });
+    assert.equal(suppressed.warnings.length, 0);
+    assert.ok(suppressed.issues.some((i) => i.nodeId === 'n-img-empty' && i.code === 'image_t2i_missing_prompt'));
+  });
+
+  it('skips template remote placeholders and passes sourceProjectId for cross-project assets', async () => {
+    const seen: Array<{ rel: string; sourceProjectId?: string }> = [];
+    const canvas = makeCanvas({
+      nodes: [
+        {
+          id: 'n-vid-tpl',
+          type: 'video',
+          position: { x: 0, y: 0 },
+          data: {
+            nodeType: 'video',
+            label: 'Template Shot',
+            status: 'idle',
+            mode: 'image-to-video',
+            prompt: 'Slow pan',
+            inputAssets: [
+              {
+                id: 'tpl-1',
+                kind: 'image',
+                name: 'frame.png',
+                relativePath: 'remote/frame-01.png',
+                url: 'https://files.tapnow.art/sample/frame-01.png',
+                createdAt: '2026-01-01T00:00:00.000Z',
+              },
+              {
+                id: 'xproj-1',
+                kind: 'image',
+                name: 'ref.png',
+                relativePath: 'assets/images/ref.png',
+                sourceProjectId: 'proj-other',
+                createdAt: '2026-01-01T00:00:00.000Z',
+              },
+            ],
+          },
+        },
+      ],
+    });
+
+    const report = await validateCanvasWorkflow({
+      canvas,
+      locale: 'en-US',
+      checkAssetExists: async (rel, sourceProjectId) => {
+        seen.push({ rel, sourceProjectId });
+        return sourceProjectId === 'proj-other';
+      },
+    });
+    assert.equal(report.valid, true);
+    assert.deepEqual(seen, [{ rel: 'assets/images/ref.png', sourceProjectId: 'proj-other' }]);
   });
 
   it('executes end-to-end via callOpenTvMcpTool in an isolated temp workspace', async () => {

@@ -459,7 +459,7 @@ ID ช่วยจัดกลุ่มโมเดลในรายการ�
 | **Projects & Doctor (7)** | `opentv_doctor`, `opentv_list_projects`, `opentv_create_project`, `opentv_open_project`, `opentv_open_preview`, `opentv_list_canvases`, `opentv_create_canvas` | วินิจฉัย FFmpeg/provider, โปรเจกต์, พรีวิว และแท็บแคนวาส |
 | **Canvas Graph (8)** | `opentv_get_canvas`, `opentv_get_node`, `opentv_add_node`, `opentv_update_node`, `opentv_delete_node`, `opentv_connect_nodes`, `opentv_disconnect_nodes`, `opentv_batch_build_workflow` | CRUD ของโหนด, การสลับเทค, การสร้าง DAG แบบแบตช์ที่เป็น atomic และ locks |
 | **Assets & QA (4)** | `opentv_list_assets`, `opentv_import_asset`, `opentv_extract_entities`, `opentv_inspect_media` | นำเข้าไฟล์โดยตรง, ดึงเอนทิตี/เสียง และตรวจคุณภาพด้วย FFprobe |
-| **Execution & Models (6)** | `opentv_run_node`, `opentv_run_workflow`, `opentv_get_job`, `opentv_list_jobs`, `opentv_cancel_job`, `opentv_list_models` | รันทีละช็อต/DAG, งานแบบอะซิงก์ และโมเดล 631+ ตัว |
+| **Execution & Models (7)** | `opentv_validate_canvas`, `opentv_run_node`, `opentv_run_workflow`, `opentv_get_job`, `opentv_list_jobs`, `opentv_cancel_job`, `opentv_list_models` | ตรวจสอบก่อนรัน, รันทีละช็อต/DAG, งานแบบอะซิงก์ และโมเดล 631+ ตัว |
 | **3D Blocking & Local H3 (4)** | `opentv_build_3d_sculta`, `opentv_render_3d_views`, `opentv_stage_update`, `opentv_local_h3_status` | ฉาก `.glb` ด้วย Rust Sculta, มุมมองหลายมุม, กล้อง `stage3d` และการตรวจ GPU สำหรับ H3 ในเครื่อง |
 | **Mastering & Templates (4)** | `opentv_stitch_video`, `opentv_export_project`, `opentv_list_templates`, `opentv_instantiate_template` | ต่อวิดีโอด้วย FFmpeg + ฝัง SRT, `.opentv.zip` และเทมเพลต |
 

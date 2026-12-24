@@ -45,7 +45,7 @@ interface PiTurn {
 
 const planTools = new Set([
   'opentv_update_plan', 'opentv_get_project_snapshot', 'opentv_read_canvas_file', 'opentv_list_project_files',
-  'opentv_doctor', 'opentv_list_canvases', 'opentv_get_canvas', 'opentv_get_node',
+  'opentv_doctor', 'opentv_list_canvases', 'opentv_get_canvas', 'opentv_validate_canvas', 'opentv_get_node',
   'opentv_list_models', 'opentv_list_assets', 'opentv_inspect_media', 'opentv_list_templates',
   'opentv_get_job', 'opentv_list_jobs', 'opentv_read_tool_result', 'opentv_local_h3_status',
   'opentv_interactive_list', 'opentv_interactive_get', 'opentv_interactive_validate',
