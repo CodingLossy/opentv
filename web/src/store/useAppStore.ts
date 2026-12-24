@@ -1169,7 +1169,7 @@ useAppStore.subscribe = (listener: (state: AppState, prevState: AppState) => voi
 export function currentAgentContext() {
   return currentStore().agentContext;
 }
-
+export function currentWorkflowContext() { return currentStore().workflowContext; }
 export function setCapabilities(next: Capabilities) {
   return currentStore().setCapabilities(next);
 }
@@ -5053,7 +5053,7 @@ function createAppStore(
     store, get signal() { return accountLifetime.signal; }, get setupSignal() { return setupLifetime.signal; },
     pendingSelections, bumpSessionLoadSeq, staleSessionResponse, blockingAgentSessions, refreshRemoteCanvas, prepareCanvas,
   };
-  return Object.assign(store, { setCapabilities, agentContext });
+  return Object.assign(store, { setCapabilities, agentContext, workflowContext });
 }
 
 export function previewDefaultNodeAspectRatio(

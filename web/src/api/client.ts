@@ -1382,9 +1382,7 @@ export const api = {
   },
 
   async syncMcpHosts(): Promise<McpSyncResponse> {
-    return request<McpSyncResponse>('/mcp/sync', {
-      method: 'POST',
-      body: JSON.stringify({}),
-    });
+    return request<McpSyncResponse>('/mcp/sync', { method: 'POST', body: JSON.stringify({}) });
   },
+  async splitNodeGrid(projectId: string, canvasId: string, nodeId: string, body: { rows: number; cols: number; marginPx?: number; gutterPx?: number; createNodes?: boolean; expectedRevision?: string }): Promise<{ ok: true; canvas: CanvasDocument; canvasRevision?: string; rows: number; cols: number; tileWidth: number; tileHeight: number; assets: AssetItem[]; createdNodes: CanvasNode[] }> { return request(`/projects/${encodeURIComponent(projectId)}/canvases/${encodeURIComponent(canvasId)}/nodes/${encodeURIComponent(nodeId)}/split-grid`, { method: 'POST', body: JSON.stringify(body) }); },
 };

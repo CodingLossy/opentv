@@ -98,7 +98,7 @@ import {
   validateCanvasWorkflowInputs,
 } from '@shared/node-validation';
 import { CanvasBottomBar } from './CanvasBottomBar';
-import { CanvasContextMenu, type CanvasContextMenuTarget } from './CanvasContextMenu';
+import { CanvasContextMenu, type CanvasContextMenuTarget } from './CanvasContextMenu'; import { canSplitGridImageNode, useSplitGridNode } from './useSplitGridNode';
 import {
   CanvasInteractionContext, type ActiveConnectState, type PendingConnectState, type PortQuickAddPayload,
 } from './CanvasInteractionContext';
@@ -324,7 +324,7 @@ const CanvasInner: React.FC = () => {
   const [recentEdgeIds, setRecentEdgeIds] = useState<Set<string>>(() => new Set());
   const prevEdgeIdsRef = useRef<Set<string> | null>(null);
   const recentEdgeTimersRef = useRef<Map<string, number>>(new Map());
-  const [contextMenu, setContextMenu] = useState<CanvasContextMenuTarget | null>(null);
+  const [contextMenu, setContextMenu] = useState<CanvasContextMenuTarget | null>(null); const handleSplitGridNode = useSplitGridNode();
   const [spawnPicker, setSpawnPicker] = useState<{
     anchorScreenX: number;
     anchorScreenY: number;
@@ -2147,7 +2147,7 @@ const CanvasInner: React.FC = () => {
               screenX: e.clientX - rect.left,
               screenY: e.clientY - rect.top,
               nodeId: node.id,
-              nodeLabel: canvasNode ? displayNodeLabel(canvasNode.data) : node.id,
+              nodeLabel: canvasNode ? displayNodeLabel(canvasNode.data) : node.id, canSplitGrid: canSplitGridImageNode(canvasNode),
               isStale: canvasNode?.data.status === 'completed' && canvasNode?.data.stale === true,
               runDisabledReason: canvasNode && editRecoveryId(useAppStore.getState(), canvasNode)
                 ? undefined : availability && !availability.ready ? availability.reason : mediaIssue?.message,
@@ -2529,7 +2529,7 @@ const CanvasInner: React.FC = () => {
               void runNode(nodeId);
             }}
             onRunFromNode={(nodeId) => void runFromNode(nodeId)}
-            onBranchNode={(nodeId) => branchNode(nodeId)}
+            onBranchNode={(nodeId) => branchNode(nodeId)} onSplitGridNode={(nodeId, rows, cols) => void handleSplitGridNode(nodeId, rows, cols)}
             onDuplicateNode={(nodeId) => duplicateNode(nodeId)}
             onCopyNode={(nodeId) => {
               const count = copySelectedNodes([nodeId]);

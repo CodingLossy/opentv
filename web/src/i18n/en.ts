@@ -396,6 +396,10 @@ export const en = {
     runAll: 'Run Workflow',
     regenerate: 'Regenerate',
     regenerateNodes: (count: number) => `Regenerate ${count} Nodes`,
+    splitGrid2x2: 'Split 2×2 Grid',
+    splitGrid3x3: 'Split 3×3 Grid',
+    splitGridDone: (count: number) => `Split into ${count} image nodes`,
+    splitGridFailed: 'Failed to split grid image',
     regenerateNodeHint: (reason?: string) =>
       `${reason || 'Inputs changed'}. Regenerate only this node.`,
     presetsSelectedSingle: '1 preset selected',

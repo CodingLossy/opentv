@@ -395,6 +395,10 @@ export const zh = {
     runAll: '运行工作流',
     regenerate: '重新生成',
     regenerateNodes: (count: number) => `重新生成 ${count} 个节点`,
+    splitGrid2x2: '切分四宫格 (2×2)',
+    splitGrid3x3: '切分九宫格 (3×3)',
+    splitGridDone: (count: number) => `已切分为 ${count} 个图片节点`,
+    splitGridFailed: '多宫格切分失败',
     regenerateNodeHint: (reason?: string) =>
       `${reason || '输入已变更'}。仅重新生成此节点。`,
     presetsSelectedSingle: '已选 1 项预设',
