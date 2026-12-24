@@ -1,4 +1,5 @@
 import { useCallback, useRef } from 'react';
+import { mediaLimitMessage } from '@shared/media-limit';
 import { isLocalRelativeMediaPath, isTemplateMedia } from '@shared/media-refs';
 import type { AssetRef, CanvasNode } from '@shared/types';
 import { ApiError, api } from '@/api/client';
@@ -76,12 +77,14 @@ export function useSplitGridNode() {
       }
     } catch (error) {
       if (workflowCtx.signal.aborted) return;
-      if (error instanceof ApiError && error.status === 409) {
-        workflowCtx.refreshRemoteCanvas(activeProjectId, activeCanvasId);
-      }
+      const conflict = error instanceof ApiError && error.status === 409;
+      if (conflict) workflowCtx.refreshRemoteCanvas(activeProjectId, activeCanvasId);
       const current = workflowCtx.store.getState();
       if (current.activeProjectId === activeProjectId && current.activeCanvasId === activeCanvasId) {
-        current.pushToast(sanitizeSplitError(error, workspace.splitGridFailed), 'error');
+        const message = conflict
+          ? mediaLimitMessage('CANVAS_REVISION_CONFLICT', current.locale === 'zh-CN') ?? workspace.splitGridFailed
+          : sanitizeSplitError(error, workspace.splitGridFailed);
+        current.pushToast(message, conflict ? 'warning' : 'error');
       }
     } finally {
       busyRef.current = false;

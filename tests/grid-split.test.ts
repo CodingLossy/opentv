@@ -6,6 +6,8 @@ import path from 'node:path';
 import { after, describe, it } from 'node:test';
 import { PNG } from 'pngjs';
 import { GridSplitValidationError, splitGridImage } from '../server/media/grid-split.ts';
+import { splitCanvasImageNodeGrid } from '../server/projects/grid-split.ts';
+import { ProjectStore } from '../server/projects/store.ts';
 import { createServer } from './fixtures/server.ts';
 
 function makeColoredGridPng(
@@ -62,6 +64,56 @@ function centerPixelRgb(buffer: Buffer): [number, number, number] {
 }
 
 describe('Multi-grid image splitting (#788)', () => {
+  async function gridFixture() {
+    const projectStore = new ProjectStore(await makeTempDir('opentv-grid-store-'));
+    const { project, canvas } = await projectStore.createProject({ name: 'Grid', kind: 'short-drama' });
+    const source = await projectStore.saveAssetBuffer(project.id, {
+      filename: 'portrait.png', buffer: makeColoredGridPng(8, 2, 16).buffer, kind: 'image',
+    });
+    const { node } = await projectStore.addNode(project.id, canvas.id, {
+      type: 'image', position: { x: 100, y: 120 },
+      data: { label: 'Grid', status: 'completed', outputAssets: [{ ...source, kind: 'image' }] },
+    });
+    await projectStore.updateProject(project.id, { coverAssetPath: undefined });
+    return { projectStore, projectId: project.id, canvasId: canvas.id, nodeId: node.id, rows: 2, cols: 2 };
+  }
+
+  it('leaves room for the source, adjacent tiles and tall portrait stages with headers', async () => {
+    const opts = await gridFixture();
+    const { createdNodes, assets } = await splitCanvasImageNodeGrid(opts);
+    assert.deepEqual(createdNodes[0].position, { x: 520, y: 120 });
+    assert.equal(createdNodes[1].position.x - createdNodes[0].position.x, 420);
+    assert.ok(createdNodes[2].position.y - createdNodes[0].position.y >= 560 + 36);
+    assert.equal((await opts.projectStore.getProject(opts.projectId)).coverAssetPath, assets[0].relativePath);
+  });
+
+  it('does not leave a deleted tile as cover when the canvas write fails', async (t) => {
+    const opts = await gridFixture();
+    t.mock.method(opts.projectStore, 'mutateCanvas', async () => { throw new Error('write failed'); });
+    await assert.rejects(splitCanvasImageNodeGrid(opts), /write failed/);
+    assert.equal((await opts.projectStore.listAssets(opts.projectId)).length, 1);
+    assert.equal((await opts.projectStore.getProject(opts.projectId)).coverAssetPath, undefined);
+  });
+
+  it('preserves a cover set between the automatic cover check and metadata write', async (t) => {
+    const opts = await gridFixture();
+    const { projectStore, projectId } = opts;
+    const [source] = await projectStore.listAssets(projectId);
+    const update = projectStore.updateProject.bind(projectStore);
+    t.mock.method(projectStore, 'updateProject', async (...args: Parameters<typeof update>) => {
+      await update(projectId, { coverAssetPath: source.relativePath });
+      return update(...args);
+    });
+    await splitCanvasImageNodeGrid(opts);
+    assert.equal((await projectStore.getProject(projectId)).coverAssetPath, source.relativePath);
+  });
+
+  it('publishes the first tile after an assets-only split', async () => {
+    const opts = await gridFixture();
+    const { assets } = await splitCanvasImageNodeGrid({ ...opts, createNodes: false });
+    assert.equal((await opts.projectStore.getProject(opts.projectId)).coverAssetPath, assets[0].relativePath);
+  });
+
   const tempDirs: string[] = [];
 
   async function makeTempDir(prefix: string): Promise<string> {

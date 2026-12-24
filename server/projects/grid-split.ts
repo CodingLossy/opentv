@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
+import { resolveMediaStageLayout } from '../../shared/media-node-layout.ts';
 import { isLocalRelativeMediaPath, isTemplateMedia } from '../../shared/media-refs.ts';
 import type { AssetItem, AssetRef, CanvasDocument, CanvasNode } from '../../shared/types.ts';
 import { GridSplitValidationError, splitGridImage } from '../media/grid-split.ts';
@@ -123,6 +124,7 @@ export async function splitCanvasImageNodeGrid(
     }
   };
 
+  let publishCover: (() => Promise<void>) | undefined;
   try {
     for (const tile of split.tiles) {
       signal?.throwIfAborted();
@@ -132,6 +134,7 @@ export async function splitCanvasImageNodeGrid(
         kind: 'image',
         category: 'image',
         source: 'generated',
+        deferCover: publish => { publishCover ??= publish; },
         canvasId: initialCanvas.id,
         width: tile.width,
         height: tile.height,
@@ -139,7 +142,9 @@ export async function splitCanvasImageNodeGrid(
       assets.push(saved);
     }
 
+    signal?.throwIfAborted();
     if (!createNodes) {
+      await publishCover?.();
       return {
         canvas: initialCanvas,
         canvasRevision: initialCanvas.revision,
@@ -152,7 +157,6 @@ export async function splitCanvasImageNodeGrid(
       };
     }
 
-    signal?.throwIfAborted();
     const { canvas: latestCanvas, meta: createdNodes } = await projectStore.mutateCanvas(
       projectId,
       initialCanvas.id,
@@ -161,10 +165,13 @@ export async function splitCanvasImageNodeGrid(
         if (!currentSource) {
           throw new GridSplitValidationError(`Node not found: ${nodeId}`);
         }
-        const startX = Math.round(currentSource.position.x + 360);
+        const colSpacing = 420;
+        const startX = Math.round(currentSource.position.x + colSpacing);
         const startY = Math.round(currentSource.position.y);
-        const colSpacing = 280;
-        const rowSpacing = 320;
+        // Match ImageNode's bounded stage aspect and leave space for its floating header.
+        const stage = resolveMediaStageLayout({ asset: { width: split.tileWidth, height: split.tileHeight } });
+        const [w, h] = stage.cssAspect.split('/').map(Number);
+        const rowSpacing = Math.max(320, Math.ceil(stage.width * h / w) + 60);
         const sourceLabel = currentSource.data.label?.trim() || 'Image';
 
         const newNodes: CanvasNode[] = split.tiles.map((tile, i) => {
@@ -205,6 +212,7 @@ export async function splitCanvasImageNodeGrid(
       expectedRevision !== undefined ? { expectedRevision } : undefined,
     );
 
+    await publishCover?.();
     return {
       canvas: latestCanvas,
       canvasRevision: latestCanvas.revision,
