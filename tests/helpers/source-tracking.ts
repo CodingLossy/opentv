@@ -54,3 +54,20 @@ it('an injected environment without home paths never consults the host platform 
     assert.equal(tracker.isActive(), true);
   }
 });
+
+it('desktop deferral records the existing skip choice without outbound navigation', async t => {
+  const { createUpdateTracking } = await import('../../desktop/src/updateTracking.ts');
+  const profile = await mkdtemp(path.join(os.tmpdir(), 'tracking-defer-'));
+  t.after(() => rm(profile, { recursive: true, force: true }));
+  const tracker = new OpenTvTracker({ spmA: null });
+  const clicks: unknown[] = [];
+  tracker.capture = (name, props) => clicks.push([name, props?.prompt_kind, props?.option_value, props?.nav_target]);
+  const tracking = createUpdateTracking(profile, profile, '1.2.2', tracker);
+  for (const prompt of ['banner', 'restart'] as const) {
+    tracking.report({ type: 'prompt_choice', target: '1.2.3', prompt, choice: 'skip_version' });
+  }
+  assert.deepEqual(clicks, [
+    ['element_clicked', 'banner', 'skip_version', 'none'],
+    ['element_clicked', 'restart', 'skip_version', 'none'],
+  ]);
+});

@@ -136,6 +136,13 @@ test('agent export fails if the stitched asset could not be registered', async t
 
 test('a custom local video provider ID still resolves to local billing and free generation', async t => {
   const { trace, result } = fixture(t, 'video');
+  const runtime = t.mock.property(process, 'env');
+  runtime.env = { ...runtime.env, OPENTV_LOCAL_H3_WORKFLOW: '' };
+  const calls: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    calls.push(init.method + ' ' + new URL(url).pathname);
+    return Response.json({ MiniMaxH3Loader: {}, MiniMaxH3Sampler: {}, SaveVideo: {} });
+  });
   const service = new ProviderService();
   t.mock.method(service, 'resolveModel', async () => ({
     provider: { id: 'studio', kind: 'local-video', enabled: true, name: 'Studio' },
@@ -144,6 +151,7 @@ test('a custom local video provider ID still resolves to local billing and free 
   await assert.rejects(trace.run(() => service.generateVideo({
     prompt: 'frame', beforeDispatch: async () => { throw new Error('stop before local execution'); },
   })), /stop before local execution/);
+  assert.deepEqual(calls, ['GET /object_info']);
   trace.finish({ outcome: 'success', estimatedCostUsd: 0 });
   assert.equal(result().billing_route, 'local');
   assert.equal(result().model_provider, 'local-minimax-h3');

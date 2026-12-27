@@ -12,13 +12,13 @@ export function createUpdatePrompts(host: {
   locale: () => NativeLocale;
   strings: () => typeof nativeStrings[NativeLocale];
   sidecar: Parameters<typeof updateReadiness>[0];
-  shutdown: { readonly active: boolean };
+  shutdown: { readonly requested: boolean };
   updates: ReturnType<typeof createDesktopUpdates>;
   isolated: boolean;
 }): Prompts & { invalidate(): void; activate(uri: string): void } {
   const { strings, shutdown, updates, isolated } = host;
   const { platform } = process;
-  const canOffer = (version: string) => !shutdown.active && !updates.mandatory && updates.staged?.target === version;
+  const canOffer = (version: string) => !shutdown.requested && !updates.mandatory && updates.staged?.target === version;
   // Retain the Electron object too, so GC cannot detach live banner events.
   let windowsUpdateToast: { notification: Notification; uri?: string; restart: () => void } | undefined;
   let waitingForJobs: string | undefined;
@@ -39,7 +39,7 @@ export function createUpdatePrompts(host: {
     async required(version, ready, url, { reminder, move } = {}) {
       const t = strings();
       const state = await updateReadiness(host.sidecar);
-      if (shutdown.active || (reminder ? updates.minimum !== reminder.minimum : !updates.mandatory)) return;
+      if (shutdown.requested || (reminder ? updates.minimum !== reminder.minimum : !updates.mandatory)) return;
       const message = t.required(version);
       if (state === 'busy') {
         // Leave the canvas usable so the user can inspect or cancel stuck work.
@@ -66,7 +66,7 @@ export function createUpdatePrompts(host: {
           type: 'info', message, buttons, cancelId, defaultId: cancelId,
           detail: move ? updates.installMessages![host.locale()].detail : install ? t.later : t.current(app.getVersion()),
         });
-        if (shutdown.active || updates.minimum !== reminder.minimum) return;
+        if (shutdown.requested || updates.minimum !== reminder.minimum) return;
         if (response === cancelId) return 'later';
         if (action && response === 0) return install ? 'restart' : 'retry';
         if (buttons[response] === t.downloadManually) {
@@ -80,7 +80,7 @@ export function createUpdatePrompts(host: {
         buttons: [install ? t.saveRestart : t.recheck, t.downloadManually, t.quit + '…'],
         defaultId: 0, cancelId: 2,
       });
-      if (shutdown.active) return;
+      if (shutdown.requested) return;
       if (response === 0) return install ? 'restart' : 'retry';
       if (response === 1) {
         await shell.openExternal(url).catch(() => dialog.showErrorBox(BRAND.displayName, url));
@@ -95,8 +95,12 @@ export function createUpdatePrompts(host: {
       return 'wait';
     },
     async notify(notice) {
-      if (shutdown.active) return;
+      if (shutdown.requested) return;
       const t = strings();
+      if (notice === 'deferFailed') {
+        await show({ type: 'warning', message: t.deferFailed, buttons: [t.ok] });
+        return;
+      }
       const details = {
         move: updates.installMessages?.[host.locale()].detail,
         current: t.current(app.getVersion()),
@@ -119,7 +123,7 @@ export function createUpdatePrompts(host: {
     },
     async promptRelease(version, shown) {
       const mainWindow = host.window();
-      if (shutdown.active || (!updates.manual && (!mainWindow || mainWindow.isDestroyed()))) return;
+      if (shutdown.requested || (!updates.manual && (!mainWindow || mainWindow.isDestroyed()))) return;
       const t = strings();
       const dialog = show({
         type: 'info',
@@ -159,7 +163,7 @@ export function createUpdatePrompts(host: {
         const launch = useProtocol ? `${updateProtocol}://restart/${notification.id}` : `type=click&tag=${notification.id}`;
         activate = () => {
           if (windowsUpdateToast?.notification === notification &&
-              !shutdown.active && updates.staged?.target === version) restart();
+              !shutdown.requested && updates.staged?.target === version) restart();
         };
         windowsUpdateToast = { notification, uri: useProtocol ? launch : undefined, restart: activate };
         const xml = (text: string) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
@@ -191,17 +195,18 @@ export function createUpdatePrompts(host: {
     async confirmRestart(version, shown) {
       if (!canOffer(version)) return;
       const t = strings();
+      const deferred = updates.deferred;
       const dialog = show({
         type: 'info',
         message: t.confirm(version),
-        detail: t.later,
-        buttons: t.restartButtons,
+        detail: deferred ? t.deferred : t.later,
+        buttons: deferred ? [t.restartButtons[0], t.cancel] : [...t.restartButtons, t.skipVersion],
         defaultId: 1,
         cancelId: 1,
       });
       shown();
       const result = await dialog;
-      if (!shutdown.active) return result.response === 0;
+      if (canOffer(version)) return result.response === 2 ? 'skip' : result.response === 0;
     },
   };
 }

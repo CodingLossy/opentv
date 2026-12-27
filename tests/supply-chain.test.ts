@@ -170,9 +170,9 @@ test('release preflight rejects self-hosted substitutes before checkout or signi
   assert.equal(guard.if, "needs.validate.outputs.attest == 'true' || inputs.rehearsal_sha != ''");
   assert.equal(guard.shell, 'bash');
   assert.equal(guard['continue-on-error'], undefined);
-  const blacksmith = 'blacksmith-6vcpu-macos-15';
-  const mac = { runner: 'macos-15', host: blacksmith, arch: 'arm64' };
-  const runner = { environment: 'self-hosted', name: blacksmith + '-example', os: 'macOS', arch: 'ARM64' };
+  const selfHosted = 'unlisted-macos-15';
+  const mac = { runner: 'macos-15', host: selfHosted, arch: 'arm64' };
+  const runner = { environment: 'self-hosted', name: selfHosted + '-example', os: 'macOS', arch: 'ARM64' };
   function check(matrix: object, override: Partial<typeof runner> = {}) {
     const approved = runInNewContext(guard.env.APPROVED.slice(3, -2), {
       matrix, runner: { ...runner, ...override },
@@ -195,7 +195,7 @@ test('release preflight rejects self-hosted substitutes before checkout or signi
   assert.equal(check(mac, { os: 'Linux' }), 1);
   assert.equal(check(mac, { arch: 'X64' }), 1);
   assert.equal(check({ ...mac, arch: 'x64' }), 1);
-  assert.equal(check({ ...mac, host: blacksmith + '-other' }), 1);
+  assert.equal(check({ ...mac, host: selfHosted + '-other' }), 1);
   assert.equal(check({ ...mac, host: 'opentv-macos-arm64' }), 1);
 });
 
@@ -498,7 +498,7 @@ test('signed candidates never plan a build on the persistent Mac mini', { skip: 
   const unsigned = run({ SIGN: 'false' });
   assert.equal(unsigned.status, 0, unsigned.stderr);
   assert.match(unsigned.stdout, /"host":"opentv-macos-arm64"/);
-  for (const host of ['blacksmith-6vcpu-macos-15', 'macos-15', 'macos-26']) {
+  for (const host of ['macos-15', 'macos-26']) {
     assert.equal(run({ MAC_ARM64_RUNNER: host }).status, 0, host);
   }
 });
@@ -510,7 +510,7 @@ test('the persistent Mac mini cannot write release or GitHub Actions caches from
     needs: { validate: { outputs: { signing_ready: 'true' } } },
     inputs: { profile: 'release' }, github: { ref: 'refs/heads/main' },
   });
-  assert.equal(environment('blacksmith-6vcpu-macos-15'), 'ci-cache-write');
+  assert.equal(environment('macos-15'), 'ci-cache-write');
   assert.equal(environment('opentv-macos-arm64'), '');
   for (const name of ['Save native media tools to R2', 'Save Electron cache to R2']) {
     const step = pkg.steps.find((s: { name?: string }) => s.name === name);
@@ -523,7 +523,7 @@ test('the persistent Mac mini cannot write release or GitHub Actions caches from
   const npmCache = (host: string) => runInNewContext(setup.with.cache.slice(3, -2), {
     inputs: { preview_sha: '', sign: false }, matrix: { certum: false, host }, runner: { os: 'macOS' },
   });
-  assert.equal(npmCache('blacksmith-6vcpu-macos-15'), 'npm');
+  assert.equal(npmCache('macos-15'), 'npm');
   assert.equal(npmCache('opentv-macos-arm64'), '');
 });
 
@@ -844,11 +844,22 @@ test('npm audit signatures retries registry fetch errors but never invalid signa
   const { audit } = parse(read(workflows + 'dependency-review.yml')).jobs;
   const step = audit.steps.find((s: { name?: string }) => s.name === 'Verify registry signatures and provenance');
   const run = (outputs: string[]) => {
-    // Each fake npm call prints the next scripted output; "ok" succeeds.
-    const fake = `npm() { echo x >> "$SCRIPT.calls"; out=$(sed -n "$(wc -l < "$SCRIPT.calls" | tr -d ' ')p" "$SCRIPT"); echo "$out" >&2; [[ "$out" == ok ]]; }; sleep() { :; }\n`;
+    const fake = `
+      npm() {
+        echo x >> "$SCRIPT.calls"
+        out=$(cat "$SCRIPT.$(wc -l < "$SCRIPT.calls" | tr -d ' ')")
+        echo "$out" >&2
+        if [[ "$out" == retry ]]; then
+          [[ "$NODE_OPTIONS" == *--require=./scripts/ci/retry-npm-attestation.cjs && -n "$npm_config_cache" ]]
+        else
+          [[ "$out" == ok ]]
+        fi
+      }
+      sleep() { :; }
+    `;
     const dir = mkdtempSync(join(tmpdir(), 'opentv-audit-'));
     try {
-      writeFileSync(join(dir, 'script'), outputs.join('\n') + '\n');
+      outputs.forEach((out, i) => writeFileSync(join(dir, 'script.' + (i + 1)), out));
       const result = spawnSync('bash', ['-e', '-c', fake + step.run], {
         encoding: 'utf8', env: { PATH: [dirname(process.execPath), '/usr/bin', '/bin'].join(delimiter), PROJECT: 'x', SCRIPT: join(dir, 'script') },
       });
@@ -861,6 +872,23 @@ test('npm audit signatures retries registry fetch errors but never invalid signa
   assert.deepEqual(run(['npm error code E503', 'npm error code ECONNRESET', 'ok']), { status: 0, calls: 3 });
   assert.equal(run(Array(5).fill('npm error code E429')).status, 1);
   assert.ok(run(Array(5).fill('npm error code E429')).calls <= 3);
+  const url = 'https://registry.npmjs.org/-/npm/v1/attestations/@oxc-parser%2fbinding-linux-x64-gnu@0.160.0';
+  const fault = `npm error code FETCH_ERROR\nnpm error invalid json response body at ${url} reason: Unexpected token 'O', "OK\nnpm error " is not valid JSON`;
+  assert.deepEqual(run(['npm error code FETCH_ERROR', 'retry']), { status: 1, calls: 2 });
+  assert.deepEqual(run([fault, 'retry']), { status: 0, calls: 2 });
+  assert.deepEqual(run([fault, '1 package has an invalid attestation', 'ok']), { status: 1, calls: 2 });
+  assert.deepEqual(run([fault, fault, fault, 'ok']), { status: 1, calls: 3 });
   // A verdict about the packages is final.
   assert.deepEqual(run(['1 package has an invalid registry signature', 'ok']), { status: 1, calls: 1 });
+});
+
+test('the npm retry changes only the registry path for the affected attestation', () => {
+  const https = { request: (options: object) => options };
+  runInNewContext(read('scripts/ci/retry-npm-attestation.cjs'), { require: () => https });
+  const path = '/-/npm/v1/attestations/@oxc-parser%2fbinding-linux-x64-gnu@0.160.0';
+  const options = { hostname: 'registry.npmjs.org', method: 'GET', path };
+  assert.deepEqual({ ...https.request(options) }, { ...options, path: path.replace('%2f', '/') });
+  for (const other of [{ ...options, path: path + '1' }, { ...options, hostname: 'example.invalid' }]) {
+    assert.equal(https.request(other), other);
+  }
 });

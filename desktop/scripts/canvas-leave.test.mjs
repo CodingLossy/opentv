@@ -198,3 +198,94 @@ test('a timed-out quit joins the deletion already started by shutdown before des
   assert.equal(deletions, 1);
   assert.equal(f.win.isDestroyed(), true);
 });
+
+async function draftFixture(t, response, flush = async () => false) {
+  const { mkdtemp, rm } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { openDrafts } = await import('../src/canvasDrafts.ts');
+  const { editors } = await import('../src/canvasDraftFrame.ts');
+  const { trackDrafts } = await import('../src/canvasDraftIpc.ts');
+  const { confirmDiscard } = await import('../src/canvasLeave.ts');
+  const { nativeStrings } = await import('../src/i18n.ts');
+  const dir = await mkdtemp(join(tmpdir(), 'leave-drafts-'));
+  const file = join(dir, 'drafts.sqlite');
+  const db = openDrafts(file);
+  t.after(async () => { db.close(); await rm(dir, { recursive: true, force: true }); });
+  const dialogs = [];
+  const dialog = { async showMessageBox(_, options) { dialogs.push(options); return { response }; } };
+  const f = leaveFixture(flush, () => confirmDiscard(f.win, dialog, nativeStrings['en-US']));
+  const removals = new Map();
+  editors.set(f.win, { removals });
+  const key = ['local', '/films', 'p', 'a', 'writer'];
+  const payload = JSON.stringify({ canvas: { projectId: 'p', id: 'a', name: 'Edit', nodes: [], edges: [] }, past: [], future: [] });
+  const write = (data = payload) => trackDrafts(db.run)({ action: 'put', key, payload: data, writeId: 'one' }, removals);
+  function read() {
+    const reopened = openDrafts(file);
+    try { return reopened.run({ action: 'read', key }).payload; } finally { reopened.close(); }
+  }
+  return { ...f, dialogs, write, read, payload, remove: () => db.run({ action: 'remove', key }) };
+}
+
+for (const response of [0, 1, 2]) {
+  test('verified SQLite draft after flush failure, choice ' + response, async t => {
+    const f = await draftFixture(t, response);
+    f.write();
+    let left = false;
+    await f.leave('quit', async () => {
+      assert.equal(f.read(), f.payload);
+      await f.leave.beforeStop();
+      left = true;
+    });
+    assert.equal(left, response !== 0);
+    const [prompt] = f.dialogs;
+    assert.equal(prompt.defaultId, 0);
+    assert.equal(prompt.cancelId, 0);
+    assert.deepEqual(prompt.buttons, ['Stay', 'Keep draft and leave', 'Discard permanently and leave']);
+    assert.equal(f.read(), response === 2 ? undefined : f.payload);
+  });
+}
+
+test('a timeout can keep the recovery draft through forced destruction', async t => {
+  const f = await draftFixture(t, 1, () => new Promise(() => {}));
+  f.write();
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  f.win.close();
+  t.mock.timers.tick(7500);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(f.win.isDestroyed());
+  assert.equal(f.read(), f.payload);
+});
+
+test('absent, evicted and damaged drafts never offer recovery', async t => {
+  const f = await draftFixture(t, 0);
+  for (const write of [() => {}, () => { f.write(); f.remove(); }, () => f.write('broken')]) {
+    write();
+    await f.leave('reload', assert.fail);
+    const prompt = f.dialogs.at(-1);
+    assert.equal(prompt.buttons.length, 2);
+    assert.doesNotMatch(prompt.buttons.join(' '), /keep/i);
+    assert.match(prompt.detail, /cannot be recovered/);
+    assert.equal(prompt.cancelId, 0);
+    assert.equal(prompt.defaultId, 0);
+  }
+});
+
+test('missing flush hook guards workspaces but allows the home page to close', async () => {
+  for (const pathname of ['/projects/one/canvas/a', '/projects/one/storyboard', '/']) {
+    const f = leaveFixture(async script => Function('window', 'location', 'return ' + script)({}, { pathname }), async () => false);
+    f.win.close();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(f.closed(), pathname === '/' ? 1 : 0);
+  }
+});
+
+test('switching distinguishes an unavailable editor from a rejected save', async () => {
+  const f = leaveFixture(async () => false, async () => assert.fail('No discard prompt'));
+  let available = false;
+  const leave = guardCanvasLeave(f.win, () => false, async () => false, { canFlush: () => available });
+  const run = () => leave('switch', () => assert.fail('Must not switch'));
+  await assert.rejects(run(), { problem: 'busy' });
+  available = true;
+  await run();
+});

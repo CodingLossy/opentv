@@ -7,7 +7,8 @@ repeat what a green check proves. Report only findings with a concrete failure
 scenario. Skip style preferences the linters do not enforce.
 
 Directory rules live in [AGENTS.md](AGENTS.md), [desktop/AGENTS.md](desktop/AGENTS.md),
-[server/AGENTS.md](server/AGENTS.md) and [web/AGENTS.md](web/AGENTS.md).
+[server/AGENTS.md](server/AGENTS.md) and [web/AGENTS.md](web/AGENTS.md). Consult
+them on demand when verifying a module-specific contract.
 
 ## Blocking
 
@@ -29,9 +30,27 @@ Directory rules live in [AGENTS.md](AGENTS.md), [desktop/AGENTS.md](desktop/AGEN
    assertions are not deleted or loosened without a stated reason. Tests never
    write into the real home, such as `~/.agents/skills`, `~/.claude/skills` or
    MCP host configs.
+   <!-- 2026-12-24: opentv#852 — unmocked catalog/sign-in lookup + double-run import -->
+   Isolate unit and integration tests from live networks and local sign-in state
+   (mock catalog/model/auth lookups such as `listModelsWithWarnings`), and guard
+   cross-imported test entrypoints (`if (import.meta.main)`) so suites do not
+   execute twice.
 6. **Tracking.** Events follow [docs/TRACKING.md](docs/TRACKING.md): one emitter,
    registered `(area, element)` pairs, no user content, and docs and tests
    updated in the same PR.
+7. **Tool and registry parity.**
+   <!-- 2026-12-24: opentv#852, #831 — missing read-only registrations & stale README tool counts -->
+   Register every added or renamed MCP or agent tool across all sibling
+   registries and catalogs in the same PR (`readTools` in
+   `server/agents/turn-guard.ts`, `planTools` in `server/agents/pi-embedded.ts`,
+   `shared/agent-utils.ts`, and tool counts/tables across all localized READMEs)
+   so tools are neither rejected in plan mode nor serialized as writes.
+8. **Audio, media and request lifecycle.**
+   <!-- 2026-12-24: opentv#851 — AudioContext interrupted/closed/retry storm & aborted request 500/slot leak -->
+   Handle `AudioContext` `interrupted` and `closed` states plus `resume()`
+   rejections without permanently downgrading connected elements or triggering
+   per-frame retry storms; ensure aborted media/template requests neither rethrow
+   into server error handlers (HTTP 500) nor leak concurrency slots.
 
 ## Needs evidence in the PR
 

@@ -1,4 +1,5 @@
-import type { EditorTimelineClip, EditorTimelineState } from '@shared/types';
+import { timelineTemplateAsset } from '@shared/media-refs';
+import type { CanvasDocument, EditorTimelineClip, EditorTimelineState } from '@shared/types';
 import { api } from '@/api/client';
 import { buildExportTimeline, formatTimecode } from './timelineUtils';
 
@@ -10,13 +11,15 @@ export function timelineStitchOptions(nodeId: string, state?: EditorTimelineStat
 }
 
 export function timelineSourceKey(projectId: string | null, clip: EditorTimelineClip) {
-  return JSON.stringify([clip.sourceProjectId || projectId, clip.assetPath]);
+  return JSON.stringify([clip.sourceProjectId || projectId, clip.assetPath,
+    ...(clip.assetPath.startsWith('remote/') ? [clip.kind, clip.sourceNodeId, clip.thumbnailUrl] : [])]);
 }
 
 export async function checkTimelineSources(
   projectId: string | null,
   timeline: EditorTimelineState,
   signal: AbortSignal,
+  canvas: CanvasDocument | null | undefined,
 ) {
   const sourceKey = (clip: EditorTimelineClip) => timelineSourceKey(projectId, clip);
   const missing = new Set<string>();
@@ -24,6 +27,8 @@ export async function checkTimelineSources(
   // Bound simultaneous HEAD requests even on long timelines.
   for (let i = 0; i < sources.length; i += 8) {
     await Promise.all(sources.slice(i, i + 8).map(async ([key, clip]) => {
+      // Remote template placeholders are validated and cached on demand by the server.
+      if (timelineTemplateAsset(canvas, clip)) return;
       const owner = clip.sourceProjectId || projectId;
       if (!owner || !await api.assetFileExists(owner, clip.assetPath, signal)) missing.add(key);
     }));
@@ -41,4 +46,38 @@ export function missingClipMessage(affected: EditorTimelineClip[], fps: number, 
   return isZh
     ? `${affected.length} 个片段缺少素材，首个是 ${time} 的「${first.label}」（${first.assetPath}）`
     : `Missing media for ${affected.length} ${affected.length === 1 ? 'clip' : 'clips'}. First at ${time} · “${first.label}” (${first.assetPath}).`;
+}
+
+/** Stable JSON signature of every timeline field that affects rendered output. */
+export function computeExportSignature(t: EditorTimelineState): string {
+  return JSON.stringify({
+    aspectRatio: t.aspectRatio,
+    resolution: t.resolution,
+    fps: t.fps,
+    keepClipAudio: t.keepClipAudio,
+    burnSubtitles: t.burnSubtitles,
+    defaultSubtitleStyle: t.defaultSubtitleStyle,
+    clips: t.clips.map((c) => ({
+      id: c.id,
+      track: c.track,
+      kind: c.kind,
+      assetPath: c.assetPath,
+      sourceProjectId: c.sourceProjectId,
+      template: c.assetPath.startsWith('remote/') ? [c.sourceNodeId, c.thumbnailUrl] : undefined,
+      startSec: c.startSec,
+      durationSec: c.durationSec,
+      trimStartSec: c.trimStartSec,
+      trimEndSec: c.trimEndSec,
+      speed: c.speed,
+      volume: c.volume,
+      muted: c.muted,
+      brightness: c.brightness,
+      contrast: c.contrast,
+      saturation: c.saturation,
+      filterPreset: c.filterPreset,
+      transitionIn: c.transitionIn,
+      transitionDurationSec: c.transitionDurationSec,
+    })),
+    subtitles: t.subtitles,
+  });
 }

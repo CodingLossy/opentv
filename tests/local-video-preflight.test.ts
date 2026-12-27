@@ -27,7 +27,7 @@ for (const [engine, info, name, kind] of [
     });
     await assert.rejects(generateLocalVideo({ ...opts, notes: 'engine=' + engine, beforeDispatch: async () => { sequence.push('guard'); } }), error => {
       assert.deepEqual(posts, []);
-      assert.deepEqual(sequence, ['guard', 'GET']);
+      assert.deepEqual(sequence, ['GET']);
       assert.deepEqual(localDiagnostics(engine, error, true), {
         local_engine: engine, local_failure_source: kind === 'node' ? 'endpoint_unsupported' : 'engine_not_ready', local_missing_resource: kind,
       });
@@ -96,17 +96,22 @@ test('custom workflows do not depend on the built-in graph', async t => {
   assert.deepEqual(calls, ['/prompt']);
 });
 
-test('cancelling discovery never starts a job', async t => {
-  const controller = new AbortController();
-  const calls: string[] = [];
-  t.mock.method(globalThis, 'fetch', async (url: string) => {
-    calls.push(new URL(url).pathname);
-    controller.abort();
-    throw controller.signal.reason;
+for (const engine of ['comfyui', 'sglang', 'tela']) {
+  test(engine + ' cancelling discovery never starts a job', async t => {
+    const controller = new AbortController();
+    const calls: string[] = [];
+    t.mock.method(globalThis, 'fetch', async (url: string) => {
+      calls.push(new URL(url).pathname);
+      controller.abort();
+      throw controller.signal.reason;
+    });
+    await assert.rejects(generateLocalVideo({
+      ...opts, notes: 'engine=' + engine, signal: controller.signal,
+      beforeDispatch: async () => { calls.push('guard'); },
+    }), { name: 'AbortError' });
+    assert.deepEqual(calls, engine === 'comfyui' ? ['/object_info'] : ['/v1/models']);
   });
-  await assert.rejects(generateLocalVideo({ ...opts, signal: controller.signal }), { name: 'AbortError' });
-  assert.deepEqual(calls, ['/object_info']);
-});
+}
 
 for (const [status, source, category] of [
   [0, 'connection_failed', 'network'], [503, 'engine_not_ready', 'server_error'],

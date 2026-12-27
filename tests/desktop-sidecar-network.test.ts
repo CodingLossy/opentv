@@ -51,6 +51,7 @@ test('managed sidecar receives the PAC result before Node starts and bypasses lo
     (await import('${module.href}')).installDesktopNetwork(process);
     const { NODE_USE_ENV_PROXY } = process.env;
     const server = http.createServer((req, res) => res.end(JSON.stringify({
+      projects: process.env.OPENTV_PROJECTS_DIR, source: process.env.OPENTV_PROJECTS_DIR_SOURCE,
       ok: true, pid: process.pid, OPENTV_EXTRA_CA_CERTS, NODE_USE_ENV_PROXY, NODE_USE_SYSTEM_CA, HTTPS_PROXY, NO_PROXY, flags: process.execArgv,
     }))).listen(+PORT, HOST, () => process.send({ type: 'opentv:ready', url: 'http://' + HOST + ':' + server.address().port }));
     process.on('message', msg => {
@@ -63,7 +64,8 @@ test('managed sidecar receives the PAC result before Node starts and bypasses lo
   await writeFile(extraCa, tls.rootCertificates[0]);
   isolateNetwork(t);
   const manager = new DesktopSidecarManager({
-    appRoot: root, projectsDir: root, preferredPort: 0, packaged: true, proxyOptions: { readSystem: noSettings }, extraCa,
+    appRoot: root, projectsDir: root, projectsSource: 'config', preferredPort: 0, packaged: true,
+    proxyOptions: { readSystem: noSettings }, extraCa,
     resolveProxy: async () => 'PROXY 127.0.0.1:7890; DIRECT',
   });
   t.after(() => manager.stop());
@@ -91,6 +93,8 @@ test('managed sidecar receives the PAC result before Node starts and bypasses lo
   assert.equal((await manager.archive())?.toString(), 'zip');
   const env = await (await fetch(apiOrigin)).json();
   assert.deepEqual(env.flags, [], 'packaged launch expects the entry immediately after the executable');
+  assert.equal(env.projects, root);
+  assert.equal(env.source, 'config');
   assert.equal(env.OPENTV_EXTRA_CA_CERTS, extraCa);
   assert.equal(process.env.OPENTV_EXTRA_CA_CERTS, undefined);
   assert.equal(env.HTTPS_PROXY, 'http://127.0.0.1:7890');

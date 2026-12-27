@@ -18,6 +18,7 @@ export function httpShutdown(server: Server) {
   type Requests = Map<ServerResponse, 'read' | 'write'>;
   const connections = new Map<Socket, Requests>();
   let graceExpired = false;
+  let paused: string | undefined;
 
   function cancelStalledRead(socket: Socket, active: Requests) {
     // A read can become the head of a pipeline after a slow save finishes.
@@ -34,6 +35,7 @@ export function httpShutdown(server: Server) {
       return c.body(null, read && eventStream(c.req.path) ? 204 : 503, { Connection: 'close' });
     }
     if (read) return next();
+    if (paused) return c.body(null, 503, { 'Retry-After': '1' });
     const work = next();
     writes.add(work);
     try {
@@ -77,9 +79,19 @@ export function httpShutdown(server: Server) {
 
   return {
     guard,
+    quiesce(id: string, interrupt: boolean, idle: boolean) {
+      // Include requests accepted before their async handlers register a job or turn.
+      if (!interrupt && (!idle || writes.size)) return false;
+      paused = id;
+      return true;
+    },
+    resume(id: string) {
+      if (paused === id) paused = undefined;
+    },
     get signal() { return shutdown.signal; },
     reset() {
       graceExpired = false;
+      paused = undefined;
       if (shutdown.signal.aborted) shutdown = new AbortController();
     },
     async close() {

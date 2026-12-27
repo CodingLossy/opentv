@@ -12,6 +12,7 @@ import { promisify } from 'node:util';
 import JSZip from 'jszip';
 import { parseLink } from '../desktop/src/activation.ts';
 import {
+  allowedTemplateMediaOrigins,
   DEFAULT_PRISM_OPENTV_RESOURCE_ID,
   mapPrismPublicationToTemplates,
   MAX_TEMPLATE_CREATION_PROMPT_CHARS,
@@ -492,11 +493,9 @@ describe('OpenDesign TV Template CMS + Storage Guardrails', () => {
       cwd: REPO_ROOT,
       env: { ...process.env, PYTHONPYCACHEPREFIX: await makeTempDir('opentv-warp-'), PYTHONOPTIMIZE: '0' },
     };
-    await execFileAsync(
-      'python3',
-      ['-m', 'py_compile', 'scripts/prism_dev_warp.py', 'scripts/deploy-templates-dev.py'],
-      pythonOptions,
-    );
+    const scripts = ['scripts/prism_dev_warp.py', 'scripts/deploy-templates-dev.py'];
+    await execFileAsync('python3', ['-m', 'py_compile', ...scripts], pythonOptions);
+    await execFileAsync('python3', ['tests/fixtures/prism_preview.py'], pythonOptions);
 
     const pyTest = `
 import sys
@@ -779,5 +778,27 @@ print("OK")
     const agentEnum = (agentTool?.function.parameters as { properties?: { category?: { enum?: string[] } } } | undefined)
       ?.properties?.category?.enum;
     assert.deepEqual(agentEnum, [...WORKFLOW_TEMPLATE_CATEGORIES]);
+  });
+
+  it('allows IPv6 loopback and credential-free HTTPS template media origins only', () => {
+    const origins = allowedTemplateMediaOrigins([
+      'http://[::1]:18789/media/cover.png',
+      'http://127.0.0.1:18789/media/cover.png',
+      'http://localhost:18789/media/cover.png',
+      'https://cdn.example/media/cover.png',
+      'http://evil.invalid/media/cover.png',
+      'http://user:pass@[::1]:9999/media/cover.png',
+      'http://user:pass@127.0.0.1:9998/media/cover.png',
+      'https://user:pass@blocked.example.com/media/cover.png',
+      'not-a-url',
+    ]);
+    assert.equal(origins.has('http://[::1]:18789'), true);
+    assert.equal(origins.has('http://127.0.0.1:18789'), true);
+    assert.equal(origins.has('http://localhost:18789'), true);
+    assert.equal(origins.has('https://cdn.example'), true);
+    assert.equal(origins.has('http://evil.invalid'), false);
+    assert.equal(origins.has('http://[::1]:9999'), false);
+    assert.equal(origins.has('http://127.0.0.1:9998'), false);
+    assert.equal(origins.has('https://blocked.example.com'), false);
   });
 });

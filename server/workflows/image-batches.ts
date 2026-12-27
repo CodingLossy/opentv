@@ -1,8 +1,11 @@
+import { assertActiveLibrary } from '../projects/library-scope.ts';
+import { mkdirSync } from '../projects/project-files.ts';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, statSync } from 'node:fs';
+import { statSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { digest, lockGuard, Reservations } from './media-guard.ts';
+import type { ImageExpand } from '../../shared/image-expand.ts';
 import type { AssetRef, CanvasDocument, CanvasNode } from '../../shared/types.ts';
 import type { ExecutionReceipt } from './execution-guard.ts';
 import type { ProviderGatewayLike } from './executor.ts';
@@ -24,6 +27,7 @@ type Batch = Scope & {
   warnedFor?: string; jobId: string; operation?: string;
   operations?: string[];
   staleRecoveryTake?: string;
+  expand?: ImageExpand;
 };
 
 export function imageLedger(root: string, canvasId: string, nodeId: string) {
@@ -40,6 +44,7 @@ export function reserveImage(file: string) {
 
 function withLedger<T>(file: string, run: (db: DatabaseSync) => T) {
   // Even a SELECT must be able to roll back a hot journal after a process crash.
+  assertActiveLibrary();
   const db = new DatabaseSync(file);
   try {
     db.exec('PRAGMA busy_timeout=5000');
@@ -260,6 +265,11 @@ export class ImageBatch {
     this.start = 0;
     this.batch = { id, jobId, operation, operations: operation ? [operation] : [], total, inputFingerprint, accountHash: '', model: '',
       items: Array.from({ length: total }, (_, i) => fresh(id, i)) };
+  }
+
+  /** Recovery reads the submitted geometry here, because the draft may have changed since. */
+  rememberExpand(expand?: ImageExpand) {
+    this.batch.expand = expand;
   }
 
   localFrame() {

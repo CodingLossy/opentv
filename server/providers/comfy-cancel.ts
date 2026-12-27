@@ -7,11 +7,15 @@ interface AcceptedPrompt {
 }
 
 // Only the wait between acceptance and completion owns a cancellable prompt.
-export async function withComfyPromptCancellation<T>(job: AcceptedPrompt, wait: () => Promise<T>): Promise<T> {
+export async function withComfyPromptCancellation<T>(
+  job: AcceptedPrompt,
+  wait: (onTimeout: () => void) => Promise<T>,
+): Promise<T> {
+  let timedOut = false;
   try {
-    return await wait();
+    return await wait(() => { timedOut = true; });
   } catch (error) {
-    if (job.signal?.aborted) await cancelComfyPrompt(job);
+    if (timedOut || job.signal?.aborted) await cancelComfyPrompt(job);
     throw error;
   }
 }

@@ -19,7 +19,7 @@ async function isolateHome(t: TestContext) {
   return root;
 }
 
-async function fixture(t: TestContext, transport: 'http' | 'stdio', batchCount = 1) {
+async function fixture(t: TestContext, transport: 'http' | 'stdio', batchCount = 1, engine?: 'sglang' | 'tela') {
   const root = await isolateHome(t);
   const configPath = path.join(root, 'config.json');
   const weights = path.join(root, 'weights');
@@ -27,7 +27,8 @@ async function fixture(t: TestContext, transport: 'http' | 'stdio', batchCount =
   const providerId = 'local-minimax-h3';
   await writeFile(configPath, JSON.stringify({ providers: [{
     id: providerId, name: 'fixture', kind: 'local-video', enabled: true,
-    baseUrl: 'h3ncnn://' + weights, notes: 'engine=h3-ncnn;h3ncnnBin=' + bin,
+    baseUrl: engine ? 'http://127.0.0.1:8188' : 'h3ncnn://' + weights,
+    notes: engine ? 'engine=' + engine : 'engine=h3-ncnn;h3ncnnBin=' + bin,
   }] }));
   const deps = createDefaultMcpDeps({ projectsRoot: root, configPath, transport, templatesPath: path.join(root, 'templates.json') });
   const { project, canvas } = await deps.projectStore.createProject({ name: 'H3' });
@@ -104,6 +105,30 @@ async function fixture(t: TestContext, transport: 'http' | 'stdio', batchCount =
   return { stats, run, install, weights };
 }
 
+for (const engine of ['sglang', 'tela'] as const) {
+  test(engine + ' missing video model allows a same-key retry after loading it', async t => {
+    const { stats, run } = await fixture(t, 'stdio', 1, engine);
+    let model = 'MiniMax-H3-Image';
+    const calls: string[] = [];
+    t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+      const route = new URL(url).pathname;
+      calls.push(init.method + ' ' + route);
+      if (route === '/v1/models') return Response.json({ data: [{ id: model }] });
+      if (route === '/v1/videos') return Response.json({ data: [{ b64_json: VALID_MP4_BUFFER.toString('base64') }] });
+      assert.fail(route);
+    });
+    assert.equal((await run('one')).isError, true);
+    assert.deepEqual(calls, ['GET /v1/models']);
+    assert.equal(stats.dispatched, 0);
+    model = 'MiniMax-H3-FL2VA';
+    const retry = await run('one');
+    assert.ok(!retry.isError, JSON.stringify(stats.errors));
+    assert.equal((await run('one')).isError, true);
+    assert.equal(stats.dispatched, 1);
+    assert.deepEqual(calls, ['GET /v1/models', 'GET /v1/models', 'POST /v1/videos']);
+  });
+}
+
 for (const transport of ['http', 'stdio'] as const) {
   test(transport + ' missing weights do not consume the node or its key', async t => {
     const { stats, run, install } = await fixture(t, transport);
@@ -142,7 +167,7 @@ for (const transport of ['http', 'stdio'] as const) {
   });
 }
 
-test('all other local video engines respect a failed dispatch guard before I/O', async t => {
+test('a failed video dispatch guard blocks media access and job submission', async t => {
   const home = await isolateHome(t);
   const h3Bin = path.join(home, 'h3');
   const h3Models = path.join(home, 'h3-models');
@@ -155,15 +180,24 @@ test('all other local video engines respect a failed dispatch guard before I/O',
     file === h3Bin ? originalSpawn(process.execPath, ['-e', 'process.exit(0)'], opts) : originalSpawn(file, args, opts));
   syncBuiltinESMExports();
   t.after(() => { spawnMock.mock.restore(); syncBuiltinESMExports(); });
-  const fetch = t.mock.method(globalThis, 'fetch', () => { throw new Error('unexpected HTTP'); });
+  const runtime = t.mock.property(process, 'env');
+  runtime.env = { ...runtime.env, OPENTV_LOCAL_H3_WORKFLOW: '' };
+  const calls: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    calls.push(init.method + ' ' + new URL(url).pathname);
+    return Response.json({});
+  });
   const stopped = new Error('blocked by guard');
   for (const engine of ['h3c', 'sglang', 'tela', 'freevideo', 'comfyui']) {
     const h3Notes = engine === 'h3c' ? `engine=h3c;h3cBin=${h3Bin};h3cModelDir=${h3Models}` : undefined;
+    const discoverModels = engine === 'sglang' || engine === 'tela';
     await assert.rejects(generateLocalVideo({
       ...(engine === 'h3c' ? { baseUrl: 'h3c://' + h3Models } : {}),
-      notes: h3Notes ?? 'engine=' + engine, model: 'synthetic', prompt: 'fixture',
+      notes: h3Notes ?? 'engine=' + engine, model: 'local/minimax-h3-fl2va', prompt: 'fixture',
+      ...(discoverModels ? { image: 'http://127.0.0.1:8188/frame.png' } : {}),
       beforeDispatch: async () => { throw stopped; },
     }), error => error === stopped);
+    const expected = discoverModels ? ['GET /v1/models'] : ['GET /object_info'];
+    assert.deepEqual(calls.splice(0), engine === 'h3c' ? [] : expected);
   }
-  assert.equal(fetch.mock.callCount(), 0);
 });

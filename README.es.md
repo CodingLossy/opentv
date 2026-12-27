@@ -24,7 +24,7 @@
 
 <div align="center">
 
-[English](README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Bahasa Indonesia](README.id.md) · [ภาษาไทย](README.th.md) · [Türkçe](README.tr.md) · **Español**
+[English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Bahasa Indonesia](README.id.md) · [ภาษาไทย](README.th.md) · [Türkçe](README.tr.md) · **Español** · [Deutsch](README.de.md) · [Português (Brasil)](README.pt-BR.md)
 
 </div>
 
@@ -32,7 +32,7 @@
 
 ✨ OpenTV es la **alternativa open-source y local-first a Higgsfield & LibTV** — y la **mejor herramienta open-source para crear y ver microdramas y cómics animados virales** para **ReelShort, DramaBox, PineDrama y Hongguo** a **💸 1/10 del coste de producción**.
 
-- 🤖 **BYOA nativo — Dirige microdramas completos con tu agente de programación.** Controla el desglose de guion, DAGs en lienzo infinito, fotogramas clave, vídeo, sincronización labial y masterización con FFmpeg directamente desde **GPT-6.3 Astra** (lectura de fotogramas / 3D / subtítulos), **Codex**, **Claude Code**, **DeepSeek (DSH)**, **Antigravity** o **WorkBuddy** mediante **49 herramientas MCP headless**.
+- 🤖 **BYOA nativo — Dirige microdramas completos con tu agente de programación.** Controla el desglose de guion, DAGs en lienzo infinito, fotogramas clave, vídeo, sincronización labial y masterización con FFmpeg directamente desde **GPT-6.3 Astra** (lectura de fotogramas / 3D / subtítulos), **Codex**, **Claude Code**, **DeepSeek (DSH)**, **Antigravity** o **WorkBuddy** mediante **50 herramientas MCP headless**.
 - 🎬 **210+ flujos de trabajo de microdramas remezclables en un clic.** Parte de más de 210 plantillas integradas de microdrama, cómic animado, anuncios con lip-sync y pruebas A/B: cambia reparto, estilo artístico, voces e idiomas en minutos.
 - 🌍 **Crea un microdrama, monetiza globalmente:** 🎨 Crea → 🗣️ Localiza → 💰 Distribuye. Produce a 1/10 de coste con **MiniMax H3**, **HappyWan**, **MAGI-2** y **Nano Banana 3**, y luego convierte un storyboard maestro en doblajes EN/JA/KO/ES, lip-sync y SRT para monetizar simultáneamente en **ReelShort, DramaBox, PineDrama, BUMP, Vigloo, Hongguo, TikTok e Instagram Reels**.
 - 💻 **Local-First y concurrencia sin límites.** Carpetas locales simples + aplicación de escritorio Electron nativa. Ejecuta **100% sin inicio de sesión con BYOK** (`631+` modelos), o inicia sesión con **[OpenDesign Go](https://go.open-design.ai/?utm_source=github&utm_medium=referral&utm_campaign=opentv&utm_content=readme_es)** para acceso unificado a LLMs de frontera y modelos multimodales.
@@ -107,15 +107,17 @@ Para ejecutar desde el código fuente, instala **Node.js `>= 22.19.0`** y **FFmp
 ```sh
 git clone https://github.com/nexu-io/opentv.git
 cd opentv && npm install && npm run build
-cd desktop && npm install && npm run dev
+npm --prefix desktop install && npm --prefix desktop run dev
 ```
 
-### 2. Conecta 22 agentes de programación locales en un solo comando (BYOA)
+### 2. Conecta un agente de programación local (BYOA)
 
-Configura tu host, instala los Skills integrados y verifica el handshake MCP (consulta [`install.md`](install.md) o `/mcp-hub` dentro de Studio):
+Ejecuta ambos comandos desde la raíz del repositorio (la carpeta que contiene `desktop/`). Si la aplicación de escritorio sigue abierta, abre otra terminal allí. Para usar otro agente, sustituye `codex` por un solo nombre, por ejemplo `claude`, `agy`, `cursor`, `opencode`, `workbuddy` o `dsh`.
+
+La instalación añade los Skills integrados y prueba el servidor MCP local. Si aparece `agentRegistration`, elige la configuración de tu cliente en `/mcp-hub` de Studio o rellena los campos de transporte según [`install.md`](install.md). Actualiza MCP en el cliente y ejecuta allí `opentv_list_projects` para comprobar la conexión.
 
 ```sh
-npm run setup -- --host codex   # también: claude | agy | cursor | opencode | workbuddy | deepseek
+npm run setup -- --host codex
 npm run mcp:check
 ```
 
@@ -218,7 +220,7 @@ OpenTV incluye **210+ plantillas de vídeo listas para remezclar** (microdramas,
 
 | Dimensión | Estudios SaaS cerrados | OpenTV |
 | --- | --- | --- |
-| **Arquitectura de agentes** | Asistente integrado cerrado | **BYOA nativo + 49 herramientas MCP headless** (GPT-6.3 Astra / Codex / Claude Code / DeepSeek DSH) |
+| **Arquitectura de agentes** | Asistente integrado cerrado | **BYOA nativo + 50 herramientas MCP headless** (GPT-6.3 Astra / Codex / Claude Code / DeepSeek DSH) |
 | **Concurrencia** | Colas en la nube de un solo trabajo (`HTTP 429`) | **Planificación local sin límite** + BYOK multiprovider + bloqueos optimistas SHA-256 |
 | **Modelos y coste** | Créditos propietarios (`~$15–$50+`/ep.) | **BYOK abierto** (631+ modelos) + **OpenDesign Go** al coste (**`~$1.50–$3.50`/ep.**) |
 | **Sincronización en un plan** | Facturas separadas para agente y vídeo | **Sincronización `cc-switch` de escritorio**: un plan para agentes y vídeo multimodal |
@@ -361,7 +363,7 @@ Construye el guion y storyboard una vez — usa OpenTV para generar doblajes mul
 | Área | Disponible hoy | Hoja de ruta (en curso) |
 | --- | --- | --- |
 | **100+ plantillas virales** | 4 plantillas integradas + Guardar cualquier lienzo + `.opentv.zip` | **TOP 100 plantillas de microdrama, cómic multi-episodio y anuncios** (ReelShort / DramaBox / Hongguo) |
-| **Sincronización de agente en un plan** | Inicio de sesión OpenDesign Go + `npm run setup` + 49 herramientas MCP | **Sincronización LLM `cc-switch` de escritorio** hacia Codex / Claude / Antigravity / Hermes / OpenCode + **DSH / WorkBuddy / ChatGPT** |
+| **Sincronización de agente en un plan** | Inicio de sesión OpenDesign Go + `npm run setup` + 50 herramientas MCP | **Sincronización LLM `cc-switch` de escritorio** hacia Codex / Claude / Antigravity / Hermes / OpenCode + **DSH / WorkBuddy / ChatGPT** |
 | **VLM y previsualización 3D** | Nodos LLM dedicados `text`, `script` y `director` | **Lectura de fotogramas y autosubtitulado GPT-6.3 Astra** + **Computer Use Blender / 3D Rust puro (`Sculta`)** para reducir costes otro 10× |
 | **Runtime GPU local `$0/s`** | Pasarela dual (OpenDesign Go + BYOK) + app Electron | **MiniMax H3 / ComfyUI local en un clic** para generación local ilimitada a `$0/s` |
 | **Plugins y Marketplace de Skills** | 3 Skills integrados + Recursos MCP | **Plugins Feishu / Notion / Web-Novel** (lleva guiones directo al lienzo) + **Marketplace de Skills** |
@@ -369,13 +371,13 @@ Construye el guion y storyboard una vez — usa OpenTV para generar doblajes mul
 
 <a id="technical-guide"></a>
 
-## 🛠️ Configuración headless y 49 herramientas MCP
+## 🛠️ Configuración headless y 50 herramientas MCP
 
 <a id="agent-setup"></a> <a id="choose-agent"></a>
 
 ### Conecta tu agente local (sin QR · `/mcp-hub` dedicado)
 
-Expone control headless completo mediante Stdio gestionado (`~/.opentv/run-mcp.mjs`) o Streamable HTTP (`http://127.0.0.1:41730/mcp`): sin QR OAuth, importación directa de activos locales, ejecución local sin límites, bloqueo optimista SHA-256 y timeouts de renderizado de 1200s. Ejecuta `npm run setup -- --host <agent>` o abre `/mcp-hub`:
+Expone control headless completo mediante Stdio gestionado (`~/.opentv/run-mcp.mjs`) o Streamable HTTP (`http://127.0.0.1:41730/mcp`): sin QR OAuth, importación directa de activos locales, ejecución local sin límites, bloqueo optimista SHA-256 y timeouts de renderizado de 1200s. Ejecuta `npm run setup -- --host codex` o abre `/mcp-hub`:
 
 <p>
   <a href="#codex-setup"><img src="docs/assets/readme/agents/codex-badge.svg" width="138" height="32" alt="Codex CLI" /></a>&nbsp;&nbsp;
@@ -413,7 +415,9 @@ Expone control headless completo mediante Stdio gestionado (`~/.opentv/run-mcp.m
 - <a id="codex-setup"></a>**Codex CLI**: `npm run setup -- --host codex` (o `http://127.0.0.1:41730/mcp` + `tool_timeout_sec = 1200`)
 - <a id="claude-setup"></a>**Claude Code**: `npm run setup -- --host claude`, luego `/mcp`
 - <a id="antigravity-setup"></a>**Antigravity**: `npm run setup -- --host agy`
-- <a id="deepseek-setup"></a>**DeepSeek (DSH) / WorkBuddy / ChatGPT**: `npm run setup -- --host deepseek|workbuddy|chatgpt` o copia desde `/mcp-hub`
+- <a id="deepseek-setup"></a>**DeepSeek (DSH)** — `npm run setup -- --host dsh` o copia desde `/mcp-hub`
+- **WorkBuddy** — `npm run setup -- --host workbuddy`
+- **[ChatGPT ↗](https://developers.openai.com/plugins/deploy/connect-chatgpt)**
 
 <a id="manual-mcp"></a>
 
@@ -421,14 +425,14 @@ Expone control headless completo mediante Stdio gestionado (`~/.opentv/run-mcp.m
 {
   "mcpServers": {
     "opentv": {
-      "command": "node",
-      "args": ["--experimental-strip-types", "/absolute/path/to/opentv/mcp/index.ts"]
+      "command": "/absolute/path/to/node",
+      "args": ["/absolute/path/to/.opentv/run-mcp.mjs"]
     }
   }
 }
 ```
 
-### 49 herramientas MCP headless
+### 50 herramientas MCP headless
 
 - **Cambio en la API de flujos.** Para `opentv_run_workflow` y `POST /api/projects/:id/canvases/:cid/run`, envía `nodeIds` único y no vacío o `all: true` explícito. Se rechazan alcances faltantes, ambiguos o vacíos. Si una ejecución de agente tiene un resultado desconocido, revisa el trabajo y el proveedor antes de regenerar manualmente en Studio.
 - En Studio, selecciona nodos para identificar el sujeto. Elige explícitamente el alcance de ejecución y la fuente de medios para acotar el turno. Para un resultado parcial en una sesión de Studio, usa la herramienta indicada por `readMore.tool` con el ID de llamada y desplazamiento devueltos. Los clientes MCP independientes pueden fijar una fuente de medios con `requiredProviderId` en llamadas de ejecución.
@@ -441,7 +445,7 @@ Expone control headless completo mediante Stdio gestionado (`~/.opentv/run-mcp.m
 | **Proyectos y diagnóstico (7)** | `opentv_doctor`, `opentv_list_projects`, `opentv_create_project`, `opentv_open_project`, `opentv_open_preview`, `opentv_list_canvases`, `opentv_create_canvas` | Diagnósticos FFmpeg/proveedor, proyectos, vistas previas y pestañas de lienzo |
 | **Grafo del lienzo (8)** | `opentv_get_canvas`, `opentv_get_node`, `opentv_add_node`, `opentv_update_node`, `opentv_delete_node`, `opentv_connect_nodes`, `opentv_disconnect_nodes`, `opentv_batch_build_workflow` | CRUD de nodos, cambio de tomas, construcción atómica por lotes DAG y bloqueos |
 | **Recursos y QA (4)** | `opentv_list_assets`, `opentv_import_asset`, `opentv_extract_entities`, `opentv_inspect_media` | Importación directa de archivos, extracción de entidades/voces y QA con FFprobe |
-| **Ejecución y modelos (6)** | `opentv_run_node`, `opentv_run_workflow`, `opentv_get_job`, `opentv_list_jobs`, `opentv_cancel_job`, `opentv_list_models` | Ejecución individual/DAG, trabajos asíncronos y 631+ modelos |
+| **Ejecución y modelos (7)** | `opentv_validate_canvas`, `opentv_run_node`, `opentv_run_workflow`, `opentv_get_job`, `opentv_list_jobs`, `opentv_cancel_job`, `opentv_list_models` | Validación previa, ejecución individual/DAG, trabajos asíncronos y 631+ modelos |
 | **Blocking 3D y H3 local (4)** | `opentv_build_3d_sculta`, `opentv_render_3d_views`, `opentv_stage_update`, `opentv_local_h3_status` | Sets `.glb` en Rust Sculta, vistas multiángulo, cámaras `stage3d` y comprobación GPU local H3 |
 | **Masterización y plantillas (4)** | `opentv_stitch_video`, `opentv_export_project`, `opentv_list_templates`, `opentv_instantiate_template` | Ensamblado FFmpeg + multiplexado SRT, `.opentv.zip` y plantillas |
 

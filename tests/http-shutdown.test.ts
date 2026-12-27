@@ -26,6 +26,41 @@ describe('HTTP shutdown', () => {
     });
   }
 
+  it('counts accepted writes before job registration and rejects new API and MCP submissions until resumed', async t => {
+    const handle = await eventServer();
+    t.after(() => handle.close());
+    const accepted = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const update = handle.providers.updateUserSettings.bind(handle.providers);
+    t.mock.method(handle.providers, 'updateUserSettings', async (...args: Parameters<typeof update>) => {
+      accepted.resolve();
+      await release.promise;
+      return update(...args);
+    });
+    const patch = () => handle.app.request('/api/settings', {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: '{"theme":"light"}',
+    });
+    const first = patch();
+    await accepted.promise;
+    try {
+      assert.equal(handle.quiesce('first', false), false);
+      assert.equal(handle.quiesce('confirmed', true), true);
+      assert.equal((await patch()).status, 503);
+    } finally {
+      release.resolve();
+    }
+    assert.equal((await first).status, 200);
+    handle.resume('confirmed');
+    assert.equal(handle.quiesce('next', false), true);
+    handle.resume('confirmed');
+    for (const path of ['/api/projects', '/api/opentv/projects', '/mcp']) {
+      assert.equal((await handle.app.request(path, { method: 'POST' })).status, 503);
+    }
+    assert.equal((await handle.app.request('/api/update-readiness')).status, 200);
+    handle.resume('next');
+    assert.equal((await patch()).status, 200);
+  });
+
   it('immediately releases an event subscription if the client already aborted', async () => {
     const handle = await eventServer();
     const initial = eventBus.subscriberCount;

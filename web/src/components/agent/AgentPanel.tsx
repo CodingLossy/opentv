@@ -204,6 +204,7 @@ export const AgentPanel: React.FC<{ dock: 'sidebar' | 'floating' }> = ({ dock })
   const [attachments, setAttachments] = useCanvasDraftField<AssetRef[]>(composerKey, setup?.draft.attachments ?? activeSession?.localDraft?.attachments ?? []);
   const draftKey = agentDraftKey(activeProjectId, canvas?.id, activeSession?.id);
   const rejected = useAppStore((s) => s.rejectedTurns[draftKey]);
+  const fundingWait = useAppStore(s => s.fundingWaits?.[draftKey]);
   const blocked = rejected?.shortfall ? rejected : undefined;
   const [explicitSelection, setSelection] = useState<{ key: string; values: AgentExplicitSettings }>();
   const choices = explicitSelection?.key === draftKey ? explicitSelection.values : {};
@@ -2422,15 +2423,14 @@ export const AgentPanel: React.FC<{ dock: 'sidebar' | 'floating' }> = ({ dock })
                 <RiEqualizerLine size={13} />
               </PopoverTrigger>
 
-              {isRunning && !input.trim() && attachments.length === 0 ? (
+              {fundingWait || (isRunning && !input.trim() && attachments.length === 0) ? (
                 <Button
-                  variant="secondary"
-                  size="xs"
+                  variant="secondary" size="xs"
                   type="button"
                   className="otv-agent-composer-send-btn otv-composer-stop-btn"
                   data-testid="agent-composer-send-btn"
                   onClick={() => {
-                    if (!activeSession) return;
+                    if (fundingWait || !activeSession) return fundingWait?.abort();
                     trackUiClick('agent_panel', 'stop_turn', {
                       option_value: currentMode,
                       ...(activeProjectId ? { work_id: activeProjectId } : {}),

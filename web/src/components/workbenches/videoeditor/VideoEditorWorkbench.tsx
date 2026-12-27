@@ -30,7 +30,7 @@ import { useWindowInsets } from '@/components/chrome/useWindowInsets';
 import { useAppStore } from '@/store/useAppStore';
 import { trackUiClick } from '@/tracking/tracert';
 import { displayNodeLabel, openMediaLightbox } from '@/utils/nodeVisuals';
-import { checkTimelineSources, missingClipMessage, timelineSourceKey, timelineStitchOptions } from './timelinePreflight';
+import { checkTimelineSources, computeExportSignature, missingClipMessage, timelineSourceKey, timelineStitchOptions } from './timelinePreflight';
 import { EditorInspector } from './EditorInspector';
 import { EditorPreviewMonitor } from './EditorPreviewMonitor';
 import { EditorTimeline, type EditorSelection } from './EditorTimeline';
@@ -79,39 +79,6 @@ function isEditableTarget(target: EventTarget | null): boolean {
     tag === 'SELECT' ||
     target.isContentEditable
   );
-}
-
-/** Stable JSON signature of every timeline field that affects rendered output. */
-function computeExportSignature(t: EditorTimelineState): string {
-  return JSON.stringify({
-    aspectRatio: t.aspectRatio,
-    resolution: t.resolution,
-    fps: t.fps,
-    keepClipAudio: t.keepClipAudio,
-    burnSubtitles: t.burnSubtitles,
-    defaultSubtitleStyle: t.defaultSubtitleStyle,
-    clips: t.clips.map((c) => ({
-      id: c.id,
-      track: c.track,
-      kind: c.kind,
-      assetPath: c.assetPath,
-      sourceProjectId: c.sourceProjectId,
-      startSec: c.startSec,
-      durationSec: c.durationSec,
-      trimStartSec: c.trimStartSec,
-      trimEndSec: c.trimEndSec,
-      speed: c.speed,
-      volume: c.volume,
-      muted: c.muted,
-      brightness: c.brightness,
-      contrast: c.contrast,
-      saturation: c.saturation,
-      filterPreset: c.filterPreset,
-      transitionIn: c.transitionIn,
-      transitionDurationSec: c.transitionDurationSec,
-    })),
-    subtitles: t.subtitles,
-  });
 }
 
 function sanitizeDownloadFilename(label: string, fallback?: string): string {
@@ -224,23 +191,19 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
   const [missingSources, setMissingSources] = useState<ReadonlySet<string>>(() => new Set());
   const sourceSignature = useMemo(() => JSON.stringify([...new Set(timeline.clips.map(sourceKey))].sort()),
     [timeline.clips, sourceKey]);
-  const sourceCheck = useRef<AbortController | null>(null);
-  const checkSources = useCallback(async () => {
-    sourceCheck.current?.abort();
-    const controller = new AbortController();
-    sourceCheck.current = controller;
-    const { missing, affected } = await checkTimelineSources(activeProjectId, timelineRef.current, controller.signal);
+  const checkSources = React.useEffectEvent(async (signal: AbortSignal) => {
+    const { missing } = await checkTimelineSources(activeProjectId, timelineRef.current, signal, canvas);
     setMissingSources(missing);
-    return affected;
-  }, [activeProjectId]);
+  });
 
   // Check unique files on open and when sources change, not on every trim or drag.
   useEffect(() => {
-    void checkSources().catch(() => {
+    const controller = new AbortController();
+    void checkSources(controller.signal).catch(() => {
       // Export retries the check and reports connectivity errors.
     });
-    return () => sourceCheck.current?.abort();
-  }, [checkSources, sourceSignature]);
+    return () => controller.abort();
+  }, [sourceSignature, canvas?.id]);
 
   const missingClipIds = useMemo(() => new Set(timeline.clips
     .filter(clip => missingSources.has(sourceKey(clip))).map(clip => clip.id)),
@@ -251,7 +214,7 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
   useEffect(() => {
     if (!activeProjectId) return;
     const candidates = timelineRef.current.clips.filter(
-      c => (c.kind === 'video' || c.kind === 'audio') && c.assetPath && c.sourceDurationSec === undefined,
+      c => (c.kind === 'video' || c.kind === 'audio') && c.assetPath && !c.assetPath.startsWith('remote/') && c.sourceDurationSec === undefined,
     );
     if (!candidates.length) return;
     const initial = new Map(candidates.map(clip => [clip.id, sourceKey(clip)]));
@@ -344,10 +307,12 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
       const rounded = roundSec(durationSec);
       const latest = timelineRef.current;
       const target = latest.clips.find((c) => c.id === clipId);
-      if (!target || target.kind !== 'video' || target.sourceDurationSec !== undefined) return;
+      if (!target || target.sourceDurationSec !== undefined) return;
+      // Local audio is probed separately. Template placeholders have no probeable file until preview.
+      if (target.kind === 'audio' && !target.assetPath.startsWith('remote/')) return;
       const key = sourceKey(target);
       const nextClips = durations.reconcile(latest.clips, c =>
-        c.kind === 'video' && c.sourceDurationSec === undefined &&
+        c.kind === target.kind && c.sourceDurationSec === undefined &&
         (c.id === clipId || (target.assetPath && sourceKey(c) === key))
           ? rounded
           : undefined,
@@ -567,7 +532,7 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
       return;
     }
     let probedDuration = asset.durationSec && asset.durationSec > 0 ? asset.durationSec : undefined;
-    if (activeProjectId && asset.relativePath && (asset.kind === 'video' || asset.kind === 'audio')) {
+    if (activeProjectId && asset.relativePath && !asset.relativePath.startsWith('remote/') && (asset.kind === 'video' || asset.kind === 'audio')) {
       try {
         const probe = await api.probeMedia(asset.sourceProjectId || activeProjectId, asset.relativePath);
         if (probe.durationSec > 0) {
@@ -744,7 +709,7 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
     setCheckingSources(true);
     let affected: EditorTimelineClip[];
     try {
-      const checked = await checkTimelineSources(activeProjectId, timeline, AbortSignal.timeout(60_000));
+      const checked = await checkTimelineSources(activeProjectId, timeline, AbortSignal.timeout(60_000), canvas);
       affected = checked.affected;
       setMissingSources(checked.missing);
     } catch (error) {
@@ -1250,6 +1215,7 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
         {/* Center Preview Monitor */}
         <main className="otv-ve-center">
           <EditorPreviewMonitor
+            canvas={canvas}
             timeline={timeline}
             projectId={activeProjectId}
             playhead={playhead}

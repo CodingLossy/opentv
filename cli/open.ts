@@ -8,6 +8,7 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { DEFAULT_OPENTV_PORT } from '../shared/ports.ts';
 import { readRuntimeState, resolveOpenTvHome, resolveRuntimeStatePath } from '../server/mcp/runtime-state.ts';
+import { requireProjectsLocation, sameProjectRoot } from '../server/projects/location.ts';
 import { REPO_ROOT } from '../server/paths.ts';
 import { CLI_EXIT, CliError } from './args.ts';
 import { CliClient, detectLiveRuntime, probeOriginHealth } from './client.ts';
@@ -141,10 +142,11 @@ export function spawnDesktopDetached(
   desktopAppPath: string,
   launchArgs: string[],
   platform: NodeJS.Platform = process.platform,
+  launchEnv: NodeJS.ProcessEnv = process.env,
 ): boolean {
   try {
     // The CLI shim can run under Electron's Node mode. The GUI must not inherit it.
-    const env = { ...process.env };
+    const env = { ...launchEnv };
     delete env.ELECTRON_RUN_AS_NODE;
     if (platform === 'darwin' && desktopAppPath.endsWith('.app')) {
       const args = ['-a', desktopAppPath, ...(launchArgs.length > 0 ? ['--args', ...launchArgs] : [])];
@@ -242,7 +244,7 @@ export async function openStudioCanvas(
   const view: OpenStudioView = options.view ?? (options.projectId ? 'canvas' : 'home');
   const isDshHost = env.OPENTV_HOST === 'dsh';
   const isHeadlessTest = Boolean(env.CI || env.NODE_TEST_CONTEXT);
-  const allowLaunch = options.launch !== false && !isHeadlessTest;
+  const allowLaunch = options.launch !== false && !isDshHost && !isHeadlessTest;
   const allowBrowser = options.openBrowser !== false && !isDshHost && !isHeadlessTest;
 
   // 1. Live Studio already running → use HTTP MCP opentv_open_preview (emits SSE + IPC desktop focus).
@@ -282,25 +284,7 @@ export async function openStudioCanvas(
     };
   }
 
-  // 2. DSH without live server → return expected URL & panel hint without spawning external browser.
-  if (isDshHost) {
-    const fallbackOrigin = `http://127.0.0.1:${Number(env.PORT) || DEFAULT_OPENTV_PORT}`;
-    return {
-      ok: true,
-      mode: 'dsh-panel',
-      studioUrl: buildStudioUrl(fallbackOrigin, {
-        projectId: options.projectId,
-        canvasId: options.canvasId,
-        view,
-      }),
-      ...(options.projectId ? { projectId: options.projectId } : {}),
-      ...(options.canvasId ? { canvasId: options.canvasId } : {}),
-      view,
-      hint: `Running inside DeepSeek Harness: open the embedded ${BRAND.displayName} right split panel.`,
-    };
-  }
-
-  // 3. No live Studio yet → prefer launching installed Desktop app (unless --web or --no-launch).
+  // 2. No live Studio yet → prefer launching installed Desktop app (unless --web or --no-launch).
   if (!options.web && allowLaunch) {
     const desktopAppPath = await discoverDesktopAppPath({ env });
     if (desktopAppPath) {
@@ -309,7 +293,7 @@ export async function openStudioCanvas(
         canvasId: options.canvasId,
         view,
       });
-      const launched = spawnDesktopDetached(desktopAppPath, launchArgs);
+      const launched = spawnDesktopDetached(desktopAppPath, launchArgs, process.platform, env);
       if (launched) {
         const deadline = Date.now() + (options.waitMs ?? 8_000);
         let live: Awaited<ReturnType<typeof detectLiveRuntime>> = null;
@@ -334,7 +318,7 @@ export async function openStudioCanvas(
     }
   }
 
-  // 4. Web fallback (or --web explicitly requested): spawn detached local server + open browser.
+  // 3. Web fallback (or --web explicitly requested): spawn detached local server + open browser.
   if (allowLaunch) {
     const started = await spawnDetachedLocalServer(env, options.waitMs ?? 12_000);
     const studioUrl = buildStudioUrl(started.origin, {
@@ -356,9 +340,32 @@ export async function openStudioCanvas(
     };
   }
 
-  // 5. Headless / --no-launch: return canonical URL only.
+  // 4. Check the requested library before returning any fallback URL, including the DSH panel.
   const runtime = await readRuntimeState(resolveRuntimeStatePath(env)).catch(() => null);
-  const origin = runtime?.origin || `http://127.0.0.1:${Number(env.OPENTV_PORT || env.PORT) || DEFAULT_OPENTV_PORT}`;
+  const location = requireProjectsLocation(env);
+  const fallback = `http://127.0.0.1:${Number((!isDshHost && env.OPENTV_PORT) || env.PORT) || DEFAULT_OPENTV_PORT}`;
+  if (location.source !== 'default' && (runtime ? !sameProjectRoot(runtime.projectsDir, location.dir)
+    : !await probeOriginHealth(fallback, undefined, location.dir))) {
+    return { ok: true, mode: 'url-only', view, hint: 'Studio is using a different projects directory. Open the requested library first.' };
+  }
+
+  if (isDshHost) {
+    return {
+      ok: true,
+      mode: 'dsh-panel',
+      studioUrl: buildStudioUrl(fallback, {
+        projectId: options.projectId,
+        canvasId: options.canvasId,
+        view,
+      }),
+      ...(options.projectId ? { projectId: options.projectId } : {}),
+      ...(options.canvasId ? { canvasId: options.canvasId } : {}),
+      view,
+      hint: `Running inside DeepSeek Harness: open the embedded ${BRAND.displayName} right split panel.`,
+    };
+  }
+
+  const origin = runtime?.origin || fallback;
   const studioUrl = runtime?.apiToken ? desktopLink(runtime.mcpProfile, options)
     : buildStudioUrl(origin, { projectId: options.projectId, canvasId: options.canvasId, view });
   return {

@@ -758,6 +758,11 @@ async function fetchWorkspaceAndBillingState(params: {
   };
 }
 
+export function cachedFundingSnapshot(token?: string, workspaceId?: string) {
+  if (token !== undefined && (cachedStatus?.token !== token || cachedStatus.status.workspaceId !== workspaceId)) return;
+  return cachedStatus?.status.billing;
+}
+
 export function getCachedAccountUserId(): string | null {
   if (!cachedStatus?.status.signedIn) return null;
   return cachedStatus.status.userId ?? null;
@@ -1040,14 +1045,8 @@ export async function getAccountBalanceUsd(
   const account = await getAccountStatus(false, options);
   if (!account.signedIn) return null;
   if (expectedScope !== undefined && account.accountScope !== expectedScope) return null;
-  if (
-    account.billing &&
-    typeof account.billing.balanceUsd === 'number' &&
-    Number.isFinite(account.billing.balanceUsd) &&
-    account.billing.balanceUsd >= 0
-  ) {
-    return account.billing.balanceUsd;
-  }
+  const balance = account.billing?.balanceUsd;
+  if (typeof balance === 'number' && Number.isFinite(balance) && balance >= 0) return balance;
   if (!account.connectorInstalled || !canUsePersonalSummary(account)) return null;
   if (pendingBalance?.account !== account) {
     pendingBalance = { account, result: readAvailableBalance(account) };
@@ -2932,21 +2931,20 @@ async function collectImage(imageTaskId: string, auth: VideoAuth, opts: import('
   };
 }
 
-function checkVideoImages(
-  modelId: string,
-  frames: number,
-  references: number,
-  model?: ModelDescriptor,
-  hasVideoInput = false,
-) {
+export function videoImageLimitError(modelId: string, count: number, model?: ModelDescriptor) {
+  const limit = model?.capabilities?.maxInputImages;
+  if (limit !== undefined && count > limit) {
+    return `${model?.displayName || modelId} 最多支持 ${limit} 张输入图片，请移除多余图片、关闭角色一致性参考或切换模型。`;
+  }
+}
+
+function checkVideoImages(modelId: string, frames: number, references: number, model?: ModelDescriptor, hasVideoInput = false) {
   if (frames && references) {
     const conflict = videoFrameReferenceError(`opendesign:${modelId}`, model);
     if (conflict) throw new Error(conflict);
   }
-  const limit = model?.capabilities?.maxInputImages;
-  if (limit !== undefined && frames + references > limit) {
-    throw new Error(`${model?.displayName || modelId} 最多支持 ${limit} 张输入图片，请移除多余图片、关闭角色一致性参考或切换模型。`);
-  }
+  const limitError = videoImageLimitError(modelId, frames + references, model);
+  if (limitError) throw new Error(limitError);
   if (
     references > 0 &&
     !frames &&

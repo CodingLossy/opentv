@@ -36,7 +36,7 @@ test('empty, unsafe or failed inputs abort the entire refresh', async () => {
 });
 
 test('all README languages link the same daily grid to the full contribution history', () => {
-  for (const locale of ['', '.zh-CN', '.ja', '.ko', '.id', '.th', '.tr', '.es']) {
+  for (const locale of ['', '.zh-CN', '.ja', '.ko', '.id', '.th', '.tr', '.es', '.de']) {
     const md = readFileSync(`README${locale}.md`, 'utf8');
     assert.match(md, /href="https:\/\/github\.com\/nexu-io\/opentv\/graphs\/contributors">\s*<img src="https:\/\/raw\.githubusercontent\.com\/nexu-io\/opentv\/readme-contributors\/contributors\.svg" alt="[^"]+"/);
     assert.doesNotMatch(md, /contrib\.rocks/);

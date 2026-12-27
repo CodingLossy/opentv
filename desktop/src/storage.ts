@@ -131,7 +131,7 @@ async function inspect(paths: Paths, group: StorageGroup, writable: boolean) {
 
 type Storage = ReturnType<typeof initializeStorage>;
 
-export function createInventory({ paths, writable: isWritable }: Storage) {
+export function createInventory({ paths, maintenance, writable: isWritable }: Storage) {
   const inventory = {
     async scan() {
       const writable = isWritable();
@@ -142,6 +142,12 @@ export function createInventory({ paths, writable: isWritable }: Storage) {
       return rows;
     },
     async folder(group: StorageGroup) {
+      if (group === 'projects') {
+        // An unreadable project must not stop the user from opening its parent.
+        const [root] = storageLayout(paths).roots.projects;
+        // fail-open: a missing root is reported to the caller as an unavailable folder.
+        return (await lstat(root).catch(() => undefined))?.isDirectory() ? root : undefined;
+      }
       return (await inspect(paths, group, false)).folder;
     },
     async clean(group: StorageGroup, confirm: (bytes: number) => Promise<boolean>) {
@@ -188,7 +194,7 @@ export function createInventory({ paths, writable: isWritable }: Storage) {
   return {
     ...inventory,
     clean(group: StorageGroup, confirm: (bytes: number) => Promise<boolean>) {
-      cleaning ??= inventory.clean(group, confirm).finally(() => { cleaning = undefined; });
+      cleaning ??= maintenance.run(() => inventory.clean(group, confirm)).finally(() => { cleaning = undefined; });
       return cleaning;
     },
   };

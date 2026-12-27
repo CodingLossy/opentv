@@ -32,7 +32,7 @@ async function setup(t) {
     current, profile, cache, channel: 'stable', arch: 'x64', args: [], appUpdateConfigPath,
     feed: { version: target, files: [{ url: target + '/' + fileName, sha512 }] },
     idle: async () => true, perUser: async () => true, policy: async () => ({}), livePolicy: () => ({}),
-    interrupted: () => false, show: async () => { calls.push('transition'); },
+    interrupted: () => false, show: async updating => { calls.push(updating ? 'transition' : 'starting'); },
     report: event => events.push(event),
     create() {
       const client = new CachedNsisUpdater(null, {
@@ -198,6 +198,56 @@ export function testStartupWindows(desktopFixture) {
     });
   }
 
+  test('the startup transition stays visible until the main window opens', async t => {
+    let closed = 0;
+    let visibleAtClose = false;
+    let electron;
+    const owner = await launch(t, async probe => {
+      probe.onFallback(() => {
+        if (closed) return;
+        closed++;
+        visibleAtClose = electron.BrowserWindow.getFocusedWindow()?.isVisible();
+      });
+      return false;
+    }, { loadModule(id, value) { if (id === 'electron') electron = value; } });
+    assert.ok(owner.window.isVisible());
+    assert.equal(closed, 1);
+    assert.equal(visibleAtClose, true);
+  });
+
+  test('closing the transition during handoff still opens the main window', async t => {
+    let injected = false;
+    const owner = await launch(t, async probe => {
+      probe.onFallback(() => {});
+      return false;
+    }, {
+      loadModule(id, electron) {
+        if (id === './nativeWindow.ts') {
+          injected = true;
+          electron.app.emit('window-all-closed');
+        }
+      },
+    });
+    assert.ok(injected);
+    assert.ok(owner.window.isVisible());
+    assert.ok(!owner.actions.includes('stop') && !owner.actions.includes('quit'));
+  });
+
+  test('closing the main window after handoff quits while startup is still loading', async t => {
+    const splash = Promise.withResolvers();
+    let closed = false;
+    const owner = await launch(t, async probe => {
+      probe.onFallback(() => { closed = true; });
+      return false;
+    }, { splash });
+    assert.ok(closed);
+    owner.window.destroy();
+    owner.app.emit('window-all-closed');
+    await new Promise(resolve => setImmediate(resolve));
+    splash.resolve();
+    assert.ok(owner.actions.includes('stop') && owner.actions.includes('quit'));
+  });
+
   test('a second instance cannot claim the cache or open a window before the owner decides', async t => {
     const forwarded = await launch(t, assert.fail, { lock: false });
     assert.deepEqual(forwarded, { forwarded: undefined });
@@ -343,3 +393,70 @@ test('cached installer retains only busy codes without enabling NSIS fallback', 
     spawn.mock.restore();
   }
 });
+
+test('a deferred Windows cache shows normal startup until a current minimum requires installation', async t => {
+  for (const source of ['optional', 'feed', 'signed', 'revoked', 'corrupt']) {
+    const { fixture, calls, run } = await setup(t);
+    await writeFile(join(fixture.profile, 'deferred-update.txt'), source === 'corrupt' ? '1.2.3\0' : '1.2.3');
+    if (source === 'feed') fixture.feed.minVersion = '1.2.3';
+    if (source === 'signed' || source === 'revoked') fixture.policy = async () => ({ minAppVersion: '1.2.3' });
+    if (source === 'signed') fixture.livePolicy = () => ({ minAppVersion: '1.2.3' });
+    const install = source !== 'optional' && source !== 'revoked';
+    assert.equal(await run(), install, source);
+    assert.equal(calls.includes('install'), install);
+    if (source === 'optional') assert.deepEqual(calls, ['starting', 'feed']);
+    if (source === 'feed' || source === 'signed') {
+      assert.deepEqual(calls.slice(0, 4), ['starting', 'feed', 'transition', 'signature']);
+    }
+  }
+});
+
+for (const reason of ['optional', 'offline', 'timeout', 'error', 'required']) {
+  test('deferred startup window during ' + reason + ' check', async t => {
+    const { installWithSplash } = await import('../src/startupUpdate.ts');
+    const { fixture, calls } = await setup(t);
+    await writeFile(join(fixture.profile, 'deferred-update.txt'), '1.2.3');
+    const windows = [];
+    class BrowserWindow {
+      webContents = { setWindowOpenHandler() {} };
+      constructor(options) { this.visible = options.show; windows.push(this); }
+      async loadURL(url) { this.url = url; }
+      isDestroyed() { return !this.visible; }
+      destroy() { this.visible = false; }
+    }
+    const client = fixture.create();
+    const pending = Promise.withResolvers();
+    const checking = Promise.withResolvers();
+    const check = client.checkForUpdates.bind(client);
+    client.checkForUpdates = async () => {
+      checking.resolve();
+      await pending.promise;
+      if (reason === 'offline') return null;
+      return check();
+    };
+    fixture.create = () => client;
+    if (reason === 'timeout') fixture.timeout = 20;
+    if (reason === 'required') fixture.feed.minVersion = '1.2.3';
+    let close;
+    const result = installWithSplash(fixture, { BrowserWindow, nativeTheme: {} }, 'en-US', fn => { close = fn; });
+    await Promise.race([checking.promise, result]);
+    assert.equal(windows.length, 1);
+    assert.ok(windows[0].visible);
+    assert.equal(windows[0].url, splashUrl(true, 'en-US'));
+    if (reason === 'error') pending.reject(new Error('invalid feed'));
+    else if (reason !== 'timeout') pending.resolve();
+    assert.equal(await result, reason === 'required');
+    pending.resolve();
+    assert.equal(windows.length, 1);
+    assert.ok(windows[0].visible);
+    assert.equal(windows[0].url, splashUrl(true, 'en-US', reason === 'required'));
+    if (reason === 'required') {
+      assert.equal(close, undefined);
+      assert.ok(calls.includes('install'));
+    } else {
+      close();
+      assert.equal(windows[0].visible, false);
+      assert.ok(!calls.includes('install'));
+    }
+  });
+}

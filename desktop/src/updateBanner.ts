@@ -3,7 +3,7 @@ import type { UpdateEvent } from './updateTracking.ts';
 
 // Shared with the preload bridge and the renderer. `dismissed` hides the
 // in-app notice only. Settings keeps offering the restart.
-export interface UpdateReadyState { version: string; dismissed: boolean; exhausted?: true }
+export interface UpdateReadyState { version: string; dismissed: boolean; exhausted?: true; required?: true; canSkip?: true }
 export type UpdateBannerSource = 'banner' | 'settings';
 
 const snoozeMs = 24 * 60 * 60 * 1000;
@@ -34,6 +34,7 @@ export function createUpdateBanner({
   clearTimer = timer => clearTimeout(timer as ReturnType<typeof setTimeout>),
 }: Options) {
   let ready: string | undefined;
+  let required = false;
   // Later applies to one version for 24 hours or until the next launch.
   let snoozed: { version: string; until: number } | undefined;
   // The version whose current period of visibility was already counted.
@@ -47,7 +48,7 @@ export function createUpdateBanner({
   function state(): UpdateReadyState | null {
     if (!ready) return null;
     const dismissed = (snoozed?.version === ready && now() < snoozed.until) || (exhausted(ready) && announced !== ready);
-    return { version: ready, dismissed, ...(dismissed && exhausted(ready) && { exhausted: true as const }) };
+    return { version: ready, dismissed, ...(required ? { required: true as const } : { canSkip: true as const }), ...(dismissed && exhausted(ready) && { exhausted: true as const }) };
   }
 
   function publish() {
@@ -70,7 +71,8 @@ export function createUpdateBanner({
     state,
     // Called with the staged version, or undefined when it is withdrawn,
     // replaced, fails verification or a minimum version takes over.
-    sync(version: string | undefined) {
+    sync(version: string | undefined, mandatory = false) {
+      required = mandatory;
       ready = version;
       publish();
     },

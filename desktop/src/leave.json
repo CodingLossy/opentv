@@ -1,0 +1,62 @@
+{
+  "en-US": {
+    "unknownTasks": "Could not check for running tasks. Quitting may interrupt them.",
+    "stopRestart": "Stop and restart",
+    "leaveWarning": "No recovery draft could be verified. Unsaved edits will be lost and cannot be recovered.",
+    "leaveButtons": [
+      "Stay",
+      "Leave without saving"
+    ],
+    "draftWarning": "A recovery draft is available. It may not include your latest edits. Discarding it is permanent.",
+    "draftButtons": [
+      "Stay",
+      "Keep draft and leave",
+      "Discard permanently and leave"
+    ]
+  },
+  "zh-CN": {
+    "unknownTasks": "无法确认任务状态，退出可能会中断正在运行的任务。",
+    "stopRestart": "中断并重启",
+    "leaveWarning": "未能确认有可恢复的草稿。未保存的更改将丢失，无法恢复。",
+    "leaveButtons": [
+      "留下",
+      "不保存并离开"
+    ],
+    "draftWarning": "已找到可恢复的草稿，可能不包含最新更改。永久删除后将无法恢复。",
+    "draftButtons": [
+      "留下",
+      "保留草稿并离开",
+      "永久删除草稿并离开"
+    ]
+  },
+  "ja-JP": {
+    "unknownTasks": "タスクの状態を確認できません。終了すると実行中のタスクが中断される可能性があります。",
+    "stopRestart": "停止して再起動",
+    "leaveWarning": "復元できる下書きを確認できません。保存していない変更は失われ、復元できません。",
+    "leaveButtons": [
+      "残る",
+      "保存せずに離れる"
+    ],
+    "draftWarning": "復元できる下書きがあります。最新の変更が含まれない場合があります。削除すると復元できません。",
+    "draftButtons": [
+      "残る",
+      "下書きを残して離れる",
+      "下書きを完全に削除して離れる"
+    ]
+  },
+  "ko-KR": {
+    "unknownTasks": "작업 상태를 확인할 수 없습니다. 종료하면 진행 중인 작업이 중단될 수 있습니다.",
+    "stopRestart": "중단하고 다시 시작",
+    "leaveWarning": "복구 가능한 초안을 확인할 수 없습니다. 저장하지 않은 변경 사항은 사라지며 복구할 수 없습니다.",
+    "leaveButtons": [
+      "계속 편집",
+      "저장하지 않고 나가기"
+    ],
+    "draftWarning": "복구 가능한 초안이 있습니다. 최신 변경 사항이 포함되지 않았을 수 있습니다. 삭제한 초안은 복구할 수 없습니다.",
+    "draftButtons": [
+      "계속 편집",
+      "초안을 유지하고 나가기",
+      "초안을 영구 삭제하고 나가기"
+    ]
+  }
+}

@@ -2,10 +2,12 @@ import type { BrowserWindow, IpcMainInvokeEvent, WebFrameMain } from 'electron';
 import type { DraftRequest, DraftResponse } from '../../shared/canvas-drafts.ts';
 import { isUiUrl } from './window-security.ts';
 
+export type DraftEntries = Map<string, { remove(): void; verified(): boolean }>;
+
 interface Editor {
   url: string;
   frame: WebFrameMain;
-  removals: Map<string, () => void>;
+  removals: DraftEntries;
 }
 export const editors = new WeakMap<BrowserWindow, Editor>();
 

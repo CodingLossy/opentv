@@ -123,7 +123,7 @@ export const EditorNode: React.FC<NodeProps> = ({ id, data, selected }) => {
       sourceCheck.current = controller;
       setCheckingSources(true);
       try {
-        const { affected } = await checkTimelineSources(activeProjectId, savedTimeline, controller.signal);
+        const { affected } = await checkTimelineSources(activeProjectId, savedTimeline, controller.signal, canvas);
         if (affected.length) {
           pushToast(missingClipMessage(affected, savedTimeline.fps, isZh), 'error');
           return;

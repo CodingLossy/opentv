@@ -30,3 +30,17 @@
 /.codex/ @PerishCode @heggria @alchemistklk @nettee @qd1993102 @lefarcen @luogao @ivy-ting
 /.gitattributes @PerishCode @heggria @alchemistklk @nettee @qd1993102 @lefarcen @luogao @ivy-ting
 /CLAUDE.md @PerishCode @heggria @alchemistklk @nettee @qd1993102 @lefarcen @luogao @ivy-ting
+
+# Review config and agent instruction/MCP files (all anchored per tests/supply-chain.test.ts).
+/REVIEW.md @PerishCode @heggria @alchemistklk @nettee @qd1993102 @lefarcen @luogao @ivy-ting
+/AGENTS.md @PerishCode @heggria @alchemistklk @nettee @qd1993102 @lefarcen @luogao @ivy-ting
+/desktop/AGENTS.md @PerishCode @heggria @alchemistklk @nettee @qd1993102 @lefarcen @luogao @ivy-ting
+/desktop/CLAUDE.md @PerishCode @heggria @alchemistklk @nettee @qd1993102 @lefarcen @luogao @ivy-ting
+/server/AGENTS.md @PerishCode @heggria @alchemistklk @nettee @qd1993102 @lefarcen @luogao @ivy-ting
+/server/CLAUDE.md @PerishCode @heggria @alchemistklk @nettee @qd1993102 @lefarcen @luogao @ivy-ting
+/web/AGENTS.md @PerishCode @heggria @alchemistklk @nettee @qd1993102 @lefarcen @luogao @ivy-ting
+/web/CLAUDE.md @PerishCode @heggria @alchemistklk @nettee @qd1993102 @lefarcen @luogao @ivy-ting
+/.mcp.json @PerishCode @heggria @alchemistklk @nettee @qd1993102 @lefarcen @luogao @ivy-ting
+/.claude-plugin/ @PerishCode @heggria @alchemistklk @nettee @qd1993102 @lefarcen @luogao @ivy-ting
+/.codex-plugin/ @PerishCode @heggria @alchemistklk @nettee @qd1993102 @lefarcen @luogao @ivy-ting
+/.cursor-plugin/ @PerishCode @heggria @alchemistklk @nettee @qd1993102 @lefarcen @luogao @ivy-ting

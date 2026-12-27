@@ -1,3 +1,4 @@
+import { readDeferral } from './updateDeferral.ts';
 import electronUpdater from 'electron-updater';
 import type { DownloadExecutorTask } from 'electron-updater/out/AppUpdater.js';
 import { execFile } from 'node:child_process';
@@ -74,7 +75,7 @@ interface StartupOptions {
   appUpdateConfigPath: string;
   interrupted: () => boolean;
   perUser: () => Promise<boolean>;
-  show: () => Promise<void>;
+  show: (updating: boolean) => Promise<void>;
   policy: () => Promise<Policy | undefined>;
   livePolicy: () => Policy | undefined;
   report: (event: UpdateEvent) => void;
@@ -120,19 +121,25 @@ export async function startupInstall(options: StartupOptions) {
     client.allowPrerelease = channel === 'test';
     restrictDownloads(client, 'win32', arch, value => typeof value === 'string' ? validate(value) : undefined);
     configureFeed(client, channel);
-    await options.show();
+    const deferred = readDeferral(profile) === target;
+    // Start rendering immediately without adding a loadURL round trip to the check deadline.
+    const deadline = new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), options.timeout ?? 3000); });
     const result = await Promise.race([
-      Promise.all([client.checkForUpdates(), options.policy()]),
-      new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), options.timeout ?? 3000); }),
+      Promise.all([options.show(!deferred), client.checkForUpdates(), options.policy()]),
+      deadline,
     ]);
-    if (!result || !result[0]) return skip('offline');
-    const [check, policy] = result;
+    if (!result || !result[1]) return skip('offline');
+    const [, check, policy] = result;
     const { version, files, minVersion } = check.updateInfo as typeof check.updateInfo & { minVersion?: string };
     if (!check.isUpdateAvailable || version !== target || files.length !== 1 ||
         files[0].url !== target + '/' + info.fileName || files[0].sha512 !== info.sha512) return skip('withdrawn');
     const allowed = (config?: Policy) => config && config.killSwitches?.autoUpdateDownload !== false &&
       !requiresUpdate(target!, config.minAppVersion ?? '', config.minAppVersion);
     if (!allowed(policy) || !allowed({ minAppVersion: minVersion })) return skip('policy');
+    const permitted = (config?: Policy) => !deferred || requiresUpdate(current, version, minVersion) ||
+      requiresUpdate(current, version, config?.minAppVersion);
+    if (!permitted(policy)) return skip('policy');
+    if (deferred && await Promise.race([options.show(true), deadline]) === null) return skip('offline');
     const file = path.join(pending, info.fileName);
     if (!(await lstat(file)).isFile()) return skip('verification');
     const [cached] = await client.downloadUpdate();
@@ -140,7 +147,8 @@ export async function startupInstall(options: StartupOptions) {
     if (!await options.idle()) return skip('busy');
     return await options.commit({ updater: client, target }, () => {
       if (interrupted()) return skip('launch_args');
-      if (!allowed(options.livePolicy())) return skip('policy');
+      const live = options.livePolicy();
+      if (!allowed(live) || !permitted(live)) return skip('policy');
       try {
         writeFileSync(attempt, '', { flag: 'wx', mode: 0o600 });
         return true;
@@ -161,11 +169,10 @@ export async function finishUpdate(host: Pick<StartupOptions, 'profile' | 'cache
   locale: Parameters<typeof splashUrl>[1];
   sidecar: Pick<DesktopSidecarManager, 'origin' | 'apiToken' | 'runtimeConfig'>;
   start: () => Promise<unknown>;
+  onFallback: (close: () => void) => void;
 }) {
   const { sidecar } = host;
-  const { BrowserWindow, nativeTheme } = await import('electron');
-  let transition: Electron.BrowserWindow | undefined;
-  const result = await startupInstall({
+  return installWithSplash({
     ...host, arch: process.arch, appUpdateConfigPath: path.join(process.resourcesPath!, 'app-update.yml'),
     perUser: () => perUserInstallation(process.execPath, host.env, host.isolated),
     async policy() {
@@ -174,16 +181,39 @@ export async function finishUpdate(host: Pick<StartupOptions, 'profile' | 'cache
     },
     livePolicy: () => sidecar.apiToken ? sidecar.runtimeConfig : undefined,
     idle: async () => await updateReadiness(sidecar) === 'idle',
-    async show() {
-      transition = new BrowserWindow({
-        width: 320, height: 160, frame: false, resizable: false, show: false,
-        webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
-      });
-      transition.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-      await transition.loadURL(splashUrl(!nativeTheme.shouldUseDarkColors, host.locale, true));
-      transition.show();
-    },
-  });
-  if (!result && transition && !transition.isDestroyed()) transition.destroy();
-  return result;
+  }, await import('electron'), host.locale, host.onFallback);
+}
+
+export async function installWithSplash(
+  options: Omit<StartupOptions, 'show'>,
+  { BrowserWindow, nativeTheme }: Pick<typeof import('electron'), 'BrowserWindow' | 'nativeTheme'>,
+  locale: Parameters<typeof splashUrl>[1],
+  onFallback: (close: () => void) => void,
+) {
+  let transition: Electron.BrowserWindow | undefined;
+  let installed = false;
+  try {
+    installed = await startupInstall({
+      ...options,
+      async show(updating) {
+        const light = !nativeTheme.shouldUseDarkColors;
+        if (!transition) {
+          transition = new BrowserWindow({
+            width: 320, height: 160, frame: false, resizable: false, show: true,
+            backgroundColor: light ? '#f7f7f8' : '#080808',
+            webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
+          });
+          transition.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+        }
+        await transition.loadURL(splashUrl(light, locale, updating));
+      },
+    });
+    return installed;
+  } finally {
+    // Keep the splash until the visible main window takes over, even on timeout.
+    if (!installed && transition) onFallback(() => {
+      if (transition && !transition.isDestroyed()) transition.destroy();
+      transition = undefined;
+    });
+  }
 }

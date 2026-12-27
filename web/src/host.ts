@@ -1,3 +1,4 @@
+import { libraryCommand, type LibraryAction } from '../../shared/library-contract.ts';
 import { BRAND } from '../../shared/brand.ts';
 import { storageGroups, type StorageAction, type StorageGroup } from '../../shared/storage-contract.ts';
 import { isAutomatedUserAgent } from '../../shared/tracking-guards.ts';
@@ -41,6 +42,7 @@ interface Preload {
   insetLeft?: number;
   canvasDrafts?: import('../../shared/canvas-drafts.ts').DesktopDrafts;
   pageZoom?: () => number;
+  library?: { manage: LibraryAction };
   storage?: StorageAction;
   selectFolder?: SelectFolder;
   saveMedia?: (source: string, title: string) => Promise<string | null | false>;
@@ -98,6 +100,7 @@ export const projectShortcuts = 'opentv.projectShortcuts@1';
 export const apiEnvironment = 'opentv.apiEnvironment@1';
 export const diagnostics = 'opentv.diagnostics@1';
 export const appUpdates = 'opentv.updates@1';
+export const library = 'opentv.library@1';
 export const storage = 'opentv.storage@1';
 export const trackingContext = 'opentv.trackingContext@1';
 export const appInfo = 'opentv.appInfo@1';
@@ -105,7 +108,7 @@ export const windowControls = 'opentv.window@1';
 export const titleBar = 'opentv.titleBar@1';
 export const nativePermissions = 'opentv.nativePermissions@1';
 
-export type UpdateReadyAction = 'shown' | 'later' | 'restart';
+export type UpdateReadyAction = 'shown' | 'later' | 'skip' | 'restart';
 export { parseUpdateReady, type UpdateReadyState } from './components/updates/updateReadyState.ts';
 
 export interface ProductHost extends UniversalHostBridge {
@@ -189,6 +192,11 @@ export function createStandaloneHost(win?: HostWindow): ProductHost {
       error: async ({ reason, fault }) => hostOk(await rendererError(reason, fault)),
     },
   });
+  const manageLibrary = desktop?.library?.manage;
+  if (manageLibrary) providers.push({
+    id: library,
+    methods: { manage: async value => libraryCommand(value) ? hostOk(await manageLibrary(value)) : invalid },
+  });
   const manageStorage = desktop?.storage;
   if (manageStorage) {
     providers.push({
@@ -202,13 +210,15 @@ export function createStandaloneHost(win?: HostWindow): ProductHost {
       },
     });
   }
+  let skippableVersion: string | undefined;
   const { checkForUpdates, subscribeUpdateChecking, subscribeUpdateStatus, subscribeUpdateReady, updateReadyAction } = desktop ?? {};
   if (typeof checkForUpdates === 'function') {
     const methods: Record<string, Handler> = { checkForUpdates: async () => hostOk(await checkForUpdates()) };
     if (typeof updateReadyAction === 'function') {
       methods.readyAction = async ({ action, version, source }) => {
-        if ((action !== 'shown' && action !== 'later' && action !== 'restart') || typeof version !== 'string' ||
+        if ((action !== 'shown' && action !== 'later' && action !== 'skip' && action !== 'restart') || typeof version !== 'string' ||
             (source !== undefined && source !== 'banner' && source !== 'settings')) return invalid;
+        if (action === 'skip' && version !== skippableVersion) return invalid;
         await updateReadyAction(action, version, source);
         return hostOk(null);
       };
@@ -342,7 +352,11 @@ export function createStandaloneHost(win?: HostWindow): ProductHost {
         if (id === appUpdates && event === 'status' && checkForUpdates) return subscribeUpdateStatus?.(value => callback(parseUpdateStatus(value))) ?? noop;
         if (id === appUpdates && event === 'checking' && checkForUpdates) return subscribeUpdateChecking?.(callback) ?? noop;
         if (id === appUpdates && event === 'ready' && checkForUpdates && updateReadyAction) {
-          return subscribeUpdateReady?.(state => callback(parseUpdateReady(state))) ?? noop;
+          return subscribeUpdateReady?.(state => {
+            const ready = parseUpdateReady(state);
+            skippableVersion = ready?.canSkip ? ready.version : undefined;
+            callback(ready);
+          }) ?? noop;
         }
         if (id === menu && event === 'action') return subscribeMenuActions?.(callback) ?? noop;
         return noop;

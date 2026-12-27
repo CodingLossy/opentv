@@ -74,8 +74,21 @@ shell('Stay keeps a failed edit through an unrelated pagehide', async ({ desktop
   await stop();
 });
 
+shell('Keep draft and leave restores the unsaved edit after a clean exit', async ({ desktop }) => {
+  const { page, stop } = await start(desktop, 1);
+  const id = await page.locator('.react-flow__node').getAttribute('data-id');
+  expect(id).toBeTruthy();
+  await stop();
+  const next = await desktop.start();
+  await next.ui('canvas-draft-open').click();
+  await next.ui('canvas-draft-restore').click();
+  await expect(next.page.locator(`.react-flow__node[data-id="${id}"]`)).toBeVisible();
+  await expect.poll(() => count(next.page)).toBe(0);
+  await next.stop();
+});
+
 shell('offline draft IPC survives sidecar death and discard commits before a port change', async ({ desktop }) => {
-  const { page, runtime, origin, ui } = await start(desktop, 1);
+  const { page, runtime, origin, ui } = await start(desktop, 2);
   process.kill(runtime.pid, 'SIGKILL');
   await page.waitForFunction(async () => !await window.__OPENTV_DESKTOP__.getAppInfo(), {}, { polling: 25 });
   // Reserve the old port during the supervised restart. Never serve the old UI.

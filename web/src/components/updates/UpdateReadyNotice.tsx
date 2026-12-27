@@ -42,6 +42,12 @@ export function UpdateReadyNotice({ update }: { update: UpdateReadyState }) {
       <strong>{t.title(version)}</strong>
       <div>{t.body}</div>
       <div className="otv-login-actions">
+        {update.canSkip && (
+          <Button size="sm" variant="ghost" data-testid="update-ready-skip" disabled={restarting}
+            onClick={() => void sendUpdateReadyAction('skip', version)}>
+            {t.skipVersion}
+          </Button>
+        )}
         <Button size="sm" variant="ghost" data-testid="update-ready-later"
           onClick={() => {
             setExpanded(false);

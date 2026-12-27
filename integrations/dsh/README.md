@@ -81,9 +81,10 @@ dsh plugin --profile web add /abs/path/to/opentv/integrations/dsh/dist/opentv-ds
         executable: /abs/path/to/node
         host: 127.0.0.1
         port: 41730
-        projectsDir: /Users/<you>/OpenTVProjects
         studioOrigin: http://127.0.0.1:41730
 ```
+
+省略 `projectsDir` 时，插件每次启动都会按 `OPENTV_PROJECTS_DIR`、`projects-location.json`、`~/OpenTVProjects` 的顺序选择项目目录。已有 YAML 中的 `projectsDir` 仍会固定目录，删除这一行即可跟随偏好设置。
 
 内嵌 Studio 允许来自 `http://127.0.0.1` 或 `http://localhost` 的 DSH Web 工作台，端口默认为 `3085`。自定义端口时，请在启动 Studio 和 DSH 时设置相同的 `OPENTV_DSH_PORT`。
 
@@ -107,7 +108,7 @@ node --experimental-strip-types integrations/dsh/start.ts
 | --- | --- | --- |
 | `OPENTV_PORT` | `41730` | OpenTV 服务端监听端口（仅允许回环地址） |
 | `OPENTV_DSH_PORT` | `3085` | DSH Web 工作台监听端口 |
-| `OPENTV_PROJECTS_DIR` | `~/OpenTVProjects` | OpenTV 本地项目目录 |
+| `OPENTV_PROJECTS_DIR` | 未设置 | 未指定 `projectsDir` 时覆盖本地项目目录偏好 |
 | `OPENTV_DSH_HOME` | `~/.opentv-dsh` | 生成 `opentv.patch.yml` 的目录 |
 | `OPENTV_DSH_PROFILE` | `headless` | OpenTV 调用 `dsh` headless 模式时使用的 profile 名称 |
 | `OPENTV_DSH_PATCH` | *(empty)* | OpenTV 调用 `dsh` headless 模式时附加的 `--patch` 路径 |

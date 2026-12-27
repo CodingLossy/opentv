@@ -23,7 +23,24 @@ jobs:
     if: github.event_name == 'pull_request' && github.event.pull_request.draft != true
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    outputs:
+      audit: ${{ steps.inputs.outputs.audit }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          sparse-checkout: .github/workflows
+          persist-credentials: false
+      # The audit result depends only on these files. Any diff error runs it.
+      - name: Check whether the audit inputs changed
+        id: inputs
+        run: |
+          if git diff --quiet --no-renames HEAD^1 HEAD -- '*package.json' '*package-lock.json' '*npm-shrinkwrap.json' '*.npmrc' \
+            scripts/ci/verify-lockfile-signatures.ts scripts/ci/retry-npm-attestation.cjs .github/workflows/dependency-review.yml; then
+            echo "audit=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "audit=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
           fail-on-severity: high
@@ -34,7 +51,10 @@ jobs:
   # Lockfile installs must resolve to registry-signed tarballs. Known advisories
   # in existing dependencies are reported on a schedule instead of blocking PRs.
   audit:
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft != true
+    needs: review
+    if: >-
+      ${{ !cancelled() && (github.event_name != 'pull_request' ||
+      github.event.pull_request.draft != true && needs.review.outputs.audit != 'false') }}
     name: audit (${{ matrix.project }})
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -58,11 +78,16 @@ jobs:
         # npm does not retry registry hiccups. Retry only fetch and network errors;
         # signature or provenance verdicts fail at once.
         run: |
+          attestation='https://registry.npmjs.org/-/npm/v1/attestations/@oxc-parser%2fbinding-linux-x64-gnu@0.160.0'
           for attempt in 1 2 3; do
             if out=$(npm --prefix "$PROJECT" audit signatures 2>&1); then echo "$out"; exit 0; fi
             echo "$out"
             if [[ $attempt == 3 ]] || ! grep -qE 'code (FETCH_ERROR|E408|E429|E5[0-9][0-9]|ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN)' <<< "$out"; then
               exit 1
+            fi
+            if grep -Fxq "npm error invalid json response body at $attestation reason: Unexpected token 'O', \"OK" <<< "$out"; then
+              export NODE_OPTIONS="${NODE_OPTIONS:-} --require=./scripts/ci/retry-npm-attestation.cjs"
+              export npm_config_cache="$RUNNER_TEMP/npm-attestation-retry-$attempt"
             fi
             sleep $((attempt * 15))
           done

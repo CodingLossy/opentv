@@ -1,3 +1,5 @@
+import { createMaintenance } from './maintenance.ts';
+import type { ExitMode } from './exitWork.ts';
 import type { app } from 'electron';
 import type { UpdateStatus } from '../../shared/update-status.ts';
 import type { AppUpdater } from 'electron-updater';
@@ -29,7 +31,9 @@ export function failure(error?: unknown) {
 }
 
 export type Updater = Pick<AppUpdater, 'logger' | 'allowDowngrade' | 'autoDownload' | 'autoInstallOnAppQuit' | 'disableWebInstaller' |
-  'allowPrerelease' | 'isUpdateSupported' | 'setFeedURL' | 'once' | 'on' | 'checkForUpdates' | 'quitAndInstall'>;
+  'allowPrerelease' | 'isUpdateSupported' | 'setFeedURL' | 'once' | 'on' | 'checkForUpdates' | 'quitAndInstall'> & {
+  readonly netSession?: { closeAllConnections?: () => Promise<void> };
+};
 
 export function busyCode(error: unknown) {
   const code = (error as NodeJS.ErrnoException | null)?.code;
@@ -61,8 +65,11 @@ export function createShutdown(
   quit: (automatic?: ReturnType<InstallTracking['staged']> | null, rejected?: (error: unknown) => void) => void,
   showInstallError: (reason?: InstallPreparation['status']) => void, tracking?: InstallTracking,
   prepareInstall?: (mode: 'quit' | 'restart', beforeNative?: QuitGuard) => Promise<InstallPreparation>,
+  protect?: (mode: ExitMode) => Promise<false | (() => void | Promise<void>)>,
+  maintenance = createMaintenance(),
 ) {
   let quitRequested = false;
+  let checking: ReturnType<typeof check> | undefined;
   let state: 'running' | 'stopping' | 'stopped' = 'running';
 
   // Once the service has stopped there is no later pre-quit drain and no
@@ -95,11 +102,45 @@ export function createShutdown(
     return reject;
   }
 
-  async function shutdown(restart?: Updater, version?: string, canQuit?: QuitGuard) {
-    if (state !== 'running') return;
-    state = 'stopping';
+  async function check(mode: ExitMode) {
+    try {
+      return await protect?.(mode);
+    } catch {
+      console.warn('shutdown_check_failed');
+      return false;
+    }
+  }
+
+  async function duringShutdown<T>(work: () => Promise<T>) {
+    const release = maintenance.reserve();
+    if (!release) return;
+    try {
+      return await work();
+    } finally {
+      if (state === 'running') release();
+    }
+  }
+
+  function shutdown(restart?: Updater, version?: string, canQuit?: QuitGuard) {
+    if (state === 'running' && !checking) return duringShutdown(() => finish(restart, version, canQuit));
+    return Promise.resolve();
+  }
+
+  async function finish(restart?: Updater, version?: string, canQuit?: QuitGuard) {
+    if (state !== 'running' || checking) return;
     quitRequested = false;
     const mode = restart ? 'restart' : 'quit';
+    // Keep launch and recovery live through a cancellable quit prompt. Update
+    // preflights still gate activations until they commit or reopen the app.
+    if (canQuit || restart) state = 'stopping';
+    checking = protect && check(canQuit ? 'automatic' : mode);
+    const resume = checking && await checking;
+    checking = undefined;
+    if (resume === false) {
+      state = 'running';
+      return 'cancelled' as const;
+    }
+    state = 'stopping';
     let failed = false;
     let prepared = !prepareInstall;
     let committed = false;
@@ -141,12 +182,14 @@ export function createShutdown(
           }
           if (restart) {
             restart.autoInstallOnAppQuit = false;
+            await resume?.();
             state = 'running';
             showInstallError(result.status);
             return;
           }
         }
         if (canQuit && !committed && !quitRequested) {
+          await resume?.();
           state = 'running';
           return result.status;
         }
@@ -190,34 +233,50 @@ export function createShutdown(
     }
   }
 
+  async function install(staged: { target: string; updater: Updater }, claim: () => boolean) {
+    if (state !== 'running' || checking) return false;
+    await tracking?.flush();
+    if (state !== 'running' || checking) return false;
+    const resume = protect && await check('automatic');
+    if (resume === false) return false;
+    let claimed = false;
+    try {
+      claimed = state === 'running' && !checking && claim();
+    } finally {
+      if (!claimed) await resume?.();
+    }
+    if (!claimed) return false;
+    state = 'stopping';
+    const install = { mode: 'startup', target: staged.target } as const;
+    try {
+      await stop();
+    } catch (error) {
+      // No install_started receipt exists yet to replay this failure.
+      try {
+        tracking?.report({ ...install, type: 'install_finished', ...installFailure(error) });
+        await tracking?.flush();
+      } catch {
+        console.warn('startup_update_failure_flush_failed');
+      }
+      state = 'stopped';
+      quit(null);
+      return true;
+    }
+    state = 'stopped';
+    tracking?.report({ ...install, type: 'install_started' }, true);
+    quit(staged, watchHandoff(staged.updater, staged.target, 'startup'));
+    return true;
+  }
+
   return {
     // The startup probe owns a separate, disarmed NSIS client. A failed
     // handoff after stopping the sidecar must reopen the installed version.
     async installOnStartup(staged: { target: string; updater: Updater }, claim: () => boolean) {
-      if (state !== 'running') return false;
-      await tracking?.flush();
-      if (state !== 'running' || !claim()) return false;
-      state = 'stopping';
-      const install = { mode: 'startup', target: staged.target } as const;
-      try {
-        await stop();
-      } catch (error) {
-        // No install_started receipt exists yet to replay this failure.
-        try {
-          tracking?.report({ ...install, type: 'install_finished', ...installFailure(error) });
-          await tracking?.flush();
-        } catch {
-          console.warn('startup_update_failure_flush_failed');
-        }
-        state = 'stopped';
-        quit(null);
-        return true;
-      }
-      state = 'stopped';
-      tracking?.report({ ...install, type: 'install_started' }, true);
-      quit(staged, watchHandoff(staged.updater, staged.target, 'startup'));
-      return true;
+      return await duringShutdown(() => install(staged, claim)) ?? false;
     },
+    get checking() { return checking; },
+    get stopping() { return !!checking || state === 'stopping'; },
+    get requested() { return !!checking || state !== 'running'; },
     get active() { return state !== 'running'; },
     quit: (canQuit?: QuitGuard) => shutdown(undefined, undefined, canQuit),
     beforeQuit(event: { preventDefault(): void }) {

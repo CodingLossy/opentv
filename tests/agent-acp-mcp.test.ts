@@ -172,6 +172,7 @@ test(
     const envMap = Object.fromEntries(entry.env.map((item) => [item.name, item.value]));
     assert.equal(envMap.ELECTRON_RUN_AS_NODE, '1');
     assert.equal(envMap.OPENTV_PROJECTS_DIR, projectsRoot);
+    assert.equal(envMap.OPENTV_PROJECTS_DIR_SOURCE, 'explicit');
     assert.equal(envMap.OPENTV_CONFIG_PATH, configPath);
     assert.match(envMap.OPENTV_MCP_URL ?? '', /^http:\/\/127\.0\.0\.1:41730\/mcp\?turn=/);
   },

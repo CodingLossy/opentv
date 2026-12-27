@@ -103,6 +103,28 @@ test('update checks require a desktop preload and forward only checking state', 
   });
 });
 
+test('skip requires explicit support for the currently offered version', async () => {
+  const calls: unknown[] = [];
+  let send!: (state: unknown) => void;
+  const host = createStandaloneHost({ __OPENTV_DESKTOP__: {
+    checkForUpdates: async () => {},
+    subscribeUpdateReady(callback) { send = callback; return () => {}; },
+    updateReadyAction: async action => { calls.push(action); },
+  } });
+  const states: unknown[] = [];
+  const stop = host.subscribe(appUpdates, 'ready', state => states.push(state));
+  const offer = { version: '0.1.3', dismissed: false };
+  const skip = (version = offer.version) => host.invoke(appUpdates, 'readyAction', { action: 'skip', version });
+  for (const state of [offer, { ...offer, canSkip: 'true' }, { ...offer, canSkip: true }, { ...offer, required: true, canSkip: true }]) {
+    send(state);
+    assert.equal((await skip('0.1.2')).ok, false);
+    assert.equal((await skip()).ok, states.length === 3);
+  }
+  stop();
+  assert.deepEqual(states, [offer, offer, { ...offer, canSkip: true }, { ...offer, required: true }]);
+  assert.deepEqual(calls, ['skip']);
+});
+
 test('ready updates forward only a valid version and bounded actions', async () => {
   const calls: unknown[][] = [];
   const states: unknown[] = [];

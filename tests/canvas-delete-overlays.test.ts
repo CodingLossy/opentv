@@ -6,7 +6,7 @@ import { thumbnailServer } from './fixtures/thumbnail-server.ts';
 import { answerAppConfirmation } from './helpers/app-confirmation.ts';
 import { launchBrowser, resolveChromeBinary } from './helpers/browser.ts';
 
-async function openCanvas(t: TestContext, scene: 'image' | 'stage3d' | 'preview' | 'pair' | 'editor' | 'confirmation') {
+async function openCanvas(t: TestContext, scene: 'image' | 'stage3d' | 'preview' | 'pair' | 'group' | 'editor' | 'confirmation') {
   const executablePath = resolveChromeBinary();
   if (!executablePath || !existsSync('web/dist/index.html')) {
     t.skip('Requires Chrome and npm run build');
@@ -29,9 +29,15 @@ async function openCanvas(t: TestContext, scene: 'image' | 'stage3d' | 'preview'
       },
     }) },
   });
-  if (scene === 'pair') {
+  const pair = scene === 'pair' || scene === 'group';
+  if (pair) {
     await store.addNode(project.id, canvas.id, {
       id: 'second', type: 'editor', position: { x: 555, y: 160 }, data: { label: 'Second' },
+    });
+  }
+  if (scene === 'group') {
+    await store.updateCanvas(project.id, canvas.id, {
+      groups: [{ id: 'group', name: 'Pair', color: '#648afa', nodeIds: ['first', 'second'] }],
     });
   }
   const { url } = await listen(0, '127.0.0.1');
@@ -41,12 +47,12 @@ async function openCanvas(t: TestContext, scene: 'image' | 'stage3d' | 'preview'
   await page.setViewport({ width: 1600, height: 960 });
   await page.goto(url + '/projects/' + project.id + '/canvas/' + canvas.id + '?lang=en');
   const first = '.react-flow__node[data-id="first"]';
-  if (scene !== 'pair') {
+  if (!pair) {
     await page.locator(first + ' .otv-node-eyebrow-title').click();
     await page.waitForSelector(first + '.selected');
   }
   const expectPreserved = async () => {
-    const ids = scene === 'pair' ? ['first', 'second'] : ['first'];
+    const ids = pair ? ['first', 'second'] : ['first'];
     assert.equal(await page.evaluate(() =>
       (window as Window & { flushCanvasSaves?: () => Promise<boolean> }).flushCanvasSaves?.()), true);
     const selected = await page.$$eval('.react-flow__node.selected', nodes =>
@@ -418,4 +424,68 @@ test('hidden overlays allow deletion without checkVisibility', async t => {
   await page.focus(first);
   await page.keyboard.press('Delete');
   await page.waitForSelector(first, { hidden: true });
+});
+
+test('group toolbar follows pan, member clicks select one card and only blank double-clicks open the picker', async t => {
+  const fixture = await openCanvas(t, 'group');
+  if (!fixture) return;
+  const { page, first } = fixture;
+  await page.locator('.otv-group-title').click();
+  await page.waitForSelector('.otv-group-bar');
+  const left = await page.$eval('.otv-group-bar', el => el.getBoundingClientRect().left);
+  await page.mouse.wheel({ deltaX: 32 });
+  await page.waitForFunction(x => document.querySelector('.otv-group-bar')!.getBoundingClientRect().left < x - 1, {}, left);
+  const doubleClick = (selector: string) => page.$eval(selector, el =>
+    el.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, button: 0, clientX: 100, clientY: 200 })));
+  await doubleClick('.otv-group');
+  assert.equal(await page.$('.otv-spawn-picker'), null);
+  await page.locator(first + ' .otv-node-eyebrow-title').click();
+  await page.waitForSelector('.otv-group-bar', { hidden: true });
+  assert.deepEqual(await page.$$eval('.react-flow__node.selected', els => els.map(el => el.getAttribute('data-id'))), ['first']);
+  await doubleClick('.react-flow__pane');
+  await page.waitForSelector('.otv-spawn-picker');
+});
+
+test('partial single-node marquee omits selection overlay, node scrollables consume wheel, and pan mode unmounts handle zones', async t => {
+  const fixture = await openCanvas(t, 'pair');
+  if (!fixture) return;
+  const { page, first } = fixture;
+  await page.locator('.react-flow__node[data-id="second"]').hover();
+  const pane = await page.$eval('.react-flow__pane', el => el.getBoundingClientRect().toJSON());
+  const box = await page.$eval(first, el => el.getBoundingClientRect().toJSON());
+  // Partial marquee overlapping only the first node selects it without mounting the blocking overlay.
+  await page.mouse.move(box.left - 24, box.top - 24);
+  await page.mouse.down();
+  await page.mouse.move(box.left + 40, box.top + 40, { steps: 6 });
+  await page.mouse.up();
+  await page.waitForSelector(first + '.selected');
+  assert.equal(await page.$('.react-flow__nodesselection-rect'), null);
+  // Two spaced single clicks on blank pane must not open the spawn picker.
+  await page.mouse.click(pane.left + 30, pane.top + 30);
+  await page.mouse.click(pane.left + 90, pane.top + 30);
+  assert.equal(await page.$('[data-testid="canvas-spawn-picker"]'), null);
+  // Pan mode (H) unmounts magnetic 56px handle zones so drags near node sides pan cleanly.
+  await page.keyboard.press('h');
+  assert.equal(await page.$$eval('.otv-handle-zone', els => els.length), 0);
+  await page.keyboard.press('v');
+  // An overflowing non-.nowheel scrollable inside a node keeps wheel scroll instead of zooming canvas.
+  const scrollTop = await page.evaluate((sel) => {
+    const host = document.querySelector(sel + ' .otv-node-surface') as HTMLElement;
+    const scroller = document.createElement('div');
+    scroller.style.cssText = 'height:40px;overflow-y:auto;';
+    scroller.innerHTML = '<div style="height:240px"></div>';
+    host.append(scroller);
+    const rect = scroller.getBoundingClientRect();
+    return { x: rect.left + 10, y: rect.top + 10 };
+  }, first);
+  const vpBefore = await page.$eval('.react-flow__viewport', el => (el as HTMLElement).style.transform);
+  await page.mouse.move(scrollTop.x, scrollTop.y);
+  await page.mouse.wheel({ deltaY: 80 });
+  await new Promise(r => setTimeout(r, 80));
+  const after = await page.evaluate((sel) => ({
+    vp: (document.querySelector('.react-flow__viewport') as HTMLElement).style.transform,
+    top: (document.querySelector(sel + ' .otv-node-surface > div:last-child') as HTMLElement).scrollTop,
+  }), first);
+  assert.equal(after.vp, vpBefore);
+  assert.ok(after.top > 0, 'Inner node scrollable should consume wheel');
 });

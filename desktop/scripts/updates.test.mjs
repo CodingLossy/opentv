@@ -1,3 +1,4 @@
+import { exitWorkTests, lateWorkTests, sidecarFixture } from './exit-work.test.mjs';
 import { closeBeforeCleanup, updateTempDir } from './update-fixtures.mjs';
 import { testStartupLocale } from './startup-locale.test.mjs';
 import { BRAND } from '../../shared/brand.ts';
@@ -404,7 +405,7 @@ test('the ready notice hides for a day after Later, returns on schedule or relau
   assert.equal(banner.state(), null);
   banner.sync('0.1.3');
   banner.sync('0.1.3');
-  assert.deepEqual(sent, [{ version: '0.1.3', dismissed: false }]);
+  assert.deepEqual(sent, [{ version: '0.1.3', dismissed: false, canSkip: true }]);
   for (const version of ['0.1.3', '0.1.3', '0.1.2']) banner.shown(version);
   assert.deepEqual(reports, [{ type: 'prompt_shown', target: '0.1.3', prompt: 'banner' }]);
 
@@ -412,7 +413,7 @@ test('the ready notice hides for a day after Later, returns on schedule or relau
   banner.later('0.1.3');
   banner.later('0.1.3');
   banner.shown('0.1.3');
-  assert.deepEqual(sent.at(-1), { version: '0.1.3', dismissed: true });
+  assert.deepEqual(sent.at(-1), { version: '0.1.3', dismissed: true, canSkip: true });
   assert.deepEqual(reports.slice(1), [{ type: 'prompt_choice', target: '0.1.3', prompt: 'banner', choice: 'later' }]);
   assert.deepEqual(timers.map(timer => timer.at), [24 * hour]);
   now = 23 * hour;
@@ -421,7 +422,7 @@ test('the ready notice hides for a day after Later, returns on schedule or relau
   assert.equal(timers.length, 1);
   now = 24 * hour;
   timers[0].run();
-  assert.deepEqual(sent.at(-1), { version: '0.1.3', dismissed: false });
+  assert.deepEqual(sent.at(-1), { version: '0.1.3', dismissed: false, canSkip: true });
   assert.equal(timers.length, 0);
   banner.shown('0.1.3');
   assert.equal(reports.filter(event => event.type === 'prompt_shown').length, 2);
@@ -430,7 +431,7 @@ test('the ready notice hides for a day after Later, returns on schedule or relau
   banner.later('0.1.3');
   now += 30 * hour;
   banner.refresh();
-  assert.deepEqual(sent.at(-1), { version: '0.1.3', dismissed: false });
+  assert.deepEqual(sent.at(-1), { version: '0.1.3', dismissed: false, canSkip: true });
 
   // A clock set back by 30 days keeps the timer within one snooze period
   // instead of overflowing setTimeout into a 1 ms loop.
@@ -443,13 +444,13 @@ test('the ready notice hides for a day after Later, returns on schedule or relau
   assert.deepEqual(timers.map(timer => timer.at - now), [24 * hour]);
   now += 31 * 24 * hour;
   banner.refresh();
-  assert.deepEqual(sent.at(-1), { version: '0.1.3', dismissed: false });
+  assert.deepEqual(sent.at(-1), { version: '0.1.3', dismissed: false, canSkip: true });
   assert.equal(timers.length, 0);
 
   // Later never hides a different staged version.
   banner.later('0.1.3');
   banner.sync('0.1.4');
-  assert.deepEqual(sent.at(-1), { version: '0.1.4', dismissed: false });
+  assert.deepEqual(sent.at(-1), { version: '0.1.4', dismissed: false, canSkip: true });
   assert.equal(timers.length, 0);
   assert.equal(banner.restart('0.1.3', 'banner'), false);
   assert.equal(banner.restart('0.1.4', 'settings'), true);
@@ -467,7 +468,7 @@ test('the ready notice hides for a day after Later, returns on schedule or relau
   // Later lasts only for this launch.
   const relaunched = [];
   createUpdateBanner({ ...options, send: state => relaunched.push(state) }).sync('0.1.4');
-  assert.deepEqual(relaunched, [{ version: '0.1.4', dismissed: false }]);
+  assert.deepEqual(relaunched, [{ version: '0.1.4', dismissed: false, canSkip: true }]);
 });
 
 test('each version shows the ready notice at most three times across launches', async t => {
@@ -496,20 +497,20 @@ test('each version shows the ready notice at most three times across launches', 
 
   // The third exposure, after a relaunch, stays until the user acts on it.
   const second = launch();
-  assert.deepEqual(second.sent, [{ version: '0.1.3', dismissed: false }]);
+  assert.deepEqual(second.sent, [{ version: '0.1.3', dismissed: false, canSkip: true }]);
   second.banner.shown('0.1.3');
   second.banner.refresh();
-  assert.deepEqual(second.banner.state(), { version: '0.1.3', dismissed: false });
+  assert.deepEqual(second.banner.state(), { version: '0.1.3', dismissed: false, canSkip: true });
   second.banner.later('0.1.3');
   timers.length = 0;
   now += 48 * 60 * 60 * 1000;
   second.banner.refresh();
-  assert.deepEqual(second.sent.at(-1), { version: '0.1.3', dismissed: true, exhausted: true });
+  assert.deepEqual(second.sent.at(-1), { version: '0.1.3', dismissed: true, exhausted: true, canSkip: true });
   assert.equal(timers.length, 0);
   assert.equal(second.banner.restart('0.1.3', 'settings'), true, 'Settings keeps the restart');
 
   const third = launch();
-  assert.deepEqual(third.sent, [{ version: '0.1.3', dismissed: true, exhausted: true }]);
+  assert.deepEqual(third.sent, [{ version: '0.1.3', dismissed: true, exhausted: true, canSkip: true }]);
   third.banner.shown('0.1.3');
   third.banner.later('0.1.3');
   assert.deepEqual(reports.at(-1), { type: 'prompt_choice', prompt: 'banner', target: '0.1.3', choice: 'later' });
@@ -517,9 +518,9 @@ test('each version shows the ready notice at most three times across launches', 
   assert.equal(reports.filter(event => event.type === 'prompt_shown').length, 3);
   // A newer staged version starts a new count. A corrupt store never blocks it.
   third.banner.sync('0.1.4');
-  assert.deepEqual(third.sent.at(-1), { version: '0.1.4', dismissed: false });
+  assert.deepEqual(third.sent.at(-1), { version: '0.1.4', dismissed: false, canSkip: true });
   await writeFile(store, '{');
-  assert.deepEqual(launch().sent, [{ version: '0.1.3', dismissed: false }]);
+  assert.deepEqual(launch().sent, [{ version: '0.1.3', dismissed: false, canSkip: true }]);
 });
 
 test('skip dev, unsigned macOS and unpacked Linux', async () => {
@@ -978,32 +979,9 @@ describe('desktop update entry points', () => {
         ? { then: (resolve, reject) => startup.tracking.promise.then(resolve, reject) }
         : channel === 'test' ? await import('../src/updateTracking.ts')
         : { createUpdateTracking: () => ({ report() {}, flush() {} }) },
-      './sidecar.ts': { DesktopSidecarManager: class {
-        origin = 'http://localhost'; runtimeConfig = startup.runtimeConfig;
-        constructor(options) {
-          ({ projectsDir: sidecarDir, diagnostics: sidecarDiagnostics } = options);
-          this.resolveProxy = url => options.proxyOptions.ready.then(() => options.resolveProxy(url));
-          startup.onSpawn?.(options.onSpawn);
-          startup.onFocus?.(options.onFocusStudio);
-        }
-        async stop() {
-          actions.push('stop');
-          startup.sidecar?.reject(new Error('Stopped before healthy'));
-          startup.load?.reject(new Error('Connection closed'));
-          await startup.stopping?.promise;
-        }
-        async archive() { return undefined; }
-        refreshProjects() {}
-        refreshProxy() { proxyCalls.push('refresh'); }
-        async healthy() { return true; }
-        isRunning() { return startup.exited !== true || starts > 1; }
-        async start() {
-          starts++;
-          void this.resolveProxy('https://example.invalid/');
-          if (starts === 1 && startup.sidecar) return startup.sidecar.promise;
-          return { appUrl: this.origin, managed: true };
-        }
-      } },
+      './sidecar.ts': sidecarFixture(startup, readiness, actions, proxyCalls, () => ++starts, options => {
+        ({ projectsDir: sidecarDir, diagnostics: sidecarDiagnostics } = options);
+      }),
       './updates.ts': {
         createShutdown, updateErrorCategory: requireUpdateCategory,
         createDesktopUpdates: options => {
@@ -1080,6 +1058,7 @@ describe('desktop update entry points', () => {
   }
 
   nativeWindowTests(desktopFixture);
+  exitWorkTests(desktopFixture);
   testStartupLocale(desktopFixture);
   testTrackingProfile(desktopFixture);
   testLaunchTracking(desktopFixture);
@@ -2008,6 +1987,7 @@ describe('desktop update entry points', () => {
       assert.ok(f.reports.some(event => event.type === 'install_started' && event.mode === 'quit'), platform);
     }
   });
+  lateWorkTests(readyFixture, readyOffer);
   testUpdateDialogs({ readyFixture, requiredOffer, readyOffer, tick });
   installTests({ nsisFixture, readyFixture, readyOffer, tick, desktopFixture });
 
@@ -2017,13 +1997,13 @@ describe('desktop update entry points', () => {
       f.result.resolve(readyOffer);
       await f.updates.check('startup');
       await tick();
-      assert.deepEqual(f.states.at(-1), { version: '0.1.1', dismissed: false }, platform + ' ' + notification);
+      assert.deepEqual(f.states.at(-1), { version: '0.1.1', dismissed: false, canSkip: true }, platform + ' ' + notification);
       assert.equal(f.reports.some(event => event.type === 'prompt_failed'), notification === 'failed');
       assert.equal(f.dialogs.length, 0);
       await f.bridge.updateReadyAction('shown', '0.1.1');
       await f.bridge.updateReadyAction('shown', '0.1.1');
       await f.bridge.updateReadyAction('later', '0.1.1');
-      assert.deepEqual(f.states.at(-1), { version: '0.1.1', dismissed: true });
+      assert.deepEqual(f.states.at(-1), { version: '0.1.1', dismissed: true, canSkip: true });
       assert.deepEqual(f.reports.filter(event => event.prompt === 'banner'), [
         { type: 'prompt_shown', target: '0.1.1', prompt: 'banner' },
         { type: 'prompt_choice', target: '0.1.1', prompt: 'banner', choice: 'later' },
@@ -2032,7 +2012,7 @@ describe('desktop update entry points', () => {
       const replay = [];
       f.bridge.subscribeUpdateReady(state => replay.push(state));
       await tick();
-      assert.deepEqual(replay, [{ version: '0.1.1', dismissed: true }]);
+      assert.deepEqual(replay, [{ version: '0.1.1', dismissed: true, canSkip: true }]);
       // Settings still offers the restart through the shared save-and-stop path.
       await f.bridge.updateReadyAction('restart', '0.1.0', 'settings');
       await tick();
@@ -2062,7 +2042,7 @@ describe('desktop update entry points', () => {
         type: 'prompt_failed', target: '0.1.1', prompt: 'notification', action: 'show', outcome: 'failure', error_category: category,
       });
       assert.doesNotMatch(JSON.stringify(f.reports), /alice|HRESULT|allowed/);
-      assert.deepEqual(f.states.at(-1), { version: '0.1.1', dismissed: false });
+      assert.deepEqual(f.states.at(-1), { version: '0.1.1', dismissed: false, canSkip: true });
     }
     for (const [error, category] of [
       ['Settings prevent the notification type from being delivered. (HRESULT: -2143420140)', 'notification_disabled'],
@@ -2084,14 +2064,14 @@ describe('desktop update entry points', () => {
       t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
       await f.bridge.updateReadyAction('shown', '0.1.1');
       await f.bridge.updateReadyAction('later', '0.1.1');
-      assert.deepEqual(f.states.at(-1), { version: '0.1.1', dismissed: true });
+      assert.deepEqual(f.states.at(-1), { version: '0.1.1', dismissed: true, canSkip: true });
       t.mock.timers.tick(23 * 60 * 60 * 1000);
       refresh(f);
       assert.equal(f.states.at(-1).dismissed, true);
       t.mock.timers.tick(60 * 60 * 1000);
       refresh(f);
       assert.deepEqual(f.proxyCalls.slice(1), ['refresh', 'refresh']);
-      assert.deepEqual(f.states.at(-1), { version: '0.1.1', dismissed: false });
+      assert.deepEqual(f.states.at(-1), { version: '0.1.1', dismissed: false, canSkip: true });
       t.mock.timers.reset();
     }
   });
@@ -2105,7 +2085,7 @@ describe('desktop update entry points', () => {
     await tick();
     assert.deepEqual(f.actions, ['notify', 'error']);
     assert.match(f.errors[0], /Wait for generation/);
-    assert.deepEqual(f.states.at(-1), { version: '0.1.1', dismissed: false });
+    assert.deepEqual(f.states.at(-1), { version: '0.1.1', dismissed: false, canSkip: true });
     assert.equal(f.reports.at(-1).choice, 'restart_install');
     f.updater.checkForUpdates = async () => ({ isUpdateAvailable: false });
     await f.updates.check('scheduled');
@@ -2139,7 +2119,7 @@ describe('desktop update entry points', () => {
     g.result.resolve(readyOffer);
     await g.updates.check('startup');
     await tick();
-    assert.deepEqual(g.states.at(-1), { version: '0.1.1', dismissed: false });
+    assert.deepEqual(g.states.at(-1), { version: '0.1.1', dismissed: false, canSkip: true });
     g.updater.checkForUpdates = async () => requiredOffer;
     await g.updates.check('scheduled');
     assert.equal(g.states.at(-1), null);

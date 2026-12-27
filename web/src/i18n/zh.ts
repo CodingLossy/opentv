@@ -14,6 +14,14 @@ import { zhStageActors, zhStageRecording } from './stage3d.ts';
 import { openskydiveZh, voiceCompanionZh, voiceLauncherZh } from './openskydive.ts';
 import { BRAND } from '../../../shared/brand.ts';
 export const zh = {
+  canvasGroup: {
+    selection: (count: number) => `已选 ${count} 个节点`, duplicate: '创建副本', runSelected: '批量运行',
+    search: '搜索分组、节点、提示词或模型…',
+    grid: '宫格排列', horizontal: '水平排列', vertical: '垂直排列',
+    preview: '切换宫格预览', actions: '分组操作',
+    create: '打组', title: '分组', remove: '解组', color: '颜色', rename: '重命名分组', run: '整组执行',
+    toggle: '分组展开与收起', expand: '展开全部分组', collapse: '收起全部分组', locate: '定位到分组',
+  },
   videoUpscale: {
     checkOutput: '高清放大后的视频已保存。尺寸或时长与预期不符，请检查成片。',
     url: '源视频 HTTPS 链接', source: '源视频 1 段（含原声）',
@@ -29,6 +37,21 @@ export const zh = {
     trim: '时长不一致时，将按较短的一段裁剪。',
     confirm: '服务可能收费。确认发送这两份素材进行唇形同步？',
     unavailable: '请选择已配置且支持视频和配音输入的唇形同步服务与模型。',
+  },
+  imageExpand: {
+    action: 'AI 扩图',
+    hint: '拖动边缘或四角，或选择画幅比例。原图内容保持不变，AI 只绘制四周的新区域。',
+    stage: '扩展区域', edge: (names: string) => `拖动${names}`,
+    edges: { left: '左边', right: '右边', top: '上边', bottom: '下边' },
+    ratio: '画幅比例', free: '自由', reset: '重置', model: '模型', resolution: '分辨率', count: '张数',
+    prompt: '希望出现什么内容？（可选）', promptHint: '例如：左侧延伸海滩，上方是开阔的晚霞',
+    noModel: '没有可用的图片编辑模型，请先在设置中添加。',
+    run: '开始扩图', suffix: '扩图', failed: '图片处理失败，请重试。',
+    unrestored: '未能还原原图像素，当前显示的是模型返回的原始结果。',
+    unrestoredBatch: (items: number[]) => items.length
+      ? `第 ${items.join('、')} 张图片未能还原原图像素。`
+      : '这批图片中有一张或多张未能还原原图像素。',
+    instruction: '向外扩展这张图片。只填充四周的空白区域，自然延续原有场景，保持透视、光线、色彩、质感和风格一致。不要移动、缩放、裁剪或修改原图内容，不要添加边框、文字或明显接缝。',
   },
   imageMask: {
     first: '首图', confirm: '将以下素材发送到所选渠道进行局部重绘？',
@@ -479,6 +502,26 @@ export const zh = {
       templatesCta: '看看模板库',
     },
   },
+  skillAuthor: {
+    create: '新建技能',
+    save: '创建技能',
+    intro: '将操作说明保存在当前工作室，需要时在对话里输入斜杠命令即可使用。',
+    title: '技能名称',
+    example: '分镜清单',
+    command: '斜杠命令',
+    commandHint: '使用 3 至 36 个小写字母、数字或单个连字符，首尾须为字母或数字。',
+    invalid: '请检查命令格式，避开保留名称。',
+    category: '分类',
+    description: '使用场景',
+    exampleDescription: '将一段剧情整理成导演用的分镜清单。',
+    instructions: '操作说明',
+    sample: '按剧情顺序列出每个镜头，注明景别、运镜和时长。',
+    cancel: '取消',
+    tooLong: '技能说明超过字数限制，请缩短内容。',
+    conflict: '命令或文件夹已被占用，请更换命令。',
+    failed: '技能保存失败，请检查填写的内容后重试。',
+    saved: '技能已在本地创建。',
+  },
   settings: {
     ...credentialsZh,
     personal: '个人',
@@ -570,6 +613,16 @@ export const zh = {
       recent: '最近', draft: '剧本草稿', ready: '已开拍', choose: '待选择改编方向', none: '未改编',
       versions: '{count} 个改编版', back: '全部原片', newSource: '拆解新原片', steps: '改编步骤',
       breakdown: '拆解与改编', cast: '选角与剧本', shoot: '开拍成片',
+      recastAllTitle: '按新模型全部重定',
+      recastAllDesc: '将用 {model} 重新生成全部 {count} 位角色定妆照并替换现有定妆照。',
+      castingProgress: '正在定妆 ({count})',
+      castPartialSummary: '已完成 {succeeded} 位角色定妆，{failed} 位失败，可在对应卡片单独重试。',
+      castFailedSummary: '全部 {failed} 位角色定妆失败，请更换模型或在卡片上重试。',
+      stageBusyModelSync: '当前画布有任务正在运行，请等任务结束后再同步新模型。',
+      draftSyncFailed: '画布设置已保存，但剧本草稿同步失败：{error}',
+      draftSaveFailed: '剧本草稿保存失败：{error}',
+      retryDraftSync: '重试同步',
+      draftSyncRetried: '剧本草稿已重新同步',
       demos: [
         {
           label: '会议室反杀总监',
@@ -583,6 +636,15 @@ export const zh = {
         },
       ],
     },
+  },
+  dockAudio: {
+    musicDuration: '配乐时长',
+    sfxDuration: '音频时长',
+    trackRoleTitle: '剪辑音轨用途',
+    trackRoleHint: '仅用于成片剪辑混音归类，切换生成能力请使用上方模式菜单',
+    trackVoiceover: '人声对白轨',
+    trackBgm: '背景音乐轨',
+    trackSfx: '场景音效轨',
   },
   voiceCompanion: voiceCompanionZh, openskydive: openskydiveZh, telemetry: zhTelemetry,
 } as const;

@@ -1,11 +1,11 @@
 import { upscaleInputIssue, videoUpscaleProtocol } from './video-upscale.ts';
 import { workflowLevels, referencePlan, withReferenceDependencies, assetEntryKey, isFramePort, upstreamTextParts, connectedImageAssets, referenceRoleConflict } from './canvas-inputs.ts';
 export { upstreamTextParts, connectedImageAssets, referenceRoleConflict } from './canvas-inputs.ts';
-import { referenceIssue, referenceLinkIssue, referenceProtocol, unsupportedReferenceOptions, validReferenceLinks } from './video-references.ts';
+import { referenceImageIssue, referenceIssue, referenceLinkIssue, referenceProtocol, unsupportedReferenceOptions, validReferenceLinks } from './video-references.ts';
 import singleImage from './single-reference-image.json' with { type: 'json' };
 import referenceLinkCopy from './reference-link-copy.json' with { type: 'json' };
 import videoErrorCopy from './video-error-copy.json' with { type: 'json' };
-import { compatibleVideoModel, isCompatibleVideoEdit, missingCompatibleVideo } from './media-model.ts';
+import { compatibleVideoModel, isCompatibleVideoEdit, matchMedia, missingCompatibleVideo } from './media-model.ts';
 import { explicitFrameIssue, resolveFirstLastFrameEntries } from './video-frames.ts';
 export { explicitFrameIssue, resolveFirstLastFrameEntries } from './video-frames.ts';
 import { BRAND } from './brand.ts';
@@ -821,10 +821,10 @@ export function validateResolvedNodeInputs(
           if (!trimmedPrompt) return makeIssue('video_t2v_missing_prompt', videoMode);
           return null;
         }
-        if (input.directImageCount < 1) {
-          return makeIssue('video_ref_missing_image', videoMode);
-        }
-        return null;
+        const { providerId, model: raw } = node.data;
+        const entry = matchMedia(input.models ?? [], 'video', { model: raw?.trim() ?? '', providerId }).entry;
+        const issue = referenceImageIssue(node.data, entry ?? model, input.directImageCount);
+        return issue ? makeIssue(issue, videoMode) : null;
       }
       if (videoMode === 'video-extend') {
         if (input.directVideoCount < 1) {

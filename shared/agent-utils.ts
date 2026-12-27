@@ -215,7 +215,7 @@ export function classifyAgentTool(
 
   // 1. OpenTV first-class canvas, media, project & workflow tools
   switch (canonicalOpenTv) {
-    case 'opentv_get_canvas':
+    case 'opentv_get_canvas': case 'opentv_validate_canvas':
     case 'opentv_get_project_snapshot':
       return {
         category: 'canvas',

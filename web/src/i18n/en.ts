@@ -14,6 +14,14 @@ import { enStageActors, enStageRecording } from './stage3d.ts';
 import { openskydiveEn, voiceCompanionEn, voiceLauncherEn } from './openskydive.ts';
 import { BRAND } from '../../../shared/brand.ts';
 export const en = {
+  canvasGroup: {
+    selection: (count: number) => `${count} nodes selected`, duplicate: 'Duplicate', runSelected: 'Run Selected',
+    search: 'Search groups, nodes, prompts or models…',
+    grid: 'Grid layout', horizontal: 'Horizontal layout', vertical: 'Vertical layout',
+    preview: 'Toggle grid preview', actions: 'Group actions',
+    create: 'Group', title: 'Group', remove: 'Ungroup', color: 'Color', rename: 'Rename group', run: 'Run group',
+    toggle: 'Expand or collapse groups', expand: 'Expand all groups', collapse: 'Collapse all groups', locate: 'Locate group',
+  },
   videoUpscale: {
     checkOutput: 'The upscaled video was saved. Check the result because its dimensions or duration differ from the expected settings.',
     url: 'Source video HTTPS URL', source: '1 source video including original audio',
@@ -29,6 +37,21 @@ export const en = {
     trim: 'If the durations differ, the longer clip will be trimmed to match the shorter one.',
     confirm: 'The service may charge for this task. Send both files for Lip-Sync?',
     unavailable: 'Choose a configured Lip-Sync service and model that accept video and voice input.',
+  },
+  imageExpand: {
+    action: 'AI expand',
+    hint: 'Drag an edge or a corner, or pick a ratio. The picture you have stays as it is; AI paints the area around it.',
+    stage: 'Expand area', edge: (names: string) => `Drag ${names}`,
+    edges: { left: 'left', right: 'right', top: 'top', bottom: 'bottom' },
+    ratio: 'Aspect ratio', free: 'Free', reset: 'Reset', model: 'Model', resolution: 'Resolution', count: 'Count',
+    prompt: 'What should appear? (optional)', promptHint: 'e.g. more beach on the left, a wide evening sky',
+    noModel: 'No image editing model is available. Add one in Settings.',
+    run: 'Expand', suffix: 'Expanded', failed: 'Could not prepare the picture. Try again.',
+    unrestored: 'Your original pixels could not be placed back, so this is the picture as the model returned it.',
+    unrestoredBatch: (items: number[]) => items.length
+      ? `The original pixels could not be restored in ${items.length === 1 ? 'image' : 'images'} ${items.join(', ')}.`
+      : 'The original pixels could not be restored in one or more images in this batch.',
+    instruction: 'Extend this picture outwards. Fill only the empty border around it with a natural continuation of the scene: same perspective, light, colours, texture and style. Do not move, resize, crop or change the existing picture, and do not add a frame, text or a visible seam.',
   },
   imageMask: {
     first: 'First image', confirm: 'Send these inputs to the selected channel for masked editing?',
@@ -480,6 +503,26 @@ export const en = {
       templatesCta: 'Browse templates',
     },
   },
+  skillAuthor: {
+    create: 'New skill',
+    save: 'Create skill',
+    intro: 'Save instructions in this Studio. Use the slash command in chat when you need them.',
+    title: 'Skill name',
+    example: 'Shot list',
+    command: 'Slash command',
+    commandHint: 'Use 3–36 lowercase letters, numbers or single hyphens. Start and end with a letter or number.',
+    invalid: 'Choose a different command. Check its format and avoid reserved names.',
+    category: 'Category',
+    description: 'When to use it',
+    exampleDescription: 'Turn a scene into a list of shots for the director.',
+    instructions: 'Instructions',
+    sample: 'List each shot in order. Include framing, camera movement and duration.',
+    cancel: 'Cancel',
+    tooLong: 'Shorten the guide to fit the character limit.',
+    conflict: 'This command or folder is already in use. Choose another command.',
+    failed: 'Could not save the skill. Check the fields and try again.',
+    saved: 'Skill created locally.',
+  },
   settings: {
     ...credentialsEn,
     personal: 'Personal',
@@ -572,6 +615,16 @@ export const en = {
       recent: 'Latest', draft: 'Script draft', ready: 'In production', choose: 'Choose a direction', none: 'No adaptations',
       versions: 'Adaptations · {count}', back: 'All sources', newSource: 'New source', steps: 'Adaptation steps',
       breakdown: 'Breakdown', cast: 'Cast & script', shoot: 'Production',
+      recastAllTitle: 'Recast all with new model',
+      recastAllDesc: 'Regenerate portraits for all {count} characters with {model} and replace existing portraits.',
+      castingProgress: 'Casting ({count})',
+      castPartialSummary: 'Generated {succeeded} portraits; {failed} failed. Retry failed cards below.',
+      castFailedSummary: 'All {failed} portraits failed. Switch models or retry failed cards below.',
+      stageBusyModelSync: 'Tasks are running on this canvas. Wait until they finish to sync the new model.',
+      draftSyncFailed: 'Canvas settings were saved, but syncing the adaptation draft failed: {error}',
+      draftSaveFailed: 'Failed to save adaptation draft: {error}',
+      retryDraftSync: 'Retry sync',
+      draftSyncRetried: 'Adaptation draft synced',
       demos: [
         { label: 'Boardroom twist', title: 'The missing credit',
           text: 'An intern presents her first pitch, only to see her director’s name on the cover. She opens the revision history in front of the board. A buried note reveals that the director was taking orders from someone in the room.' },
@@ -579,6 +632,15 @@ export const en = {
           text: 'On a rain-soaked rooftop a detective trades a memory chip for a clue about her missing sister. The client confesses, unaware that every billboard is broadcasting his words. Then the detective recognizes her sister in the crowd.' },
       ],
     },
+  },
+  dockAudio: {
+    musicDuration: 'Music Duration',
+    sfxDuration: 'Audio Duration',
+    trackRoleTitle: 'Timeline Track Role',
+    trackRoleHint: 'Controls stitch track mixing only; use Mode above to switch TTS/SFX/BGM',
+    trackVoiceover: 'Voiceover',
+    trackBgm: 'BGM',
+    trackSfx: 'SFX',
   },
   voiceCompanion: voiceCompanionEn, openskydive: openskydiveEn, telemetry: enTelemetry,
 } as const;

@@ -6,10 +6,24 @@ import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { test } from 'node:test';
 import { z } from 'zod';
+import { updateTempDir } from './update-fixtures.mjs';
 
 // Run the real preload and main in the same Electron fixture as the update tests.
 // Keep the expected wire vocabulary independent of both implementations.
 export function registerIpcContracts(desktopFixture) {
+  test('desktop resolves the saved projects directory before starting the sidecar and exposing app info', async t => {
+    const home = await updateTempDir(t, 'projects profile ');
+    const projects = join(home, 'project library');
+    await writeFile(join(home, 'projects-location.json'), JSON.stringify({
+      schemaVersion: 1, revision: 2, active: { path: projects }, knownRoots: [],
+    }));
+    const { bridge, sidecarDir, result } = await desktopFixture(t, 'win32', false, 'show', { OPENTV_HOME: home });
+    result.resolve({ isUpdateAvailable: false });
+    assert.equal(sidecarDir, projects);
+    assert.equal((await bridge.getAppInfo()).projectsDir, projects);
+    assert.deepEqual(await readdir(home), ['projects-location.json']);
+  });
+
   test('media save opens the destination before downloading and preserves existing files on failure', async t => {
     const { home, bridge, electron } = await desktopFixture(t, process.platform, false);
     electron.app.setPath('downloads', home);

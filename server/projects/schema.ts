@@ -1,4 +1,6 @@
+import { hasValidProjectMetadata } from '../../shared/project-list.ts';
 import { BRAND } from '../../shared/brand.ts';
+import { normalizeGroups } from '../../shared/canvas-groups.ts';
 import { readFile } from 'node:fs/promises';
 import type { AssetItem, CanvasDocument, ProjectMetadata } from '../../shared/types.ts';
 
@@ -54,13 +56,20 @@ export function parseProjectFile<K extends keyof ProjectFiles>(
     throw new MalformedProjectFileError('项目文件已损坏。Corrupt project file. Expected a JSON object.');
   }
   const data = migrateProjectFile(kind, parsed as Record<string, unknown>);
+  if (kind === 'canvas' && data.groups !== undefined && Array.isArray(data.nodes)) {
+    data.groups = normalizeGroups(data.groups as CanvasDocument['groups'], data.nodes);
+  }
   // The index stays a flat path map on disk. Never enumerate its version as an asset.
   if (kind === 'assets') delete data.schemaVersion;
   return data as ProjectFiles[K];
 }
 
 export async function readProjectFile<K extends keyof ProjectFiles>(kind: K, file: string) {
-  return parseProjectFile(kind, await readFile(file, 'utf8'));
+  const data = parseProjectFile(kind, await readFile(file, 'utf8'));
+  if (kind === 'project' && !hasValidProjectMetadata(data)) {
+    throw new ProjectSchemaError('Invalid project metadata.');
+  }
+  return data;
 }
 
 export function assetIndexDocument(index: Record<string, AssetItem>) {

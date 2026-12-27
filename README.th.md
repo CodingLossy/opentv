@@ -24,7 +24,7 @@
 
 <div align="center">
 
-[English](README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Bahasa Indonesia](README.id.md) · **ภาษาไทย** · [Türkçe](README.tr.md) · [Español](README.es.md)
+[English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Bahasa Indonesia](README.id.md) · **ภาษาไทย** · [Türkçe](README.tr.md) · [Español](README.es.md) · [Deutsch](README.de.md) · [Português (Brasil)](README.pt-BR.md)
 
 </div>
 
@@ -32,7 +32,7 @@
 
 ✨ OpenTV คือ**ทางเลือกโอเพนซอร์สแบบ local-first แทน Higgsfield & LibTV** และยังเป็น**เครื่องมือโอเพนซอร์สที่ดีที่สุดทั้งสำหรับสร้างและรับชมซีรีส์สั้นและมอชันคอมิกสายฮิต** สำหรับ **ReelShort, DramaBox, PineDrama และ Hongguo** ด้วย **💸 ต้นทุนการผลิตเพียง 1/10**
 
-- 🤖 **BYOA แบบเนทีฟ — กำกับซีรีส์สั้นเรื่องเต็มด้วย Coding Agent ของคุณเอง** สั่งงานตั้งแต่การแตกบท, DAG บนแคนวาสไร้ขอบเขต, คีย์เฟรม, วิดีโอ, ลิปซิงก์ ไปจนถึงการมาสเตอร์ด้วย FFmpeg ได้โดยตรงจาก **GPT-6.3 Astra** (อ่านเฟรม / 3D / ซับไตเติล), **Codex**, **Claude Code**, **DeepSeek (DSH)**, **Antigravity** หรือ **WorkBuddy** ผ่าน **49 Headless MCP tools**
+- 🤖 **BYOA แบบเนทีฟ — กำกับซีรีส์สั้นเรื่องเต็มด้วย Coding Agent ของคุณเอง** สั่งงานตั้งแต่การแตกบท, DAG บนแคนวาสไร้ขอบเขต, คีย์เฟรม, วิดีโอ, ลิปซิงก์ ไปจนถึงการมาสเตอร์ด้วย FFmpeg ได้โดยตรงจาก **GPT-6.3 Astra** (อ่านเฟรม / 3D / ซับไตเติล), **Codex**, **Claude Code**, **DeepSeek (DSH)**, **Antigravity** หรือ **WorkBuddy** ผ่าน **50 Headless MCP tools**
 - 🎬 **เวิร์กโฟลว์ซีรีส์สั้นกว่า 210 แบบ รีมิกซ์ได้ในคลิกเดียว** เริ่มจากเทมเพลตสำเร็จรูปกว่า 210 แบบ ทั้งซีรีส์สั้น, มอชันคอมิก, โฆษณาลิปซิงก์ และเทมเพลต A/B — เปลี่ยนนักแสดง สไตล์ภาพ เสียงพากย์ และภาษาได้ในไม่กี่นาที
 - 🌍 **ทำซีรีส์สั้นเรื่องเดียว สร้างรายได้ทั่วโลก:** 🎨 สร้าง → 🗣️ แปลและพากย์ → 💰 กระจายเผยแพร่ ผลิตด้วยต้นทุน 1/10 ด้วย **MiniMax H3**, **HappyWan**, **MAGI-2** และ **Nano Banana 3** แล้วต่อยอดสตอรีบอร์ดต้นฉบับเดียวเป็นเสียงพากย์ EN/JA/KO/ES, ลิปซิงก์ และ SRT — สร้างรายได้พร้อมกันบน **ReelShort, DramaBox, PineDrama, BUMP, Vigloo, Hongguo, TikTok และ Instagram Reels**
 - 💻 **Local-First และรันพร้อมกันได้ไม่จำกัด** โฟลเดอร์ในเครื่องธรรมดา + แอปเดสก์ท็อป Electron แบบเนทีฟ ใช้งานได้ **โดยไม่ต้องล็อกอิน 100% ด้วย BYOK** (โมเดล `631+` ตัว) หรือล็อกอินด้วย **[OpenDesign Go](https://go.open-design.ai/?utm_source=github&utm_medium=referral&utm_campaign=opentv&utm_content=readme_th)** เพื่อเข้าถึง LLM ระดับแนวหน้าและโมเดล multimodal แบบรวมศูนย์
@@ -107,15 +107,17 @@
 ```sh
 git clone https://github.com/nexu-io/opentv.git
 cd opentv && npm install && npm run build
-cd desktop && npm install && npm run dev
+npm --prefix desktop install && npm --prefix desktop run dev
 ```
 
-### 2. เชื่อมต่อ Local Coding Agent 22 ตัวด้วยคำสั่งเดียว (BYOA)
+### 2. เชื่อมต่อเอเจนต์เขียนโค้ดในเครื่อง (BYOA)
 
-ตั้งค่า host ของคุณ ติดตั้ง Skills ที่มีมาให้ และตรวจสอบ MCP handshake (ดู [`install.md`](install.md) หรือ `/mcp-hub` ใน Studio):
+เรียกใช้ทั้งสองคำสั่งจากโฟลเดอร์หลักของที่เก็บโค้ด (โฟลเดอร์ที่มี `desktop/` อยู่ข้างใน) หากแอปเดสก์ท็อปยังทำงานอยู่ ให้เปิดเทอร์มินัลอีกหน้าต่างที่โฟลเดอร์หลัก หากใช้เอเจนต์อื่น ให้แทนที่ `codex` ด้วยชื่อโฮสต์เพียงชื่อเดียว เช่น `claude`, `agy`, `cursor`, `opencode`, `workbuddy` หรือ `dsh`
+
+คำสั่งนี้ติดตั้ง Skills ที่มาพร้อมกับระบบและทดสอบเซิร์ฟเวอร์ MCP ในเครื่อง หากผลลัพธ์มี `agentRegistration` ให้เลือกการตั้งค่าที่ตรงกับไคลเอนต์ของคุณในหน้า `/mcp-hub` ของ Studio หรือกรอกค่าการเชื่อมต่อตาม [`install.md`](install.md) จากนั้นรีเฟรช MCP ในไคลเอนต์และเรียกใช้ `opentv_list_projects` เพื่อตรวจสอบการเชื่อมต่อ
 
 ```sh
-npm run setup -- --host codex   # also: claude | agy | cursor | opencode | workbuddy | deepseek
+npm run setup -- --host codex
 npm run mcp:check
 ```
 
@@ -231,7 +233,7 @@ OpenTV มาพร้อม **เทมเพลตวิดีโอพร้�
 
 | มิติ | สตูดิโอ SaaS แบบปิด | OpenTV |
 | --- | --- | --- |
-| **สถาปัตยกรรมเอเจนต์** | ผู้ช่วยในตัวแบบปิด | **BYOA แบบเนทีฟ + 49 Headless MCP Tools** (GPT-6.3 Astra / Codex / Claude Code / DeepSeek DSH) |
+| **สถาปัตยกรรมเอเจนต์** | ผู้ช่วยในตัวแบบปิด | **BYOA แบบเนทีฟ + 50 Headless MCP Tools** (GPT-6.3 Astra / Codex / Claude Code / DeepSeek DSH) |
 | **การรันพร้อมกัน** | คิวงานบนคลาวด์ทีละงาน (`HTTP 429`) | **จัดตารางงานในเครื่องแบบไม่จำกัด** + BYOK หลายผู้ให้บริการ + SHA-256 optimistic locks |
 | **โมเดลและต้นทุน** | เครดิตเฉพาะของแพลตฟอร์ม (`~$15–$50+`/ตอน) | **BYOK แบบเปิด** (631+ โมเดล) + **OpenDesign Go** ราคาทุน (**`~$1.50–$3.50`/ตอน**) |
 | **ซิงก์แผนเดียว** | แยกบิลเอเจนต์และวิดีโอ | **ซิงก์ `cc-switch` บนเดสก์ท็อป**: แผนเดียวสำหรับ coding agent และวิดีโอ multimodal |
@@ -379,7 +381,7 @@ ID ช่วยจัดกลุ่มโมเดลในรายการ�
 | ด้าน | ใช้งานได้แล้ววันนี้ | โรดแมป (กำลังดำเนินการ) |
 | --- | --- | --- |
 | **เทมเพลตไวรัลกว่า 100 แบบ** | เทมเพลตในตัว 4 แบบ + บันทึกแคนวาสใดก็ได้ + `.opentv.zip` | **เทมเพลตซีรีส์สั้น คอมิกหลายตอน และโฆษณา TOP 100** (ReelShort / DramaBox / Hongguo) |
-| **ซิงก์เอเจนต์แผนเดียว** | ล็อกอิน OpenDesign Go + `npm run setup` + MCP tools 49 รายการ | **ซิงก์ LLM `cc-switch` บนเดสก์ท็อป** เข้าสู่ Codex / Claude / Antigravity / Hermes / OpenCode + **DSH / WorkBuddy / ChatGPT** |
+| **ซิงก์เอเจนต์แผนเดียว** | ล็อกอิน OpenDesign Go + `npm run setup` + MCP tools 50 รายการ | **ซิงก์ LLM `cc-switch` บนเดสก์ท็อป** เข้าสู่ Codex / Claude / Antigravity / Hermes / OpenCode + **DSH / WorkBuddy / ChatGPT** |
 | **VLM และ 3D Blockout Previz** | โหนด LLM เฉพาะทาง `text`, `script` และ `director` | **การอ่านเฟรมและสร้างซับไตเติลอัตโนมัติด้วย GPT-6.3 Astra** + การเรนเดอร์ blockout ด้วย **Computer Use Blender / 3D แบบ Rust ล้วน (`Sculta`)** เพื่อลดต้นทุนลงอีก 10 เท่า |
 | **Local `$0/s` GPU Runtime** | เกตเวย์สองโหมด (OpenDesign Go + BYOK) + แอป Electron | **MiniMax H3 / ComfyUI ในเครื่องบนเดสก์ท็อปด้วยคลิกเดียว** เพื่อสร้างได้ไม่จำกัดที่ `$0/s` ในเครื่อง |
 | **ปลั๊กอินและ Skill Marketplace** | Skills ในตัว 3 รายการ + MCP Resources | **ปลั๊กอิน Feishu / Notion / นิยายเว็บ** (ดึงบทเข้าแคนวาสโดยตรง) + **Skill Marketplace** |
@@ -387,13 +389,13 @@ ID ช่วยจัดกลุ่มโมเดลในรายการ�
 
 <a id="technical-guide"></a>
 
-## 🛠️ การติดตั้งแบบ Headless และ MCP Tools 49 รายการ
+## 🛠️ การติดตั้งแบบ Headless และ MCP Tools 50 รายการ
 
 <a id="agent-setup"></a> <a id="choose-agent"></a>
 
 ### เชื่อมต่อ Local Agent ของคุณ (ไม่ต้องสแกน QR · หน้า `/mcp-hub` เฉพาะ)
 
-เปิดให้ควบคุมแบบ headless เต็มรูปแบบผ่าน Stdio ที่จัดการให้ (`~/.opentv/run-mcp.mjs`) หรือ Streamable HTTP (`http://127.0.0.1:41730/mcp`): ไม่ต้องสแกน QR OAuth, นำเข้าไฟล์ในเครื่องโดยตรง, รันในเครื่องได้ไม่จำกัด, SHA-256 optimistic locking และ timeout การเรนเดอร์ 1200 วินาที รัน `npm run setup -- --host <agent>` หรือเปิด `/mcp-hub`:
+เปิดให้ควบคุมแบบ headless เต็มรูปแบบผ่าน Stdio ที่จัดการให้ (`~/.opentv/run-mcp.mjs`) หรือ Streamable HTTP (`http://127.0.0.1:41730/mcp`): ไม่ต้องสแกน QR OAuth, นำเข้าไฟล์ในเครื่องโดยตรง, รันในเครื่องได้ไม่จำกัด, SHA-256 optimistic locking และ timeout การเรนเดอร์ 1200 วินาที รัน `npm run setup -- --host codex` หรือเปิด `/mcp-hub`:
 
 <p>
   <a href="#codex-setup"><img src="docs/assets/readme/agents/codex-badge.svg" width="138" height="32" alt="Codex CLI" /></a>&nbsp;&nbsp;
@@ -431,7 +433,9 @@ ID ช่วยจัดกลุ่มโมเดลในรายการ�
 - <a id="codex-setup"></a>**Codex CLI**: `npm run setup -- --host codex` (หรือ `http://127.0.0.1:41730/mcp` + `tool_timeout_sec = 1200`)
 - <a id="claude-setup"></a>**Claude Code**: `npm run setup -- --host claude` แล้วพิมพ์ `/mcp`
 - <a id="antigravity-setup"></a>**Antigravity**: `npm run setup -- --host agy`
-- <a id="deepseek-setup"></a>**DeepSeek (DSH) / WorkBuddy / ChatGPT**: `npm run setup -- --host deepseek|workbuddy|chatgpt` หรือคัดลอกจาก `/mcp-hub`
+- <a id="deepseek-setup"></a>**DeepSeek (DSH)** — `npm run setup -- --host dsh` หรือคัดลอกจาก `/mcp-hub`
+- **WorkBuddy** — `npm run setup -- --host workbuddy`
+- **[ChatGPT ↗](https://developers.openai.com/plugins/deploy/connect-chatgpt)**
 
 <a id="manual-mcp"></a>
 
@@ -439,14 +443,14 @@ ID ช่วยจัดกลุ่มโมเดลในรายการ�
 {
   "mcpServers": {
     "opentv": {
-      "command": "node",
-      "args": ["--experimental-strip-types", "/absolute/path/to/opentv/mcp/index.ts"]
+      "command": "/absolute/path/to/node",
+      "args": ["/absolute/path/to/.opentv/run-mcp.mjs"]
     }
   }
 }
 ```
 
-### Headless MCP Tools 49 รายการ
+### Headless MCP Tools 50 รายการ
 
 - **การเปลี่ยนแปลง Workflow API** สำหรับ `opentv_run_workflow` และ `POST /api/projects/:id/canvases/:cid/run` ให้ส่ง `nodeIds` ที่ไม่ว่างและไม่ซ้ำกัน หรือส่ง `all: true` อย่างชัดเจนอย่างใดอย่างหนึ่ง ขอบเขตที่ขาดหาย กำกวม หรือว่างเปล่าจะถูกปฏิเสธ หากการรันของ Agent ไม่ทราบผลลัพธ์ ให้ตรวจสอบ job และ provider ก่อนสร้างซ้ำด้วยตนเองใน Studio
 - ใน Studio ให้เลือกโหนดเพื่อระบุหัวข้อที่ต้องการ เลือกขอบเขตการรันและแหล่งสื่ออย่างชัดเจนเพื่อจำกัดเทิร์นนั้น สำหรับผลลัพธ์บางส่วนในเซสชัน Studio ให้ใช้เครื่องมือที่ระบุใน `readMore.tool` พร้อม call ID และ offset ที่ได้รับกลับมา ส่วน MCP client แบบสแตนด์อโลนสามารถปักหมุดแหล่งสื่อด้วย `requiredProviderId` ในการเรียกรัน
@@ -459,7 +463,7 @@ ID ช่วยจัดกลุ่มโมเดลในรายการ�
 | **Projects & Doctor (7)** | `opentv_doctor`, `opentv_list_projects`, `opentv_create_project`, `opentv_open_project`, `opentv_open_preview`, `opentv_list_canvases`, `opentv_create_canvas` | วินิจฉัย FFmpeg/provider, โปรเจกต์, พรีวิว และแท็บแคนวาส |
 | **Canvas Graph (8)** | `opentv_get_canvas`, `opentv_get_node`, `opentv_add_node`, `opentv_update_node`, `opentv_delete_node`, `opentv_connect_nodes`, `opentv_disconnect_nodes`, `opentv_batch_build_workflow` | CRUD ของโหนด, การสลับเทค, การสร้าง DAG แบบแบตช์ที่เป็น atomic และ locks |
 | **Assets & QA (4)** | `opentv_list_assets`, `opentv_import_asset`, `opentv_extract_entities`, `opentv_inspect_media` | นำเข้าไฟล์โดยตรง, ดึงเอนทิตี/เสียง และตรวจคุณภาพด้วย FFprobe |
-| **Execution & Models (6)** | `opentv_run_node`, `opentv_run_workflow`, `opentv_get_job`, `opentv_list_jobs`, `opentv_cancel_job`, `opentv_list_models` | รันทีละช็อต/DAG, งานแบบอะซิงก์ และโมเดล 631+ ตัว |
+| **Execution & Models (7)** | `opentv_validate_canvas`, `opentv_run_node`, `opentv_run_workflow`, `opentv_get_job`, `opentv_list_jobs`, `opentv_cancel_job`, `opentv_list_models` | ตรวจสอบก่อนรัน, รันทีละช็อต/DAG, งานแบบอะซิงก์ และโมเดล 631+ ตัว |
 | **3D Blocking & Local H3 (4)** | `opentv_build_3d_sculta`, `opentv_render_3d_views`, `opentv_stage_update`, `opentv_local_h3_status` | ฉาก `.glb` ด้วย Rust Sculta, มุมมองหลายมุม, กล้อง `stage3d` และการตรวจ GPU สำหรับ H3 ในเครื่อง |
 | **Mastering & Templates (4)** | `opentv_stitch_video`, `opentv_export_project`, `opentv_list_templates`, `opentv_instantiate_template` | ต่อวิดีโอด้วย FFmpeg + ฝัง SRT, `.opentv.zip` และเทมเพลต |
 

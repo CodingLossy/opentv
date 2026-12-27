@@ -17,7 +17,7 @@ type Report = (event: UpdateEvent) => void;
 export type Reminder = { minimum: string; offer?: 'download' | 'manual' | 'restart' };
 type Policy = Pick<RuntimeConfig, 'minAppVersion' | 'recommendedMinVersion' | 'killSwitches'>;
 
-export type UpdateNotice = 'move' | 'development' | 'unsupported' | 'current' | 'failed' | 'download' | 'open';
+export type UpdateNotice = 'move' | 'development' | 'unsupported' | 'current' | 'failed' | 'download' | 'open' | 'deferFailed';
 
 export interface UpdateOptions {
   initialize?: () => Promise<void> | undefined;
@@ -36,7 +36,7 @@ export interface UpdateOptions {
   openExternal: (url: string) => Promise<void>;
   nativeMacUpdater: NodeJS.EventEmitter & { checkForUpdates?: () => void };
   showReady: (version: string, restart: () => void, shown: () => void, failed: (error?: unknown) => void) => void | Promise<void>;
-  confirmRestart: (version: string, shown: () => void) => Promise<boolean | undefined>;
+  confirmRestart: (version: string, shown: () => void) => Promise<boolean | 'skip' | undefined>;
   restartAndInstall: (updater: Updater, version: string) => Promise<void>;
   platform?: NodeJS.Platform;
   arch?: NodeJS.Architecture;
@@ -189,6 +189,11 @@ export function createDesktopUpdates(options: UpdateOptions, loadEngine = () => 
 
   return {
     check, start, canCleanCache, reserveCache, applyRuntimeConfig,
+    defer(version: string) {
+      const notice = engine?.defer(version, 'banner');
+      if (notice) return notify(notice);
+    },
+    get deferred() { return engine?.deferred ?? false; },
     get minimum() { return minimum; },
     prepareInstall(mode: 'quit' | 'restart' = 'restart', beforeNative?: QuitGuard): Promise<InstallPreparation> {
       if (engine) return engine.prepareInstall(mode, beforeNative).finally(resumePolicyCheck);

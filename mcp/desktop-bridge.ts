@@ -2,6 +2,7 @@ import { BRAND } from '../shared/brand.ts';
 import { request } from 'node:http';
 import path from 'node:path';
 import { desktopEnvironment } from '../shared/api-environment.ts';
+import { requireProjectsLocation, sameProjectRoot } from '../server/projects/location.ts';
 import { resolveOpenTvConfigPath } from '../server/config-path.ts';
 import { desktopProfileId, readRuntimeState } from '../server/mcp/runtime-state.ts';
 import { desktopAccountDir } from '../server/providers/desktop-account.ts';
@@ -32,7 +33,7 @@ export async function desktopBridge(configPath: string) {
       !Number.isSafeInteger(runtime.pid) || runtime.pid <= 0 || runtime.host !== '127.0.0.1' ||
       !Number.isInteger(runtime.port) || runtime.port < 1 || runtime.port > 65535 ||
       runtime.origin !== 'http://127.0.0.1:' + runtime.port || runtime.mcpUrl !== runtime.origin + '/mcp' ||
-      (process.env.OPENTV_PROJECTS_DIR && path.resolve(process.env.OPENTV_PROJECTS_DIR) !== runtime.projectsDir)) return;
+      !sameProjectRoot(runtime.projectsDir, requireProjectsLocation(process.env).dir)) return;
 
   const url = new URL(runtime.mcpUrl);
   const check = async () => {

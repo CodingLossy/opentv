@@ -7,6 +7,7 @@ import type { UpdateErrorCategory } from './updateTracking.ts';
 type PromptOptions = Pick<UpdateOptions, 'userData' | 'openExternal' | 'promptRelease' | 'showReady' |
   'confirmRestart' | 'restartAndInstall' | 'report'> & {
   installer: string;
+  defer: (version: string, prompt: 'restart') => 'deferFailed' | undefined;
   manual: () => boolean;
   current: (target: string) => boolean;
   failure: (error: unknown) => { outcome: 'failure'; error_category: UpdateErrorCategory };
@@ -16,7 +17,7 @@ type PromptOptions = Pick<UpdateOptions, 'userData' | 'openExternal' | 'promptRe
 // version and manual intent live across asynchronous notification callbacks.
 export function createUpdatePrompts({
   report, confirmRestart, restartAndInstall, showReady, userData, promptRelease,
-  openExternal, installer, manual, current, failure,
+  openExternal, installer, manual, current, failure, defer,
 }: PromptOptions) {
   const prompted = new Set<string>();
 
@@ -30,6 +31,7 @@ export function createUpdatePrompts({
       return 'failed' as const;
     }
     if (restart === undefined) return;
+    if (restart === 'skip') return defer(target, 'restart');
     report?.({ type: 'prompt_choice', ...prompt, choice: restart ? 'restart_install' : 'later' });
     if (restart) await restartAndInstall(ready, target);
   }

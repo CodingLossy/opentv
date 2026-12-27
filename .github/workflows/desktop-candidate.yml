@@ -87,7 +87,6 @@ on:
         default: macos-15
         options:
           - opentv-macos-arm64
-          - blacksmith-6vcpu-macos-15
           - macos-15
           - macos-26
       include_linux:
@@ -233,7 +232,7 @@ jobs:
               throw new Error("WINDOWS_SIGNER must be none or ssign.");
             }
             const macHost = process.env.MAC_ARM64_RUNNER;
-            if (!["opentv-macos-arm64", "blacksmith-6vcpu-macos-15", "macos-15", "macos-26"].includes(macHost)) {
+            if (!["opentv-macos-arm64", "macos-15", "macos-26"].includes(macHost)) {
               throw new Error("Unsupported Apple silicon runner.");
             }
             // Keep artifact names and prewarmed R2 keys tied to the OS image.
@@ -981,7 +980,7 @@ jobs:
   screenshots:
     needs: [package, release_package]
     if: ${{ !cancelled() && !inputs.preview_sha && (needs.package.result != 'skipped' || needs.release_package.result != 'skipped') && !(inputs.profile == 'test' && inputs.test_platform == 'linux') }}
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     steps:
       - name: Collect UI screenshots from the package matrix
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

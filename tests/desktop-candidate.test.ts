@@ -69,7 +69,7 @@ test('release keeps both default platforms, optional architectures and signing c
   assert.deepEqual(full.map((job: { runner: string }) => job.runner),
     ['windows-2025', 'macos-26', 'macos-15-intel', 'ubuntu-24.04']);
   assert.equal(full[1].host, 'macos-26');
-  assert.equal(matrix({ MAC_ARM64_RUNNER: 'blacksmith-6vcpu-macos-15' })[1].host, 'blacksmith-6vcpu-macos-15');
+  assert.throws(() => matrix({ MAC_ARM64_RUNNER: 'opentv-macos-arm64' }), /persistent Mac mini/);
   assert.equal(matrix({ MAC_ARM64_RUNNER: 'macos-15' })[1].host, 'macos-15');
   assert.throws(() => matrix({ MAC_ARM64_RUNNER: 'invalid' }));
   assert.throws(() => matrix({ SIGN: 'false' }));
@@ -79,7 +79,7 @@ test('release keeps both default platforms, optional architectures and signing c
 
 test('attested jobs use the selected Apple silicon host and the platform runner elsewhere', () => {
   const runsOn = workflow.jobs.release_package['runs-on'].slice(3, -2);
-  for (const host of ['blacksmith-6vcpu-macos-15', 'macos-15', 'macos-26']) {
+  for (const host of ['macos-15', 'macos-26']) {
     const jobs = matrix({ MAC_ARM64_RUNNER: host, INCLUDE_MAC_X64: 'true', INCLUDE_LINUX: 'true' });
     assert.deepEqual(jobs.map((job: object) => runInNewContext(runsOn, { matrix: job })),
       ['windows-2025', host, 'macos-15-intel', 'ubuntu-24.04']);
@@ -188,8 +188,7 @@ test('only the approved runners for the signed protected tag production matrix c
   for (const override of [
     { profile: 'test' }, { api_env: 'test' }, { sign: false }, { notarize: false }, { include_mac_x64: false },
     { mac_arm64_runner: 'opentv-macos-arm64' }, { mac_arm64_runner: 'unknown' },
-    // Blacksmith is self-hosted, so its attestations would fail --deny-self-hosted-runners.
-    { mac_arm64_runner: 'blacksmith-6vcpu-macos-15' },
+    { mac_arm64_runner: 'self-hosted' },
   ]) assert.equal(allow(override), false);
   const verify = pkg.steps.find((step: { name?: string }) => step.name === 'Verify signed macOS app');
   assert.match(verify.run, /certificate leaf\[subject\.OU\].*APPLE_TEAM_ID/);
@@ -389,7 +388,7 @@ test('production Mac signing uses the macos-signing environment while previews a
     needs: { validate: { outputs: { signing_ready: 'true' } } },
     startsWith: (value: string, prefix: string) => value.startsWith(prefix),
   });
-  const appleSilicon = { runner: 'macos-15', host: 'blacksmith-6vcpu-macos-15', arch: 'arm64' };
+  const appleSilicon = { runner: 'macos-15', host: 'macos-15', arch: 'arm64' };
   const intel = { runner: 'macos-15-intel', arch: 'x64' };
   const windows = { runner: 'windows-2025', arch: 'x64', certum: true };
   const linux = { runner: 'ubuntu-24.04', arch: 'x64' };

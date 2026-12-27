@@ -3,7 +3,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, realpathSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import os from 'node:os';
+import { requireProjectsLocation } from '../../../../server/projects/location.ts';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { embeddedOrigin, waitForHealth } from './studio-health.ts';
@@ -587,9 +587,7 @@ export async function apply(ctx: DshContextLike, config: OpenTvPluginConfig): Pr
   const host = config.host?.trim() || '127.0.0.1';
   let port = Number.isInteger(config.port) && (config.port ?? 0) > 0 ? Number(config.port) : DEFAULT_OPENTV_PORT;
   let origin = studioOrigin(config.studioOrigin ?? `http://${host}:${port}`);
-  const projectsDir = path.resolve(
-    config.projectsDir?.trim() || process.env.OPENTV_PROJECTS_DIR || path.join(os.homedir(), 'OpenTVProjects'),
-  );
+  const { dir: projectsDir, source } = requireProjectsLocation(process.env, { projectsRoot: config.projectsDir?.trim() || undefined });
   const executable = config.executable?.trim() || process.execPath;
   const startupTimeoutMs = config.startupTimeoutMs ?? 30_000;
   const toolCallTimeoutMs = config.toolCallTimeoutMs ?? 180_000;
@@ -619,7 +617,7 @@ export async function apply(ctx: DshContextLike, config: OpenTvPluginConfig): Pr
         OPENTV_HOST: 'dsh',
         OPENTV_PORT: String(port),
         PORT: String(port),
-        OPENTV_PROJECTS_DIR: projectsDir,
+        OPENTV_PROJECTS_DIR: projectsDir, OPENTV_PROJECTS_DIR_SOURCE: source,
       },
     });
 
@@ -653,7 +651,7 @@ export async function apply(ctx: DshContextLike, config: OpenTvPluginConfig): Pr
     cwd: root,
     env: {
       ...collectPassthroughEnv(process.env),
-      OPENTV_PROJECTS_DIR: projectsDir,
+      OPENTV_PROJECTS_DIR: projectsDir, OPENTV_PROJECTS_DIR_SOURCE: source,
       OPENTV_SERVER_URL: origin,
       OPENTV_HOST: 'dsh',
       OPENTV_PORT: String(port),

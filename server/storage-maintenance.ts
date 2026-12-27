@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { lstat, mkdir, readdir, realpath, unlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { protectedProjectRoots, resolveProjectsLocation } from './projects/location.ts';
 import { renameWithRetry } from './rename-with-retry.ts';
 
 function inside(parent: string, file: string) {
@@ -9,7 +10,7 @@ function inside(parent: string, file: string) {
   return !path.isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + path.sep);
 }
 
-export async function directorySafe(dir: string, paths: { home: string; temp: string; profile?: string; projects: string }) {
+export async function directorySafe(dir: string, paths: { home: string; temp: string; profile?: string; projects: string; projectsConfigPath?: string }) {
   // macOS /var is itself an alias. Resolve trusted OS anchors only, then
   // reject links (including Windows junctions) at every level below them.
   const anchor = [paths.home, paths.temp, ...(paths.profile ? [path.dirname(paths.profile)] : [])].find(base => inside(base, dir))
@@ -31,9 +32,15 @@ export async function directorySafe(dir: string, paths: { home: string; temp: st
   const privateRoot = [paths.home, paths.profile].some(base =>
     base && inside(base, dir) && (!inTemp || !inside(base, paths.temp)));
   if (process.getuid && (info.uid !== process.getuid() || (info.mode & (privateRoot ? 0o002 : 0o022)))) return false;
-  const projects = await realpath(paths.projects).catch(() => path.resolve(paths.projects));
+  const roots = protectedProjectRoots(paths.projects, paths.projectsConfigPath);
+  if (!roots) return false;
   const canonical = await realpath(dir);
-  return !inside(projects, canonical) && !inside(canonical, projects);
+  for (const root of roots) {
+    if (inside(root, dir) || inside(dir, root)) return false;
+    const projects = await realpath(root).catch(() => path.resolve(root));
+    if (inside(projects, canonical) || inside(canonical, projects)) return false;
+  }
+  return true;
 }
 
 export function managedTemplateCache(home: string, environment: 'prod' | 'test') {
@@ -100,10 +107,9 @@ export async function rotateH3Log(file: string) {
 export async function pruneCache(current: string, kind: 'vision' | 'templates',
   budget = kind === 'templates' ? 2 * 1024 ** 3 : 64 * 1024 ** 2, now = Date.now()) {
   const dir = path.dirname(current);
-  const home = os.homedir();
-  const paths = {
-    home, temp: os.tmpdir(), projects: path.resolve(process.env.OPENTV_PROJECTS_DIR?.trim() || path.join(home, 'OpenTVProjects')),
-  };
+  const location = resolveProjectsLocation(process.env);
+  if (!location.ok) return;
+  const paths = { home: os.homedir(), temp: os.tmpdir(), projects: location.dir, projectsConfigPath: location.configPath };
   if (!await directorySafe(dir, paths)) return;
   const files = [];
   for (const name of await readdir(dir)) {

@@ -14,8 +14,14 @@ import RiVolumeMuteLine from 'open-design-ui/icons/volume-mute-line';
 import RiVolumeUpLine from 'open-design-ui/icons/volume-up-line';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
-import type { EditorTimelineClip, EditorTimelineState } from '@shared/types';
+import { useTemplatePreview } from './useTemplatePreview';
+import { useI18n } from '@/store/useI18n';
+import { useAppStore } from '@/store/useAppStore';
+import { templateMediaMessage } from '@/i18n/template-media';
+import { templateMediaErrors } from '@shared/template-media-errors';
+import type { CanvasDocument, EditorTimelineClip, EditorTimelineState } from '@shared/types';
 import { api } from '@/api/client';
+import { createPreviewVolume } from './previewVolume';
 import {
   clampNum,
   computeActualContentEndSec,
@@ -30,6 +36,7 @@ import {
 export interface EditorPreviewMonitorProps {
   timeline: EditorTimelineState;
   projectId: string | null;
+  canvas?: CanvasDocument | null;
   playhead: StoreApi<number>;
   playing: boolean;
   muted: boolean;
@@ -88,10 +95,11 @@ function getTransitionLayerStyle(
 }
 
 export const EditorPreviewMonitor: React.FC<EditorPreviewMonitorProps> = ({
-  timeline,
+  timeline: original,
   projectId,
+  canvas,
   playhead,
-  playing,
+  playing: requestedPlaying,
   muted,
   isZh,
   onPlayingChange,
@@ -102,7 +110,13 @@ export const EditorPreviewMonitor: React.FC<EditorPreviewMonitorProps> = ({
   const activeVideoRef = useRef<HTMLVideoElement | null>(null);
   const outgoingVideoRef = useRef<HTMLVideoElement | null>(null);
   const audioRefsMap = useRef<Map<string, HTMLAudioElement>>(new Map());
+  const [previewVolume] = useState(createPreviewVolume);
   const playheadSec = useStore(playhead);
+  const t = useI18n();
+  const locale = useAppStore(s => s.locale);
+  const media = useTemplatePreview(original, projectId, canvas, playheadSec, requestedPlaying, muted);
+  const timeline = media.timeline;
+  const playing = requestedPlaying && !media.waiting;
   const playingRef = useRef(playing);
   const autoplayMutedRef = useRef(false);
   const onPlayingRef = useRef(onPlayingChange);
@@ -175,6 +189,11 @@ export const EditorPreviewMonitor: React.FC<EditorPreviewMonitorProps> = ({
   );
   const outgoingUrl = outgoingClip ? resolveMediaSrc(projectId, outgoingClip) : '';
 
+  useEffect(() => previewVolume.dispose, [previewVolume]);
+  useEffect(() => {
+    previewVolume.releaseDetached();
+  }, [previewVolume, activeClip, activeUrl, audioClips, projectId, media.waiting]);
+
   useEffect(() => {
     autoplayMutedRef.current = false;
   }, [activeUrl, muted]);
@@ -203,7 +222,7 @@ export const EditorPreviewMonitor: React.FC<EditorPreviewMonitorProps> = ({
       autoplayMutedRef.current ||
       Boolean(activeClip.muted) ||
       timeline.keepClipAudio === false;
-    el.volume = clampNum(activeClip.volume ?? 1, 0, 1);
+    previewVolume.apply(el, activeClip.volume, playing);
 
     if (playing) {
       if (
@@ -238,7 +257,7 @@ export const EditorPreviewMonitor: React.FC<EditorPreviewMonitorProps> = ({
       }
       seek();
     }
-  }, [activeClip, activeUrl, playheadSec, playing, muted, timeline.keepClipAudio]);
+  }, [activeClip, activeUrl, playheadSec, playing, muted, timeline.keepClipAudio, previewVolume, media.waiting]);
 
   // Sync outgoing transition video element
   useEffect(() => {
@@ -280,7 +299,7 @@ export const EditorPreviewMonitor: React.FC<EditorPreviewMonitorProps> = ({
       );
 
       el.muted = muted || Boolean(clip.muted);
-      el.volume = clampNum(clip.volume ?? 1, 0, 1);
+      previewVolume.apply(el, clip.volume, playing && isActive);
       el.playbackRate = speed;
 
       if (playing && isActive) {
@@ -305,7 +324,7 @@ export const EditorPreviewMonitor: React.FC<EditorPreviewMonitorProps> = ({
         }
       }
     }
-  }, [audioClips, playheadSec, playing, muted]);
+  }, [audioClips, playheadSec, playing, muted, previewVolume, projectId]);
 
   const toggleFullscreen = async () => {
     const target = stageShellRef.current;
@@ -372,7 +391,16 @@ export const EditorPreviewMonitor: React.FC<EditorPreviewMonitorProps> = ({
               </div>
             )}
 
-            {activeClip && activeUrl ? (
+            {media.waiting ? (
+              <div className="otv-ve-stage-empty" role="status">
+                {media.error ? (
+                  <>
+                    <span>{templateMediaMessage(media.error, locale) ?? templateMediaMessage(templateMediaErrors.download, locale)}</span>
+                    <Button type="button" variant="secondary" size="xs" onClick={media.retry}>{t.app.refresh}</Button>
+                  </>
+                ) : t.app.loading}
+              </div>
+            ) : activeClip && activeUrl ? (
               <div className="otv-ve-stage-layer" style={incomingTransStyle}>
                 {activeClip.kind === 'video' ? (
                   <video
@@ -464,7 +492,7 @@ export const EditorPreviewMonitor: React.FC<EditorPreviewMonitorProps> = ({
               </div>
             )}
 
-            {snapshot.subtitles.length > 0 && (
+            {!media.waiting && snapshot.subtitles.length > 0 && (
               <div className="otv-ve-subtitle-overlay" aria-live="polite" style={{
                 '--caption-white': subtitleInk.white,
                 '--caption-black': subtitleInk.black,
@@ -504,9 +532,10 @@ export const EditorPreviewMonitor: React.FC<EditorPreviewMonitorProps> = ({
           if (!src) return null;
           return (
             <audio
-              key={clip.id}
+              key={`${clip.id}:${src}`}
               src={src}
               preload="auto"
+              onLoadedMetadata={e => onResolveClipSourceDuration?.(clip.id, e.currentTarget.duration)}
               ref={(node) => {
                 if (node) audioRefsMap.current.set(clip.id, node);
                 else audioRefsMap.current.delete(clip.id);
@@ -547,18 +576,18 @@ export const EditorPreviewMonitor: React.FC<EditorPreviewMonitorProps> = ({
             variant="primary"
             size="xs"
             disabled={totalDuration <= 0}
-            aria-label={playing ? (isZh ? '暂停' : 'Pause') : (isZh ? '播放' : 'Play')}
+            aria-label={requestedPlaying ? (isZh ? '暂停' : 'Pause') : (isZh ? '播放' : 'Play')}
             title={isZh ? '播放 / 暂停 (Space)' : 'Play / Pause (Space)'}
-            icon={playing ? <RiPauseLine size={13} aria-hidden="true" /> : <RiPlayLine size={13} aria-hidden="true" />}
+            icon={requestedPlaying ? <RiPauseLine size={13} aria-hidden="true" /> : <RiPlayLine size={13} aria-hidden="true" />}
             onClick={() => {
               if (totalDuration <= 0) return;
-              if (!playing && playheadSec >= totalDuration - 0.05) {
+              if (!requestedPlaying && playheadSec >= totalDuration - 0.05) {
                 playhead.setState(0);
               }
-              onPlayingChange(!playing);
+              onPlayingChange(!requestedPlaying);
             }}
           >
-            <span>{playing ? (isZh ? '暂停' : 'Pause') : (isZh ? '播放' : 'Play')}</span>
+            <span>{requestedPlaying ? (isZh ? '暂停' : 'Pause') : (isZh ? '播放' : 'Play')}</span>
           </Button>
           <IconButton
             type="button"

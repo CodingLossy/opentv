@@ -1,3 +1,5 @@
+import type { TemplateInput } from '@shared/canvas-groups';
+import { normalizeProjectList, type ProjectListResponse } from '@shared/project-list';
 import type { CreateSessionInput, UpdateAgentSessionPatch } from '@shared/agent-session-utils';
 import type { Locale } from '../i18n/locale';
 import type { StitchOptions } from './stitch-options';
@@ -25,7 +27,6 @@ import type {
   AssetRef,
   AssetRecoveryStatus,
   CanvasDocument,
-  CanvasEdge,
   CanvasNode,
   ImportedBlockedNode,
   LocalAgentInfo,
@@ -88,7 +89,7 @@ export interface AgentTurnInput {
   explicitSettings?: AgentExplicitSettings;
 }
 
-type AgentTurnRequest = AgentTurnInput & { locale?: Locale; expectedRevision: string; expectedAccountScope?: string };
+type AgentTurnRequest = AgentTurnInput & { locale?: Locale; expectedRevision: string; expectedAccountScope?: string; requestId?: string };
 
 export interface AgentModel {
   id: string;
@@ -351,10 +352,8 @@ export const api = {
     return request<HealthResponse>('/health');
   },
 
-  async listProjects(onWarning?: (message: string) => void): Promise<ProjectMetadata[]> {
-    const data = await request<{ warnings?: string[] }>('/projects');
-    data.warnings?.forEach((message) => onWarning?.(message));
-    return unwrap<ProjectMetadata[]>(data, 'projects');
+  async listProjects() {
+    return normalizeProjectList(await request<ProjectListResponse>('/projects'));
   },
 
   async createProject(input: {
@@ -740,15 +739,7 @@ export const api = {
     return templates;
   },
 
-  async saveTemplate(input: {
-    name: string;
-    description?: string;
-    category?: WorkflowTemplate['category'];
-    aspectRatio?: AspectRatio;
-    tags?: string[];
-    nodes: CanvasNode[];
-    edges: CanvasEdge[];
-  }): Promise<WorkflowTemplate> {
+  async saveTemplate(input: TemplateInput): Promise<WorkflowTemplate> {
     const data = await request<unknown>('/templates', {
       method: 'POST',
       body: JSON.stringify(input),
@@ -1035,10 +1026,10 @@ export const api = {
   async createAgentSession(
     projectId: string,
     opts?: Omit<CreateSessionInput, 'id'>,
-    expectedAccountScope?: string,
+    expectedAccountScope?: string, signal?: AbortSignal,
   ): Promise<AgentSession> {
     const data = await request<unknown>(`/projects/${encodeURIComponent(projectId)}/agent/sessions`, {
-      method: 'POST',
+      method: 'POST', signal,
       headers: expectedAccountScope ? { 'X-OpenTV-Account-Scope': expectedAccountScope } : undefined,
       body: JSON.stringify(opts ?? {}),
     });
@@ -1077,12 +1068,12 @@ export const api = {
   async startAgentTurn(
     projectId: string,
     sessionId: string,
-    payload: AgentTurnRequest,
+    payload: AgentTurnRequest, signal?: AbortSignal,
   ): Promise<{ session: AgentSession; queued: boolean; steered?: boolean }> {
     return request(
       `/projects/${encodeURIComponent(projectId)}/agent/sessions/${encodeURIComponent(sessionId)}/turn`,
       {
-        method: 'POST',
+        method: 'POST', signal,
         headers: payload.expectedAccountScope ? { 'X-OpenTV-Account-Scope': payload.expectedAccountScope } : undefined,
         body: JSON.stringify(payload),
       },
@@ -1285,8 +1276,8 @@ export const api = {
   async connectLocalH3(input?: {
     baseUrl?: string; engine?: 'freevideo' | 'comfyui' | 'sglang' | 'tela' | 'h3c' | 'h3-ncnn';
     h3cBin?: string; h3cModelDir?: string; roughMode?: 0 | 1 | 2 | 3; apiKey?: string; verify?: boolean;
-  }): Promise<{ provider: ProviderConfig; report: LocalH3DoctorReport }> {
-    return request<{ provider: ProviderConfig; report: LocalH3DoctorReport }>(
+  }): Promise<{ provider: ProviderConfig; report: LocalH3DoctorReport; missingVideoNodes?: string[] }> {
+    return request<{ provider: ProviderConfig; report: LocalH3DoctorReport; missingVideoNodes?: string[] }>(
       '/local-h3/connect',
       {
         method: 'POST',

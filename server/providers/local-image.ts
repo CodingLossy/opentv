@@ -59,6 +59,7 @@ async function probeMetadata(response: Response) {
 
 export async function checkLocalImageEndpoint(
   engine: LocalVideoEngine, baseUrl: string, headers: Record<string, string>, edit: boolean, signal?: AbortSignal,
+  customGraph = false,
 ) {
   if (engine === 'h3c' || engine === 'h3-ncnn') throw new LocalImageError('endpoint_unsupported');
   const comfy = engine === 'comfyui' || engine === 'freevideo';
@@ -80,6 +81,8 @@ export async function checkLocalImageEndpoint(
   if (readiness?.ready === false || ['loading', 'starting', 'not_ready'].includes(String(readiness?.status))) {
     throw new LocalImageError('engine_not_ready');
   }
+  // A custom API graph can run on stock ComfyUI without the MiniMax node.
+  if (comfy && customGraph) return;
   const response = await probe(url, comfy ? 'GET' : 'OPTIONS');
   // Older servers may omit discovery or reject OPTIONS even when POST works.
   if (comfy) {

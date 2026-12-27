@@ -43,6 +43,65 @@ for (const [engine, generate] of [['comfyui', generateLocalVideo], ['freevideo',
   });
 }
 
+test('the overall deadline removes just the expired prompt from a legacy queue', async t => {
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  let deletion: unknown;
+  const calls = backend(t, (path, init) => {
+    if (path === '/prompt') return Response.json({ prompt_id: 'slow' });
+    if (path === '/history/slow') now += 15 * 60_000;
+    if (path === '/api/jobs/slow/cancel') return new Response(null, { status: 404 });
+    if (path === '/queue') deletion = JSON.parse(String(init.body));
+    return Response.json({});
+  });
+  await assert.rejects(generateLocalVideo(options), /Local generation timed out waiting for job slow/);
+  assert.deepEqual(calls, ['/prompt', '/history/slow', '/api/jobs/slow/cancel', '/queue']);
+  assert.deepEqual(deletion, { delete: ['slow'] });
+});
+
+function firstHistoryTimer(t: TestContext) {
+  const timer = new AbortController();
+  const timeout = AbortSignal.timeout;
+  t.mock.method(AbortSignal, 'timeout', (ms: number) => ms === 15_000 && !timer.signal.aborted ? timer.signal : timeout(ms));
+  return timer;
+}
+
+test('a terminal history timeout cancels the prompt and preserves the original error', async t => {
+  const timer = firstHistoryTimer(t);
+  const reason = new DOMException('history timed out', 'TimeoutError');
+  const calls = backend(t, (path, init) => {
+    if (path === '/prompt') return Response.json({ prompt_id: 'image' });
+    if (path === '/history/image') {
+      timer.abort(reason);
+      init.signal?.throwIfAborted();
+    }
+    throw new Error('cleanup unavailable');
+  });
+  await assert.rejects(generateLocalImage({ ...options, notes: 'engine=freevideo' }), error => error === reason);
+  assert.deepEqual(calls, ['/prompt', '/history/image', '/api/jobs/image/cancel']);
+});
+
+test('a timed-out history body can still be retried to completion', async t => {
+  const timer = firstHistoryTimer(t);
+  const calls = backend(t, (path, init) => {
+    if (path === '/prompt') return Response.json({ prompt_id: 'retry' });
+    if (path === '/history/retry' && !timer.signal.aborted) {
+      return new Response(new ReadableStream({
+        pull(stream) {
+          timer.abort(new DOMException('body timed out', 'TimeoutError'));
+          stream.error(init.signal?.reason);
+        },
+      }));
+    }
+    if (path === '/history/retry') return Response.json({ retry: {
+      status: { completed: true }, outputs: { 1: { videos: [{ filename: 'clip.mp4' }] } },
+    } });
+    return new Response(new Uint8Array(VALID_MP4_BUFFER));
+  });
+  await generateLocalVideo(options);
+  assert.deepEqual(calls.map(path => path.split('?')[0]), ['/prompt', '/history/retry', '/history/retry', '/view']);
+});
+
 test('aborting a history body read stops progress before the next poll', async t => {
   const controller = new AbortController();
   const progress: string[] = [];

@@ -24,7 +24,7 @@
 
 <div align="center">
 
-[English](README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · **Bahasa Indonesia** · [ภาษาไทย](README.th.md) · [Türkçe](README.tr.md) · [Español](README.es.md)
+[English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · **Bahasa Indonesia** · [ภาษาไทย](README.th.md) · [Türkçe](README.tr.md) · [Español](README.es.md) · [Deutsch](README.de.md) · [Português (Brasil)](README.pt-BR.md)
 
 </div>
 
@@ -32,7 +32,7 @@
 
 ✨ OpenTV adalah **alternatif open-source dan local-first untuk Higgsfield & LibTV** — sekaligus **alat open-source terbaik untuk membuat dan menonton drama pendek serta motion comic populer** untuk **ReelShort, DramaBox, PineDrama, dan Hongguo** dengan **💸 biaya produksi hanya 1/10-nya**.
 
-- 🤖 **BYOA Native — Sutradarai Drama Pendek Lengkap dengan Agen Coding Anda.** Jalankan bedah naskah, DAG kanvas tak terbatas, keyframe, video, lip-sync, dan mastering FFmpeg langsung dari **GPT-6.3 Astra** (analisis frame / 3D / subtitel), **Codex**, **Claude Code**, **DeepSeek (DSH)**, **Antigravity**, atau **WorkBuddy** melalui **49 Headless MCP tools**.
+- 🤖 **BYOA Native — Sutradarai Drama Pendek Lengkap dengan Agen Coding Anda.** Jalankan bedah naskah, DAG kanvas tak terbatas, keyframe, video, lip-sync, dan mastering FFmpeg langsung dari **GPT-6.3 Astra** (analisis frame / 3D / subtitel), **Codex**, **Claude Code**, **DeepSeek (DSH)**, **Antigravity**, atau **WorkBuddy** melalui **50 Headless MCP tools**.
 - 🎬 **210+ Alur Kerja Drama Pendek Sekali Klik yang Siap Di-Remix.** Mulai dari 210+ templat bawaan untuk drama pendek, motion comic, iklan lip-sync, dan pengujian A/B — ganti pemeran, gaya visual, suara, dan bahasa dalam hitungan menit.
 - 🌍 **Buat Satu Drama Pendek, Monetisasi Secara Global:** 🎨 Buat → 🗣️ Lokalisasi → 💰 Distribusikan. Produksi dengan biaya 1/10 menggunakan **MiniMax H3**, **HappyWan**, **MAGI-2**, dan **Nano Banana 3**, lalu ubah satu storyboard utama menjadi sulih suara EN/JA/KO/ES, lip-sync, dan SRT — monetisasi secara bersamaan di **ReelShort, DramaBox, PineDrama, BUMP, Vigloo, Hongguo, TikTok & Instagram Reels**.
 - 💻 **Local-First & Konkurensi Tanpa Batas.** Folder lokal standar + aplikasi desktop Electron native. Jalankan **100% tanpa perlu login dengan BYOK** (`631+` model), atau login dengan **[OpenDesign Go](https://go.open-design.ai/?utm_source=github&utm_medium=referral&utm_campaign=opentv&utm_content=readme_id)** untuk akses terpadu ke LLM terdepan dan model multimodal.
@@ -107,15 +107,17 @@ Untuk menjalankan dari kode sumber, instal **Node.js `>= 22.19.0`** dan **FFmpeg
 ```sh
 git clone https://github.com/nexu-io/opentv.git
 cd opentv && npm install && npm run build
-cd desktop && npm install && npm run dev
+npm --prefix desktop install && npm --prefix desktop run dev
 ```
 
-### 2. Hubungkan 22 Agen Coding Lokal dalam Satu Perintah (BYOA)
+### 2. Hubungkan Agen Coding Lokal (BYOA)
 
-Mengonfigurasi host Anda, menginstal Skills bawaan, dan memverifikasi handshake MCP (lihat [`install.md`](install.md) atau `/mcp-hub` di dalam Studio):
+Jalankan kedua perintah dari direktori utama repositori (folder yang berisi `desktop/`). Jika aplikasi desktop masih berjalan, buka terminal kedua di direktori tersebut. Untuk agen lain, ganti `codex` dengan satu nama host seperti `claude`, `agy`, `cursor`, `opencode`, `workbuddy`, atau `dsh`.
+
+Perintah ini memasang Skills bawaan dan menguji server MCP lokal. Jika muncul `agentRegistration`, pilih konfigurasi klien Anda di `/mcp-hub` di Studio atau isi parameter transportasi sesuai petunjuk di [`install.md`](install.md). Muat ulang MCP di klien, lalu jalankan `opentv_list_projects` di sana untuk memeriksa koneksi.
 
 ```sh
-npm run setup -- --host codex   # juga: claude | agy | cursor | opencode | workbuddy | deepseek
+npm run setup -- --host codex
 npm run mcp:check
 ```
 
@@ -218,7 +220,7 @@ OpenTV menyediakan **210+ templat video siap di-remix** (drama pendek, motion co
 
 | Dimensi | Studio SaaS Tertutup | OpenTV |
 | --- | --- | --- |
-| **Arsitektur Agen** | Asisten bawaan tertutup | **BYOA Native + 49 Headless MCP Tools** (GPT-6.3 Astra / Codex / Claude Code / DeepSeek DSH) |
+| **Arsitektur Agen** | Asisten bawaan tertutup | **BYOA Native + 50 Headless MCP Tools** (GPT-6.3 Astra / Codex / Claude Code / DeepSeek DSH) |
 | **Konkurensi** | Antrean cloud tugas tunggal (`HTTP 429`) | **Penjadwalan lokal tanpa batas** + BYOK multi-penyedia + SHA-256 optimistic locking |
 | **Model & Biaya** | Kredit proprietary (`~$15–$50+`/ep) | **BYOK Terbuka** (631+ model) + **OpenDesign Go** sesuai harga dasar (**`~$1.50–$3.50`/ep**) |
 | **Sinkronisasi Satu Paket** | Tagihan agen & video terpisah | **Sinkronisasi `cc-switch` desktop**: satu paket untuk agen coding & video multimodal |
@@ -328,7 +330,7 @@ Susun naskah dan storyboard sekali saja — gunakan OpenTV untuk menghasilkan su
 | Area | Tersedia Hari Ini | Roadmap (Sedang Dikerjakan) |
 | --- | --- | --- |
 | **100+ Templat Viral** | 4 templat bawaan + Simpan Kanvas Apa Pun + `.opentv.zip` | **TOP 100 Templat Drama Pendek, Komik Multi-Episode & Iklan** (ReelShort / DramaBox / Hongguo) |
-| **Sinkronisasi Agen Satu Paket** | Login OpenDesign Go + `npm run setup` + 49 MCP tools | **Sinkronisasi LLM `cc-switch` Desktop** ke Codex / Claude / Antigravity / Hermes / OpenCode + **DSH / WorkBuddy / ChatGPT** |
+| **Sinkronisasi Agen Satu Paket** | Login OpenDesign Go + `npm run setup` + 50 MCP tools | **Sinkronisasi LLM `cc-switch` Desktop** ke Codex / Claude / Antigravity / Hermes / OpenCode + **DSH / WorkBuddy / ChatGPT** |
 | **VLM & 3D Blockout Previz** | Node LLM khusus `text`, `script`, dan `director` | **Analisis frame & subtitel otomatis GPT-6.3 Astra** + rendering blockout **Computer Use Blender / 3D berbasis Rust murni (`Sculta`)** untuk memangkas biaya 10× lebih lanjut |
 | **Runtime GPU Lokal `$0/s`** | Gateway mode ganda (OpenDesign Go + BYOK) + aplikasi Electron | **MiniMax H3 / ComfyUI lokal desktop sekali klik** untuk generasi lokal `$0/s` tanpa batas |
 | **Plugin & Skill Marketplace** | 3 Skills bawaan + MCP Resources | **Plugin Feishu / Notion / Web-Novel** (ambil naskah langsung ke kanvas) + **Skill Marketplace** |
@@ -336,13 +338,13 @@ Susun naskah dan storyboard sekali saja — gunakan OpenTV untuk menghasilkan su
 
 <a id="technical-guide"></a>
 
-## 🛠️ Konfigurasi Headless & 49 MCP Tools
+## 🛠️ Konfigurasi Headless & 50 MCP Tools
 
 <a id="agent-setup"></a> <a id="choose-agent"></a>
 
 ### Hubungkan Agen Lokal Anda (Tanpa QR · `/mcp-hub` Khusus)
 
-Tersedia kontrol headless penuh melalui Stdio terkelola (`~/.opentv/run-mcp.mjs`) atau Streamable HTTP (`http://127.0.0.1:41730/mcp`): tanpa OAuth QR, impor aset lokal langsung, eksekusi lokal tanpa batas, SHA-256 optimistic locking, dan batas waktu render 1200 detik. Jalankan `npm run setup -- --host <agent>` atau buka `/mcp-hub`:
+Tersedia kontrol headless penuh melalui Stdio terkelola (`~/.opentv/run-mcp.mjs`) atau Streamable HTTP (`http://127.0.0.1:41730/mcp`): tanpa OAuth QR, impor aset lokal langsung, eksekusi lokal tanpa batas, SHA-256 optimistic locking, dan batas waktu render 1200 detik. Jalankan `npm run setup -- --host codex` atau buka `/mcp-hub`:
 
 <p>
   <a href="#codex-setup"><img src="docs/assets/readme/agents/codex-badge.svg" width="138" height="32" alt="Codex CLI" /></a>&nbsp;&nbsp;
@@ -380,7 +382,9 @@ Tersedia kontrol headless penuh melalui Stdio terkelola (`~/.opentv/run-mcp.mjs`
 - <a id="codex-setup"></a>**Codex CLI**: `npm run setup -- --host codex` (atau `http://127.0.0.1:41730/mcp` + `tool_timeout_sec = 1200`)
 - <a id="claude-setup"></a>**Claude Code**: `npm run setup -- --host claude`, lalu `/mcp`
 - <a id="antigravity-setup"></a>**Antigravity**: `npm run setup -- --host agy`
-- <a id="deepseek-setup"></a>**DeepSeek (DSH) / WorkBuddy / ChatGPT**: `npm run setup -- --host deepseek|workbuddy|chatgpt` atau salin dari `/mcp-hub`
+- <a id="deepseek-setup"></a>**DeepSeek (DSH)** — `npm run setup -- --host dsh` atau salin dari `/mcp-hub`
+- **WorkBuddy** — `npm run setup -- --host workbuddy`
+- **[ChatGPT ↗](https://developers.openai.com/plugins/deploy/connect-chatgpt)**
 
 <a id="manual-mcp"></a>
 
@@ -388,14 +392,14 @@ Tersedia kontrol headless penuh melalui Stdio terkelola (`~/.opentv/run-mcp.mjs`
 {
   "mcpServers": {
     "opentv": {
-      "command": "node",
-      "args": ["--experimental-strip-types", "/absolute/path/to/opentv/mcp/index.ts"]
+      "command": "/absolute/path/to/node",
+      "args": ["/absolute/path/to/.opentv/run-mcp.mjs"]
     }
   }
 }
 ```
 
-### 49 Headless MCP Tools
+### 50 Headless MCP Tools
 
 - **Perubahan API Alur Kerja (Workflow API).** Untuk `opentv_run_workflow` dan `POST /api/projects/:id/canvases/:cid/run`, kirimkan `nodeIds` unik yang tidak kosong, atau `all: true` secara eksplisit. Cakupan yang tidak disertakan, ambigu, atau kosong akan ditolak. Jika status hasil eksekusi agen tidak diketahui, periksa tugas dan penyedia terlebih dahulu sebelum membuat ulang secara manual di Studio.
 - Di Studio, pilih node untuk menetapkan subjek. Tentukan cakupan eksekusi dan sumber media secara eksplisit untuk membatasi putaran eksekusi. Untuk hasil parsial dalam sesi Studio, gunakan alat yang disebutkan oleh `readMore.tool` bersama call ID dan offset yang dikembalikan. Klien MCP mandiri dapat mengunci (pin) sumber media menggunakan `requiredProviderId` pada pemanggilan eksekusi.
@@ -408,7 +412,7 @@ Tersedia kontrol headless penuh melalui Stdio terkelola (`~/.opentv/run-mcp.mjs`
 | **Proyek & Diagnostik (7)** | `opentv_doctor`, `opentv_list_projects`, `opentv_create_project`, `opentv_open_project`, `opentv_open_preview`, `opentv_list_canvases`, `opentv_create_canvas` | Diagnostik FFmpeg/penyedia, proyek, pratinjau & tab kanvas |
 | **Graf Kanvas (8)** | `opentv_get_canvas`, `opentv_get_node`, `opentv_add_node`, `opentv_update_node`, `opentv_delete_node`, `opentv_connect_nodes`, `opentv_disconnect_nodes`, `opentv_batch_build_workflow` | CRUD node, pergantian take, penyusunan batch DAG atomik & penguncian |
 | **Aset & QA (4)** | `opentv_list_assets`, `opentv_import_asset`, `opentv_extract_entities`, `opentv_inspect_media` | Impor berkas langsung, ekstraksi entitas/suara & QA FFprobe |
-| **Eksekusi & Model (6)** | `opentv_run_node`, `opentv_run_workflow`, `opentv_get_job`, `opentv_list_jobs`, `opentv_cancel_job`, `opentv_list_models` | Eksekusi single-shot/DAG, tugas asinkron & 631+ model |
+| **Eksekusi & Model (7)** | `opentv_validate_canvas`, `opentv_run_node`, `opentv_run_workflow`, `opentv_get_job`, `opentv_list_jobs`, `opentv_cancel_job`, `opentv_list_models` | Validasi prapenerbangan, eksekusi single-shot/DAG, tugas asinkron & 631+ model |
 | **Blocking 3D & Local H3 (4)** | `opentv_build_3d_sculta`, `opentv_render_3d_views`, `opentv_stage_update`, `opentv_local_h3_status` | Set `.glb` Rust Sculta, tampilan multi-sudut, kamera `stage3d` & pemeriksaan GPU H3 lokal |
 | **Mastering & Templat (4)** | `opentv_stitch_video`, `opentv_export_project`, `opentv_list_templates`, `opentv_instantiate_template` | Penggabungan FFmpeg + mux SRT, `.opentv.zip` & templat |
 

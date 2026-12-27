@@ -50,7 +50,8 @@ async function checkLocale({ app, page }, zh) {
   expect(await dialogs.jsonValue()).toMatchObject([
     { title: zh ? `连接本地 ${BRAND.displayName} 文件夹` : `Connect Local ${BRAND.displayName} Folder`,
       buttonLabel: zh ? '选择文件夹' : 'Select Folder' },
-    { buttons: zh ? ['留下', '放弃并离开'] : ['Stay', 'Discard and leave'], defaultId: 0, cancelId: 0 },
+    { buttons: zh ? ['留下', '不保存并离开'] : ['Stay', 'Leave without saving'], defaultId: 0, cancelId: 0,
+      detail: expect.stringContaining(zh ? '无法恢复' : 'cannot be recovered') },
   ]);
   await dialogs.dispose();
   expect(await page.evaluate(() => { window.flushCanvasSaves = async () => true; return window.stayed; })).toBe(true);

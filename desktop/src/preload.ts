@@ -35,6 +35,7 @@ export interface OpenTVDesktopBridge {
   readonly startupLocale?: string;
   readonly resumeLocale: boolean;
   pageZoom: () => number;
+  library: { manage: import('../../shared/library-contract.ts').LibraryAction };
   storage: StorageAction;
   saveMedia: (source: string, title: string) => Promise<string | null | false>;
   selectFolder: () => Promise<string | null>;
@@ -47,7 +48,7 @@ export interface OpenTVDesktopBridge {
   subscribeUpdateStatus: (callback: (status: UpdateStatus) => void) => () => void;
   subscribeUpdateChecking: (callback: (checking: boolean) => void) => () => void;
   subscribeUpdateReady: (callback: (state: UpdateReadyState | null) => void) => () => void;
-  updateReadyAction: (action: 'shown' | 'later' | 'restart', version: string, source?: UpdateBannerSource) => Promise<void>;
+  updateReadyAction: (action: 'shown' | 'later' | 'skip' | 'restart', version: string, source?: UpdateBannerSource) => Promise<void>;
   switchApiEnvironment?: (environment: 'prod' | 'test') => Promise<void>;
   setLocale: (locale: UiLocale) => Promise<void>;
   setTheme: (theme: 'light' | 'dark', themeSource?: 'light' | 'dark' | 'system') => Promise<void>;
@@ -120,6 +121,7 @@ const bridge: OpenTVDesktopBridge = {
   resumeLocale: process.argv.includes('--opentv-resume-locale'),
   startupLocale: process.argv.find(arg => arg.startsWith('--opentv-startup-locale='))?.split('=')[1],
   pageZoom: () => webFrame.getZoomFactor(),
+  library: { manage: command => ipcRenderer.invoke('opentv:storage', 'library@1', command) },
   storage: (command, group) => ipcRenderer.invoke('opentv:storage', command, group),
   saveMedia: (source, title) => ipcRenderer.invoke('opentv:save-media', source, title),
   selectFolder: () => ipcRenderer.invoke('opentv:select-folder'),
