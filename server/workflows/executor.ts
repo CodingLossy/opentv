@@ -12,7 +12,7 @@ import { imageAspectRatio } from '../../shared/image-ratios.ts';
 import { imageOrigin, plannedInputPaths, resolveEditInputs, type ImageEditInputs } from './image-inputs.ts';
 import { toAssetRef } from '../projects/asset-paths.ts';
 import { GenerationTrace, generationStep } from '../generation-tracking.ts';
-import { markAssetAccessFailure } from '../media/asset-access.ts';
+import { markAssetAccessFailure, mediaInputError } from '../media/asset-access.ts';
 import { localizeTemplateInputs } from './template-inputs.ts';
 import { isOpenDesignVideoTake } from '../../shared/video-take.ts';
 import { BRAND } from '../../shared/brand.ts';
@@ -1101,20 +1101,19 @@ export class WorkflowExecutor {
       promptSnippets.push(materialById.get(lock.paletteId)!.promptSnippet);
     }
 
-    const entitiesById = new Map(
-      (project.entities ?? []).map((e) => [e.id, e]),
-    );
+    const entitiesById = new Map((project.entities ?? []).map(e => [e.id, e]));
     const canvasNodesById = new Map(canvas.nodes.map((n) => [n.id, n]));
 
     const framesOnly = node.type === 'video' && resolveCanvasVideoMode(canvas, node, true) === 'first-last-frame';
     for (const charId of lock.characterIds ?? []) {
       const entity = entitiesById.get(charId);
       if (entity) {
-        if (entity.visualPrompt?.trim()) {
-          promptSnippets.push(`${entity.name}: ${entity.visualPrompt.trim()}`);
-        }
+        if (entity.visualPrompt?.trim()) promptSnippets.push(`${entity.name}: ${entity.visualPrompt.trim()}`);
         if (framesOnly) continue;
-        await pushAssetPath(entity.refAssetPath, entity.name);
+        if (entity.refAssetPath != null && typeof entity.refAssetPath !== 'string') {
+          throw mediaInputError([{ kind: 'image', name: entity.name, relativePath: '', reason: 'unreadable' }], 'zh-CN');
+        }
+        await pushAssetPath(entity.refAssetPath?.trim(), entity.name);
         if (entity.refNodeId) {
           const refNode = canvasNodesById.get(entity.refNodeId);
           if (refNode?.type === 'image' && plannedUpstreamNodeIds?.has(refNode.id)) {

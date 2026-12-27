@@ -31,7 +31,7 @@ export interface ConsumedMediaRef {
 }
 
 export function isLocalRelativeMediaPath(relativePath?: string): boolean {
-  const trimmed = relativePath?.trim() ?? '';
+  const trimmed = typeof relativePath === 'string' ? relativePath.trim() : '';
   if (!trimmed) return false;
   if (/^(?:https?:|data:|blob:)/i.test(trimmed)) return false;
   if (trimmed.startsWith('__planned_')) return false;

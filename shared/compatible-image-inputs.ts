@@ -35,7 +35,8 @@ export function compatibleImageCount(
   if (lock?.locked && entities && (node.type === 'video' || (mode !== 'upscale' && (sources.size || mode === 'text-to-image')))) {
     for (const id of lock.characterIds ?? []) {
       const entity = entities.find(item => item.id === id);
-      if (entity?.refAssetPath) sources.add(JSON.stringify([undefined, entity.refAssetPath]));
+      const path = typeof entity?.refAssetPath === 'string' ? entity.refAssetPath.trim() : undefined;
+      if (path) sources.add(JSON.stringify([undefined, path]));
       if (!entity?.refNodeId) continue;
       const refNode = canvas.nodes.find(item => item.id === entity.refNodeId);
       if (refNode?.type === 'image') addSource(refNode, refNode.data.outputAssets ?? []);
