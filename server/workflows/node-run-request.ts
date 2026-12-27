@@ -1,5 +1,5 @@
 import type { Context, Hono } from 'hono';
-import type { ProviderService } from '../providers/store.ts';
+import { createWorkflowProviderAdapter, type ProviderService } from '../providers/store.ts';
 import type { ProjectStore } from '../projects/store.ts';
 import type { MediaChoice } from '../../shared/media-retry.ts';
 import { NodeValidationError } from '../../shared/node-validation.ts';
@@ -10,7 +10,7 @@ export function registerMediaRetry(api: Hono, store: ProjectStore, providers: Pr
     const { mediaRetry, mediaOwner } = await import('./media-batches.ts');
     const { id, cid, nid } = c.req.param();
     const result = await mediaRetry(store, id, cid, nid,
-      async () => mediaOwner(await providers.getOpenDesignScopeOptions()), source => canReadProject(c, source));
+      async () => mediaOwner(await providers.getOpenDesignScopeOptions()), source => canReadProject(c, source), false, createWorkflowProviderAdapter(providers));
     return c.json({ retry: result?.view ?? null }, 200, { 'Cache-Control': 'no-store' });
   });
 }

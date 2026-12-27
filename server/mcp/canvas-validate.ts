@@ -1,5 +1,9 @@
+import { compatibleVideoModel, imageModelMatches } from '../../shared/media-model.ts';
 import * as z from 'zod';
 import { workflowLevels, withReferenceDependencies } from '../../shared/canvas-inputs.ts';
+import { ignoresLockedImages, unresolvedLockRoutes, withDefaultImageModel } from '../../shared/consistency-images.ts';
+import { imageReferenceCounter } from '../../shared/compatible-image-inputs.ts';
+import { singleImageVideoProvider } from '../../shared/local-video-engine.ts';
 import { isTemplateMedia, mediaHealthKey } from '../../shared/media-refs.ts';
 import { isModelAvailable, matchOpenDesignModel } from '../../shared/model-capabilities.ts';
 import { resolveModelAlias } from '../../shared/model-presets.ts';
@@ -10,6 +14,8 @@ import {
   collectConsumedNodeMediaRefs,
   formatWorkflowValidationIssue,
   isWorkflowSource,
+  normalizeImageMode,
+  validationMessage,
   workflowInputIssues,
   type ConsumedMediaRef,
   type MediaHealthMap,
@@ -22,6 +28,7 @@ import type {
   ModelDescriptor,
   ModelModality,
   NodeType,
+  ProviderConfig,
   StoryEntity,
 } from '../../shared/types.ts';
 import { parseWorkflowScope } from '../../shared/workflow-scope.ts';
@@ -109,6 +116,7 @@ export interface ValidateCanvasOptions {
   nodeIds?: readonly string[];
   locale?: NodeValidationLocale;
   models?: readonly ModelDescriptor[];
+  providers?: readonly ProviderConfig[];
   catalogWarnings?: readonly ModelCatalogWarning[];
   mediaHealth?: MediaHealthMap;
   checkModels?: boolean;
@@ -173,27 +181,29 @@ function findCycleNodeIds(canvas: CanvasDocument, nodes: readonly CanvasNode[]):
   return nodes.filter((node) => inCycle.has(node.id)).map((node) => node.id);
 }
 
-function matchCatalogModel(
+function matchCatalogModels(
   models: readonly ModelDescriptor[],
   rawModelId: string,
   modality: ModelModality,
   providerId?: string,
-): ModelDescriptor | undefined {
+): ModelDescriptor[] {
+  if (modality === 'image') return imageModelMatches(models, rawModelId, providerId);
   const trimmed = rawModelId.trim();
-  if (!trimmed) return undefined;
+  if (!trimmed) return [];
   const resolved = resolveModelAlias(trimmed);
   const byModality = models.filter(
     (entry) => entry.modality === modality && (!providerId || entry.providerId === providerId),
   );
-  const direct = byModality.find(
+  const direct = byModality.filter(
     (entry) =>
       entry.id === trimmed ||
       entry.id === resolved ||
       entry.aliases?.includes(trimmed) ||
       entry.aliases?.includes(resolved),
   );
-  if (direct) return direct;
-  return matchOpenDesignModel(trimmed, resolved, modality, byModality);
+  if (direct.length > 0) return direct;
+  const od = matchOpenDesignModel(trimmed, resolved, modality, byModality);
+  return od ? [od] : [];
 }
 
 export function collectWorkflowConsumedMediaRefs(
@@ -202,13 +212,16 @@ export function collectWorkflowConsumedMediaRefs(
     nodeIds?: readonly string[];
     entities?: readonly StoryEntity[];
     models?: readonly ModelDescriptor[];
+    providers?: readonly ProviderConfig[];
+    catalogWarnings?: readonly ModelCatalogWarning[];
   } = {},
 ): ConsumedMediaRef[] {
   const targetSet = options.nodeIds !== undefined ? new Set(options.nodeIds) : undefined;
   const executableNodes = canvas.nodes.filter(
     (node) => (!targetSet || targetSet.has(node.id)) && !isWorkflowSource(canvas, node),
   );
-  const levels = workflowLevels(withReferenceDependencies(canvas, options.entities), executableNodes);
+  const unresolved = unresolvedLockRoutes(canvas, options.catalogWarnings);
+  const levels = workflowLevels(withReferenceDependencies(canvas, options.entities, options.models, options.providers, unresolved), executableNodes);
   if (!levels) return [];
 
   const templateImageKeys = new Set<string>();
@@ -227,7 +240,8 @@ export function collectWorkflowConsumedMediaRefs(
       for (const ref of collectConsumedNodeMediaRefs(canvas, node, {
         plannedUpstreamNodeIds: planned,
         entities: options.entities,
-        catalog: options.models,
+        model: node.type === 'video' && !unresolved?.has(node.id) ? compatibleVideoModel(options.models, node.data.model, node.data.providerId) : undefined,
+        catalog: unresolved?.has(node.id) ? [] : options.models, providers: unresolved?.has(node.id) ? undefined : options.providers,
       })) {
         if (templateImageKeys.has(mediaHealthKey(ref.kind, ref.relativePath))) continue;
         refs.push(ref);
@@ -249,7 +263,7 @@ function isCatalogFailureWarning(warning: ModelCatalogWarning): boolean {
 export async function validateCanvasWorkflow(
   options: ValidateCanvasOptions,
 ): Promise<CanvasValidationReport> {
-  const { canvas, entities, nodeIds, models, catalogWarnings, mediaHealth } = options;
+  const { canvas, entities, nodeIds, models, providers, catalogWarnings, mediaHealth } = options;
   const locale: NodeValidationLocale = options.locale ?? 'en-US';
   const issues: CanvasValidationItem[] = [];
   const warnings: CanvasValidationItem[] = [];
@@ -299,7 +313,8 @@ export async function validateCanvasWorkflow(
   const sourceNodes = scopedNodes.filter((node) => isWorkflowSource(canvas, node));
   const executableNodes = scopedNodes.filter((node) => !isWorkflowSource(canvas, node));
 
-  const scheduledCanvas = withReferenceDependencies(canvas, entities);
+  const unresolved = unresolvedLockRoutes(canvas, catalogWarnings);
+  const scheduledCanvas = withReferenceDependencies(canvas, entities, models, providers, unresolved);
   const levels = workflowLevels(scheduledCanvas, executableNodes);
   let executionLevels: string[][] = [];
 
@@ -313,7 +328,7 @@ export async function validateCanvasWorkflow(
     });
   } else {
     executionLevels = levels.map((level) => level.map((node) => node.id));
-    for (const entry of workflowInputIssues(canvas, nodeIds, locale, entities, models, mediaHealth)) {
+    for (const entry of workflowInputIssues(canvas, nodeIds, locale, entities, models, mediaHealth, undefined, providers, unresolved)) {
       const formatted = formatWorkflowValidationIssue(
         entry.issue,
         entry.node,
@@ -350,11 +365,30 @@ export async function validateCanvasWorkflow(
   }
 
   if (options.checkModels !== false && models) {
+    const providerById = new Map((providers ?? []).map((p) => [p.id, p]));
+    let countReferences: ReturnType<typeof imageReferenceCounter> | undefined;
+    let countIgnored: ReturnType<typeof imageReferenceCounter> | undefined;
+    const countLockedConsistencyRefs = (node: CanvasNode, ignoresImages = false) => {
+      // Ignored sheets can run alongside the shot, so count the entire selected scope.
+      if (ignoresImages || !levels) {
+        countIgnored ??= imageReferenceCounter(canvas, new Set(executableNodes.map(n => n.id)), entities);
+        return countIgnored(node);
+      }
+      if (!countReferences) {
+        const levelByNode = new Map<string, number>();
+        levels.forEach((level, i) => level.forEach(n => levelByNode.set(n.id, i)));
+        countReferences = imageReferenceCounter(canvas, (source, target) =>
+          (levelByNode.get(source) ?? Infinity) < (levelByNode.get(target) ?? -1), entities);
+      }
+      return countReferences(node);
+    };
+
     for (const node of executableNodes) {
-      const boundModel = node.data.model?.trim();
+      const boundModel = (canvas.consistencyLock?.locked ? withDefaultImageModel(node, providers) : node).data.model?.trim();
       const modality = modalityForNodeType(node.type);
       if (!boundModel || !modality) continue;
-      const matched = matchCatalogModel(models, boundModel, modality, node.data.providerId);
+      const matches = matchCatalogModels(models, boundModel, modality, node.data.providerId);
+      const matched = matches.find((entry) => isModelAvailable(entry)) ?? matches[0];
       if (!matched) {
         const providerFailed = node.data.providerId
           ? failedCatalogProviders.has(node.data.providerId)
@@ -379,6 +413,51 @@ export async function validateCanvasWorkflow(
           modelId: matched.id,
           message: `Node "${node.data.label?.trim() || node.id}" binds model "${matched.id}", which is currently unavailable in local provider configuration.`,
         });
+      } else if (!unresolved?.has(node.id) && matches.length === 1 && node.type === 'image' && canvas.consistencyLock?.locked && entities?.length && normalizeImageMode(node.data.mode, matched.id) !== 'upscale') {
+        const effectiveNode = { ...node, data: { ...node.data, model: matched.id, providerId: matched.providerId } };
+        const ignoresImages = ignoresLockedImages(effectiveNode, models, providers);
+        const { lockedCount, totalUniqueImages } = countLockedConsistencyRefs(effectiveNode, ignoresImages);
+        if (lockedCount > 0) {
+          const provider = providerById.get(matched.providerId);
+          const providerKind = provider?.kind ?? matched.providerKind;
+          if (ignoresImages) {
+            warnings.push({
+              severity: 'warning',
+              code: 'consistency_images_ignored_by_model',
+              nodeId: node.id,
+              nodeType: node.type,
+              modelId: matched.id,
+              providerId: matched.providerId,
+              message: `Node "${node.data.label?.trim() || node.id}" binds "${matched.id}", which does not accept image references; ${lockedCount} locked consistency reference image(s) will be ignored.`,
+            });
+          } else if ((providerKind === 'fal' || providerKind === 'wavespeed') && totalUniqueImages > 1) {
+            warnings.push({
+              severity: 'warning',
+              code: 'consistency_images_truncated_by_provider',
+              nodeId: node.id,
+              nodeType: node.type,
+              modelId: matched.id,
+              providerId: matched.providerId,
+              message: `Node "${node.data.label?.trim() || node.id}" uses single-image provider "${providerKind}", so only the first of ${totalUniqueImages} reference image(s) will be sent and locked consistency references may be truncated.`,
+            });
+          }
+        }
+      } else if (!unresolved?.has(node.id) && matches.length === 1 && node.type === 'video') {
+        const effectiveNode = { ...node, data: { ...node.data, model: matched.id } };
+        const videoMode = resolveCanvasVideoMode(canvas, effectiveNode, false, matched, false, models);
+        if (videoMode === 'reference-to-video' && !issues.some(i => i.nodeId === node.id &&
+            (i.code.startsWith('media_input_') || i.code === 'video_ref_single_image'))) {
+          const provider = providerById.get(matched.providerId);
+          if (singleImageVideoProvider(provider?.kind ?? matched.providerKind, provider) &&
+              countLockedConsistencyRefs(effectiveNode).totalUniqueImages > 1) {
+            issues.push({
+              severity: 'error', code: 'video_ref_single_image',
+              nodeId: node.id, nodeType: node.type, mode: videoMode,
+              modelId: matched.id, providerId: matched.providerId,
+              message: validationMessage('video_ref_single_image', locale),
+            });
+          }
+        }
       }
     }
   }
@@ -434,6 +513,9 @@ export function createValidateCanvasMcpTools(): McpToolDefinition[] {
         const { models, warnings: catalogWarnings } = await deps.providers.listModelsWithWarnings({
           signal: deps.signal,
         });
+        const providers = (args.checkModels !== false || canvas.consistencyLock?.locked) && deps.providers.listProviders
+          ? await deps.providers.listProviders()
+          : undefined;
         // Resolve unpinned and AtlasCloud frame routes on this validation snapshot only.
         for (const node of canvas.nodes) {
           const { providerId, model, mode } = node.data;
@@ -456,7 +538,7 @@ export function createValidateCanvasMcpTools(): McpToolDefinition[] {
         const consumedRefs = collectWorkflowConsumedMediaRefs(canvas, {
           nodeIds,
           entities: project.entities,
-          models,
+          models, providers, catalogWarnings,
         });
         const mediaHealth = consumedRefs.length
           ? await inspectCanvasMediaHealth(deps.projectStore, project, canvas, {
@@ -471,6 +553,7 @@ export function createValidateCanvasMcpTools(): McpToolDefinition[] {
           nodeIds,
           locale: resolveValidationLocale(deps.locale),
           models,
+          providers,
           catalogWarnings,
           mediaHealth,
           checkModels: args.checkModels !== false,

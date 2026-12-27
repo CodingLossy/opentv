@@ -46,6 +46,7 @@ async function setup(t: TestContext, { nodes, links = [], locked = [], existing,
   const videos = new Map<string, string[]>();
   const nameOf = (prompt: string) => Object.keys(nodes).find(id => prompt.startsWith(id))!;
   const failing = new Set<string>();
+  const delayed = new Set<string>();
   const providers: ProviderGatewayLike = {
     generateAudio: async () => { throw new Error('Unexpected audio'); },
     generateText: async () => ({ text: 'brief', model: 'mock' }),
@@ -60,6 +61,7 @@ async function setup(t: TestContext, { nodes, links = [], locked = [], existing,
     generateImage: async ({ prompt, imagePaths, consistencyImagePaths }) => {
       const id = nameOf(prompt);
       images.push({ id, refs: [...(imagePaths ?? []), ...(consistencyImagePaths ?? [])] });
+      if (delayed.has(id)) await new Promise(resolve => setTimeout(resolve, 50));
       if (failing.has(id)) throw new Error(id + ' failed');
       return { model: 'mock', outputs: [{ buffer: makeValidPng(images.length), mimeType: 'image/png' }] };
     },
@@ -84,7 +86,7 @@ async function setup(t: TestContext, { nodes, links = [], locked = [], existing,
     for (const file of sheet) assert.ok(reader.includes(file), 'missing a fresh character image');
     assert.ok(!reader.includes(old.get(id) ?? ''), 'used an outdated character image');
   };
-  return { run, count, images, videos, failing, assertFresh };
+  return { run, count, images, videos, failing, delayed, assertFresh };
 }
 
 const clipNode: [NodeType, Partial<CanvasNodeData>] = ['video', { model: 'clip', providerId: 'studio', mode: 'reference-to-video' }];
@@ -141,7 +143,7 @@ test('still collects an image that is already paid for', () => {
   assert.deepEqual(plan.unused.map(n => n.id), ['source']);
 });
 
-// Locked sheets reach videos without a wire, so these workflows keep the schedule they always had.
+// An unwired sheet is optional, but readers must wait for its current result.
 const framed: [NodeType, Partial<CanvasNodeData>] = ['video', { model: 'clip', providerId: 'studio', mode: 'image-to-video' }];
 const oversized = { extra: image(2), clip: clipNode };
 for (const concurrency of [1, 2, 3]) {
@@ -153,6 +155,32 @@ for (const concurrency of [1, 2, 3]) {
     assert.equal(s.count('extra'), 2);
     assert.equal(data('scene').status, 'completed');
     assert.deepEqual(s.videos.get('shot'), await outputs('frame'));
+  });
+
+  test(`image and video readers wait for both fresh sheets (concurrency ${concurrency})`, async t => {
+    const s = await setup(t, { existing: true, locked: ['first', 'second'],
+      nodes: { first: image(), second: image(), scene: image(), shot: ['video', { mode: 'reference-to-video' }] } });
+    s.delayed.add('second');
+    const { outputs } = await s.run(concurrency);
+    const expected = [...await outputs('first'), ...await outputs('second')];
+    assert.deepEqual(s.videos.get('shot'), expected);
+    assert.deepEqual(s.images.find(call => call.id === 'scene')?.refs, expected);
+    for (const id of ['first', 'second']) await s.assertFresh(expected, id, outputs);
+  });
+
+  for (const failed of ['first', 'second']) test(`readers wait for both sheets and omit stale ${failed} (concurrency ${concurrency})`, async t => {
+    const s = await setup(t, { existing: true, locked: ['first', 'second'],
+      nodes: { first: image(), second: image(), shot: clipNode, scene: image() } });
+    const survivor = failed === 'first' ? 'second' : 'first';
+    s.failing.add(failed);
+    s.delayed.add('first');
+    const { outputs } = await s.run(concurrency);
+    const fresh = await outputs(survivor);
+    assert.equal(fresh.length, 1);
+    assert.deepEqual(s.videos.get('shot'), fresh);
+    assert.deepEqual(s.images.find(call => call.id === 'scene')?.refs, fresh);
+    await s.assertFresh(fresh, survivor, outputs);
+    assert.equal((await outputs(failed)).length, 1);
   });
 
   test(`a video uses the surviving sheet when another fails (concurrency ${concurrency})`, async t => {

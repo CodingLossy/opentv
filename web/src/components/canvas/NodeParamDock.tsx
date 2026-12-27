@@ -843,10 +843,10 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
   const activeProjectId = useAppStore((s) => s.activeProjectId);
   const canvas = useAppStore((s) => s.getActiveCanvas());
   const models = useAppStore((s) => s.models);
+  const catalogWarnings = useAppStore(s => s.modelWarnings);
   const defaultModels = useAppStore((s) => s.userSettings.defaultModels);
   const modelsStatus = useAppStore((s) => s.modelsStatus);
-  const completeCatalog = useAppStore(s => s.modelsStatus === 'ready' && s.modelsLoaded &&
-    !s.modelWarnings.some(w => !w.modality || w.modality === 'video'));
+  const completeCatalog = useAppStore(s => s.modelsLoaded) && modelsStatus === 'ready' && !catalogWarnings.some(w => !w.modality || w.modality === 'video');
   const refreshModels = useAppStore((s) => s.refreshModels);
   const refreshAccount = useAppStore((s) => s.refreshAccount);
   const providers = useAppStore((s) => s.providers);
@@ -1139,8 +1139,8 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
     ? (isZh ? '正在检查模型' : 'Checking model')
     : (isZh ? '目录加载失败' : 'Catalog error');
   const validationIssue = useMemo(() => node.type === 'editor' ? null : validateCanvasNodeInputs(canvas, node, {
-    locale, entities: activeProjectEntities, models, completeCatalog, mediaHealth: canvasMediaHealth,
-  }), [canvas, node, locale, activeProjectEntities, models, completeCatalog, canvasMediaHealth]);
+    locale, entities: activeProjectEntities, models, providers, catalogWarnings, completeCatalog, mediaHealth: canvasMediaHealth,
+  }), [canvas, node, locale, activeProjectEntities, models, providers, catalogWarnings, completeCatalog, canvasMediaHealth]);
   const input = useRunInput(node.id, validationIssue?.code, promptEditorRef);
   const conflict = input.workflowConflict ?? (
     validationIssue?.code === 'video_frame_reference_conflict' || validationIssue?.code === 'video_lipsync_model_conflict' ||
@@ -1152,9 +1152,9 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
   const mediaIssue = useMemo(
     () =>
       validateCanvasNodeMediaHealth(canvas, node, {
-        locale, entities: activeProjectEntities, models, completeCatalog, mediaHealth: canvasMediaHealth,
+        locale, entities: activeProjectEntities, models, providers, catalogWarnings, completeCatalog, mediaHealth: canvasMediaHealth,
       }),
-    [canvas, node, locale, activeProjectEntities, models, completeCatalog, canvasMediaHealth],
+    [canvas, node, locale, activeProjectEntities, models, providers, catalogWarnings, completeCatalog, canvasMediaHealth],
   );
   const isAudioNode = node.type === 'audio';
   const audioMode = normalizeAudioMode(
@@ -3348,7 +3348,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
                         const stillInvalid = validateCanvasNodeMediaHealth(canvas, node, {
                           locale,
                           entities: activeProjectEntities,
-                          models, completeCatalog, mediaHealth: nextHealth,
+                          models, providers, catalogWarnings, completeCatalog, mediaHealth: nextHealth,
                         });
                         if (stillInvalid) {
                           pushToast(stillInvalid.message, 'warning');

@@ -32,6 +32,7 @@ interface QuotaFixtureOptions {
   unpricedDownloadFailure?: boolean;
   /** Additional video models in the catalog, with the Magi-2 capabilities. */
   extraVideoModels?: string[];
+  imageEditor?: boolean;
   downloadFailureStatus?: 401 | 402 | 429;
   downloadFailureCode?: string;
 }
@@ -190,6 +191,7 @@ export async function createQuotaFixture(t: TestContext, opts: QuotaFixtureOptio
             display_name: 'Nano Banana 3',
             enabled: true,
           },
+          ...(opts.imageEditor ? [{ model: 'custom', kind: 'image', enabled: true, capabilities: { edits: true, max_input_images: 2 } }] : []),
         ],
       });
     }
@@ -225,7 +227,7 @@ export async function createQuotaFixture(t: TestContext, opts: QuotaFixtureOptio
     }
     if (opts.missingAssets && url === '/api/v1/media/audio/sound-effects') return json({ task_id: 'sound-1' });
     if (opts.missingAssets && url === '/api/v1/media/audio/tasks/sound-1') return json({ status: 'succeeded', actual_cost_usd: 0.03 });
-    if (req.method === 'POST' && url === '/api/v1/media/images/generations') {
+    if (req.method === 'POST' && (url === '/api/v1/media/images/generations' || (opts.imageEditor && url === '/api/v1/media/images/edits'))) {
       if (auth !== `Bearer ${controlKey}`) return json({ error: 'unauthorized' }, 401);
       let body = '';
       for await (const chunk of req) body += chunk;
@@ -370,11 +372,10 @@ export async function createQuotaFixture(t: TestContext, opts: QuotaFixtureOptio
   const enabled = opts.mediaBatches ?? runtime.mediaBatches;
   runtime.setEnvironment({
     ...(enabled && { OPENTV_MEDIA_BATCHES: '1' }),
-    HOME: home,
-    TEMP: home,
-    TMP: home,
-    ...(opts.ffmpegPath && { FFMPEG_PATH: opts.ffmpegPath }),
+    HOME: home, USERPROFILE: home,
+    TMP: home, TEMP: home, TMPDIR: home,
     PATH: '',
+    ...(opts.ffmpegPath && { FFMPEG_PATH: opts.ffmpegPath }),
     AMR_HOME: amr,
     OPENTV_VELA_BIN: path.join(home, 'missing-vela'),
     OPENTV_PROJECTS_DIR: path.join(home, 'projects'),

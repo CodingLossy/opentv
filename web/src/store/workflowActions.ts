@@ -1,3 +1,4 @@
+import { unresolvedLockRoutes } from '@shared/consistency-images';
 import { referenceProtocol } from '@shared/video-references';
 import { findDownstreamNodeIds, getDirectorBranches, getStaleNodeIds } from '@shared/canvas-graph';
 import { getTranslations } from '../i18n';
@@ -103,7 +104,7 @@ export async function runNode(
       overrides,
       locale,
       entities: activeEntities,
-      models,
+      models, providers, catalogWarnings: modelWarnings,
       completeCatalog: isCompleteCatalog,
       mediaHealth,
     });
@@ -377,7 +378,7 @@ export async function runWorkflow(
   const get = store.getState;
   const set = store.setState;
 
-  const { activeProjectId, activeCanvasId, locale, accountStatus, providers, models, bootstrapped } = get();
+  const { activeProjectId, activeCanvasId, locale, accountStatus, providers, models, modelWarnings, bootstrapped } = get();
   if (!activeProjectId || !activeCanvasId) return;
   get().dismissWorkflowErrors();
   const canvas = get().getActiveCanvas();
@@ -413,7 +414,7 @@ export async function runWorkflow(
     return showWorkflowErrors(store, canvas, issues);
   };
   let firstValidationCode: string | undefined;
-  for (const { issue } of workflowInputIssues(canvas, nodeIds, locale, project?.entities, models, mediaHealth, recovering)) {
+  for (const { issue } of workflowInputIssues(canvas, nodeIds, locale, project?.entities, models, mediaHealth, recovering, providers, unresolvedLockRoutes(canvas, modelWarnings))) {
     if (needsReview && issue.code === 'image_reference_model_conflict') continue;
     if (!issues.length) firstValidationCode = issue.code;
     issues.push(issue);

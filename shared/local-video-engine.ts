@@ -2,6 +2,11 @@ import type { LocalH3ServiceInfo, ProviderConfig } from './types.ts';
 
 export type LocalVideoEngine = LocalH3ServiceInfo['engine'];
 
+export function singleImageVideoProvider(kind: ProviderConfig['kind'], provider?: ProviderConfig) {
+  const engine = kind === 'local-video' && provider ? detectLocalVideoEngine(provider) : undefined;
+  return kind === 'fal' || kind === 'wavespeed' || engine === 'sglang';
+}
+
 // Compare only for the settings badge. Never rewrite the saved request URL.
 export function sameLocalEndpoint(saved?: string, active?: string) {
   const normalized = (value: string) => value.trim().replace(/\/+$/, '')

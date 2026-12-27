@@ -153,9 +153,17 @@ test('repeat release and a sibling close failure leave no owned image nodes', as
   reserveImage(file)();
 });
 
+async function reservedFixture(t: TestContext) {
+  // Windows requires the SQLite guard to close before fixture cleanup removes its directory.
+  let release: (() => void) | undefined;
+  t.after(() => release?.());
+  const result = await fixture(t);
+  release = reserveImage(result.file);
+  return result;
+}
+
 test('a concurrent SQLite reader cannot lose the task ID', async t => {
-  const { file, node, batches } = await fixture(t);
-  t.after(reserveImage(file));
+  const { file, node, batches } = await reservedFixture(t);
   const batch = new ImageBatch(file, node, 1, 'input', true, 'job');
   const item = batch.item(0);
   item.prepare({ accountHash: 'a' }, 'fixture');
@@ -313,8 +321,7 @@ test('a confirmed refusal rotates only the failed item', async t => {
 });
 
 test('the replay deadline is exclusive and is checked again immediately before POST', async t => {
-  const { node, file } = await fixture(t);
-  t.after(reserveImage(file));
+  const { node, file } = await reservedFixture(t);
   let now = 123;
   t.mock.method(Date, 'now', () => now);
   const attempt = () => new ImageBatch(file, node, 1, 'input', true, 'job').item(0);

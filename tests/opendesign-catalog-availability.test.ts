@@ -1824,13 +1824,13 @@ test('headless browser verifies greyed-out disabled models, modality counts, def
   await capture('01-providers-opendesign-all');
 
   // 2. Click "Sync models" twice and confirm Magi-2 is still not duplicated.
+  const syncModels = async () => {
+    const button = await page.waitForFunction(() => Array.from(document.querySelectorAll<HTMLButtonElement>('button:enabled'))
+      .find(b => /同步模型|Sync models/.test(b.textContent ?? ''))!);
+    await button.click();
+  };
   for (let i = 0; i < 2; i++) {
-    await page.evaluate(() => {
-      const btn = Array.from(document.querySelectorAll<HTMLButtonElement>('button')).find((b) =>
-        /同步模型|Sync models/.test(b.textContent ?? ''),
-      );
-      btn?.click();
-    });
+    await syncModels();
     await new Promise((r) => setTimeout(r, 250));
   }
   const magiAfterSync = await page.$$eval('[data-model-id="opendesign:magi-2"]', (els) => els.length);
@@ -1901,12 +1901,7 @@ test('headless browser verifies greyed-out disabled models, modality counts, def
   // 5. Missing runtimeKey surfaces visible warning banner in Providers view without breaking media models.
   await signIn({ withRuntimeKey: false });
   await page.click('[data-testid="settings-nav-models"]');
-  await page.evaluate(() => {
-    const btn = Array.from(document.querySelectorAll<HTMLButtonElement>('button')).find((b) =>
-      /同步模型|Sync models/.test(b.textContent ?? ''),
-    );
-    btn?.click();
-  });
+  await syncModels();
   await page.waitForSelector('[data-testid="provider-catalog-warning"]');
   await page.waitForSelector('[data-model-id="opendesign:magi-2"]');
   await capture('03-providers-missing-runtime-key-warning');

@@ -139,6 +139,7 @@ export interface NodeTake {
   providerId?: string;
   voiceId?: string;
   inputFingerprint?: string;
+  lockRole?: 'excluded' | 'consumer';
   /** Ordered media content hashes, independent of generated file names and take IDs. */
   outputDigest?: string;
   /** Submitted settings for this take, independent of the editable node. */
@@ -151,8 +152,7 @@ export interface NodeTake {
   costUsd?: number;
   durationMs?: number;
   textContent?: string;
-  /** Only file-derived dimensions and durations are present on these outputs.
-   * Older video outputs may instead contain the requested duration. */
+  /** File-derived dimensions and duration. Older videos may store the requested duration instead. */
   outputMetadataSource?: 'file';
   upscaleNeedsReview?: true; /** An expanded picture kept as the model returned it. */ originalMissing?: true;
   outputAssets?: AssetRef[];

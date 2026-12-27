@@ -22,7 +22,9 @@ type Attempt = {
   taskId?: string;
 };
 type Item = Attempt & { index: number; previous: Attempt[]; outputs?: Pick<AssetRef, 'id' | 'relativePath'>[] };
+export type ImagePolicy = 'prompt-v1' | 'references-v1' | 'legacy';
 type Batch = Scope & {
+  imagePolicy?: ImagePolicy;
   id: string; total: number; items: Item[]; inputFingerprint: string; model: string;
   warnedFor?: string; jobId: string; operation?: string;
   operations?: string[];
@@ -137,6 +139,7 @@ export function imageState(root: string, canvasId: string, node: CanvasNode) {
   if (!batch) return;
   const pending = batch.items.find(unresolved);
   return {
+    imagePolicy: batch.imagePolicy ?? 'legacy',
     lookup: pending?.status === 'submitted' ? batch : undefined,
     // Preflight can proceed to the locked check, but never bypass an unknown submission.
     receiptJob: pending?.status === 'unknown' ? undefined : batch.jobId,
@@ -214,7 +217,7 @@ export class ImageBatch {
   private current?: Item;
 
   constructor(file: string, node: CanvasNode, total: number, inputFingerprint: string, manual: boolean,
-    jobId: string, operation?: string, expected?: Batch, restart = false) {
+    jobId: string, operation?: string, expected?: Batch, restart = false, imagePolicy?: ImagePolicy) {
     if (!Number.isInteger(total) || total < 1 || total > 4) throw new Error('Invalid image count.');
     this.file = file;
     this.node = node;
@@ -263,7 +266,7 @@ export class ImageBatch {
     }
     const id = randomUUID();
     this.start = 0;
-    this.batch = { id, jobId, operation, operations: operation ? [operation] : [], total, inputFingerprint, accountHash: '', model: '',
+    this.batch = { id, imagePolicy, jobId, operation, operations: operation ? [operation] : [], total, inputFingerprint, accountHash: '', model: '',
       items: Array.from({ length: total }, (_, i) => fresh(id, i)) };
   }
 

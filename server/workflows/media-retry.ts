@@ -1,14 +1,17 @@
 import { getOpenDesignBearer, videoAccountHash, type GetAccountStatusOptions } from '../providers/opendesign.ts';
 import { digest } from './media-guard.ts';
 import { MediaNodeBusyError } from '../providers/errors.ts';
-import { NodeValidationError } from '../../shared/node-validation.ts';
+import { applyNodeOverrides, NodeValidationError } from '../../shared/node-validation.ts';
 import type { MediaChoice, MediaRetry } from '../../shared/media-retry.ts';
+import type { RunChoice } from '../../shared/run-review.ts';
 import type { AssetRef, CanvasDocument, CanvasNode, ProjectMetadata, VideoOrder } from '../../shared/types.ts';
 import { VIDEO_REPLAY_WINDOW_MS } from '../../shared/video-order-inputs.ts';
 import type { ProjectAccess } from '../projects/source-access.ts';
 import type { ProjectStore } from '../projects/store.ts';
 import { chargedImage, imageLedger, reconcile, unresolved } from './image-batches.ts';
-import { captureRunInputs, fingerprint } from './run-review.ts';
+import { retryLockPolicy } from './consistency.ts';
+import type { ProviderGatewayLike } from './executor.ts';
+import { capturePlannedInputs, fingerprint } from './run-review.ts';
 import { deliveryOrder } from './video-orders.ts';
 
 export async function mediaOwner(options?: GetAccountStatusOptions) {
@@ -18,6 +21,7 @@ export async function mediaOwner(options?: GetAccountStatusOptions) {
 
 type Owner = Pick<VideoOrder, 'accountHash' | 'workspaceId'>;
 type Snapshot = Owner & {
+  imagePolicy?: import('./image-batches.ts').ImagePolicy;
   total: number;
   inputFingerprint: string;
   records: unknown;
@@ -50,7 +54,7 @@ function imageSnapshot(project: ProjectMetadata, canvasId: string, node: CanvasN
   const saved = items.filter(i => i.status === 'saved').length;
   if (!pending.length && saved === total) return;
   return {
-    ...batch, retire, charged, records: items, saved, pending: pending[0], prior: [],
+    ...batch, imagePolicy: batch.imagePolicy ?? 'legacy', retire, charged, records: items, saved, pending: pending[0], prior: [],
     blocked: pending.length > 1 || items.length !== total || items.some((item, i) =>
       item.index !== i || (item.status === 'saved' ? i >= saved : !['failed', 'unknown', 'submitted', 'unsubmitted'].includes(item.status)) ||
       (pending.length && i === saved && item !== pending[0])),
@@ -118,7 +122,7 @@ export function requireClearMedia(project: ProjectMetadata, canvasId: string, no
 export type ReadMediaOwner = () => Promise<Owner | undefined>;
 
 export async function mediaRetry(store: ProjectStore, projectId: string, canvasId: string, nodeId: string,
-  owner: ReadMediaOwner, access?: ProjectAccess, automatic = false) {
+  owner: ReadMediaOwner, access?: ProjectAccess, automatic = false, gateway?: ProviderGatewayLike) {
   if (!store.mediaBatches) return;
   const project = await store.getProject(projectId);
   const canvas = await store.getCanvas(projectId, canvasId);
@@ -126,7 +130,11 @@ export async function mediaRetry(store: ProjectStore, projectId: string, canvasI
   if (!node) throw new NodeValidationError('Check the latest node.');
   const snapshot = snapshotFor(project, canvasId, node, automatic);
   if (!snapshot) return;
-  const inputs = await captureRunInputs(store, project, canvas, node, access).catch(error => {
+  const capture = async (target: CanvasNode) => capturePlannedInputs(store, project, canvas, target, access,
+    gateway && await retryLockPolicy(canvas, project, target, gateway));
+  const inputs = await (snapshot.imagePolicy
+    ? capturePlannedInputs(store, project, canvas, node, access, undefined, undefined, snapshot.imagePolicy)
+    : capture(node)).catch(error => {
     if (error instanceof NodeValidationError) return undefined;
     throw error;
   });
@@ -145,12 +153,14 @@ export async function mediaRetry(store: ProjectStore, projectId: string, canvasI
   }
   const version = digest(JSON.stringify([projectId, canvasId, nodeId, node.type, node.data.lastJobId, key, state, snapshot.records]));
   const view: MediaRetry = { version, state, total, remaining: same ? total - saved : total };
-  return { view, key, prior, video, saved, inputs, retire };
+  return { view, key, prior, video, saved, inputs, retire,
+    reviewedKey: async (choice?: RunChoice) =>
+      fingerprint(await capture(applyNodeOverrides(node, { ...choice }))) };
 }
 
 export async function verifyMediaChoice(store: ProjectStore, projectId: string, canvasId: string, nodeId: string,
-  access: ProjectAccess | undefined, choice: MediaChoice | undefined, manual: boolean, prepared?: string, reviewed?: import('../../shared/run-review.ts').RunChoice) {
-  const current = await mediaRetry(store, projectId, canvasId, nodeId, mediaOwner, access, !manual);
+  access: ProjectAccess | undefined, choice: MediaChoice | undefined, manual: boolean, prepared?: string, reviewed?: RunChoice, gateway?: ProviderGatewayLike) {
+  const current = await mediaRetry(store, projectId, canvasId, nodeId, mediaOwner, access, !manual, gateway);
   if (!choice) {
     if (current) throw new MediaNodeBusyError(undefined, true);
     return;
@@ -158,12 +168,11 @@ export async function verifyMediaChoice(store: ProjectStore, projectId: string, 
   if (current && current.view.version === choice.version) {
     const { state } = current.view;
     if (choice.action === 'recover' && (state === 'lookup' || (state === 'retry' && (!prepared || prepared === current.key)))) return;
-    const key = choice.action === 'all' && reviewed && current.inputs
-      ? fingerprint({ ...current.inputs, inputs: { ...current.inputs.inputs, ...reviewed } })
-      : current.key;
+    const restart = choice.action === 'all' && (state === 'partial' || state === 'changed' || state === 'charged');
+    const key = restart && (reviewed || !current.video) && current.inputs && prepared ? await current.reviewedKey(reviewed) : current.key;
     if (prepared && key === prepared) {
       if (state === 'partial' && choice.action === 'fill') return { fill: current };
-      if ((state === 'partial' || state === 'changed' || state === 'charged') && choice.action === 'all') {
+      if (restart) {
         const { retire, video } = current;
         return { retire(canvas: CanvasDocument, job: string, take: string) {
           // A stale job can lose canvas ownership without throwing. Only the final committed take counts.

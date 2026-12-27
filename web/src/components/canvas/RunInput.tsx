@@ -64,7 +64,7 @@ export function FrameInput({ nodeId, role, action, request }: {
       const errors = current.workflowErrors;
       const issue = errors?.issues[errors.index];
       const code = issue?.nodeId === nodeId ? issue.code : validateCanvasNodeInputs(canvas, node, {
-        models: current.models,
+        models: current.models, providers: current.providers, catalogWarnings: current.modelWarnings,
         entities: current.getActiveProject()?.entities,
         mediaHealth: current.canvasMediaHealth[canvasKey(activeProjectId, activeCanvasId)],
       })?.code;

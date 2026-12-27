@@ -10,7 +10,7 @@ import { applyNodeOverrides } from '../../shared/node-validation.ts';
 import { imageInputSnapshot } from '../../shared/rejected-image.ts';
 import type { ProviderGatewayLike, RunNodeOptions } from './executor.ts';
 import { bindExecutionProvider, requireUpscaleReview, validateBindings, type NodeModelValidationContext } from './execution-provider.ts';
-import { captureRunInputs, matchesOrderImages } from './run-review.ts';
+import { capturePlannedInputs, matchesOrderImages } from './run-review.ts';
 
 type WriteStatus = (projectId: string, canvasId: string, nodeId: string, status: NodeStatus,
   extra: (node: CanvasNode) => Partial<CanvasNode['data']>, expectedJobId: string | undefined | ((node: CanvasNode) => string), revision: ExecutionRevision) => Promise<CanvasDocument>;
@@ -77,7 +77,7 @@ export async function refreshVideoRetry<T extends { combinedPrompt: string; cont
   if (requiredProviderId) validationContext.requireProvider = true;
   const bindings = await validateBindings(providers, [effectiveNode], signal, new Map([[node.id, validationContext]]), options.editSources);
   const editModel = bindings?.get(node.id);
-  const reviewInputs = await captureRunInputs(store, project, canvas, effectiveNode, options.canAccessProject, undefined, editModel);
+  const reviewInputs = await capturePlannedInputs(store, project, canvas, effectiveNode, options.canAccessProject, options.lockPolicy, editModel);
   const imageInputs = imageInputSnapshot(canvas, effectiveNode, project.entities, reviewInputs.imageDigest);
   // A reimport can change the path without changing the rejected bytes.
   const rejectedImage = imageInputs?.digest && imageInputs.digest === order.imageInputs?.digest ? imageInputs : node.data.rejectedImage;

@@ -178,15 +178,17 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
     : retryState === 'retry' || retryState === 'expired' || retryState === 'check' ? t.mediaRetry.unconfirmed
     : retryState === 'charged' ? t.mediaRetry.charged : undefined;
   const models = useAppStore(s => s.models);
+  const providers = useAppStore(s => s.providers);
+  const catalogWarnings = useAppStore(s => s.modelWarnings);
   const modelAvailability = useNodeRunAvailability(nodeSnapshot);
   const mediaIssue = useMemo(
     () =>
       validateCanvasNodeMediaHealth(activeCanvas, nodeSnapshot, {
         locale,
         entities: activeEntities,
-        models, mediaHealth: canvasMediaHealth,
+        models, providers, catalogWarnings, mediaHealth: canvasMediaHealth,
       }),
-    [activeCanvas, nodeSnapshot, locale, activeEntities, models, canvasMediaHealth],
+    [activeCanvas, nodeSnapshot, locale, activeEntities, models, providers, catalogWarnings, canvasMediaHealth],
   );
   const recoverEdit = useAppStore(s => editRecoveryId(s, nodeSnapshot));
   const runDisabledReason = recoverEdit ? undefined : !modelAvailability.ready

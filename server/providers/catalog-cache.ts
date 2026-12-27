@@ -87,3 +87,19 @@ export class CatalogCache {
     }
   }
 }
+
+export function consistencyCatalogAccess(service: Pick<import('./store.ts').ProviderService,
+  'alternativeCatalog' | 'listModelsWithWarnings' | 'listProviders'>) {
+  return {
+    consistencyModels: () => {
+      const cached = service.alternativeCatalog?.();
+      return cached?.warnings?.some(w => w.code.endsWith('_catalog_failed')) ? undefined : cached?.models;
+    },
+    async consistencyCatalog(query: { modality: 'image' | 'video'; signal?: AbortSignal }) {
+      const result = await service.listModelsWithWarnings(query);
+      return result.warnings.some(w => w.code.endsWith('_catalog_failed') && (!w.modality || w.modality === query.modality))
+        ? [] : result.models;
+    },
+    consistencyProviders: () => service.listProviders(),
+  };
+}

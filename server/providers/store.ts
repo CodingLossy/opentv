@@ -7,7 +7,7 @@ import type { NodeModelValidationContext, WorkflowVideoInput } from '../workflow
 import { isSpeechRequest } from './compatible-speech.ts';
 import { configuredModelDefaults, effectiveModelDefaults, recordModelChoices } from './model-preferences.ts';
 import { currentGeneration, generationStep } from '../generation-tracking.ts';
-import { CatalogCache, catalogFresh, type ModelCatalog } from './catalog-cache.ts';
+import { CatalogCache, catalogFresh, consistencyCatalogAccess, type ModelCatalog } from './catalog-cache.ts';
 import type { CatalogQuery } from './catalog-query.ts';
 import { telemetryConsent } from '../../shared/telemetry-consent.ts';
 import { API_ENV, desktopEnvironment } from '../../shared/api-environment.ts';
@@ -1325,7 +1325,6 @@ export class ProviderService {
   async estimateMediaCostUsd(body: unknown, scope?: string) {
     return generationStep('quote', async () => estimateTextToMediaUsd(body, scope, await this.getOpenDesignScopeOptions()));
   }
-
   // Suggestions must never trigger discovery, reuse another workflow's account or revive stale rows.
   alternativeCatalog(): ModelCatalog | undefined {
     if (this.lastOpenDesignCacheEpoch !== getOpenDesignCacheEpoch()) return;
@@ -3285,6 +3284,7 @@ export function createWorkflowProviderAdapter(service: ProviderService = getProv
   };
   return {
     checksDispatch: true,
+    ...consistencyCatalogAccess(service),
     async isAccountImage({ data }: CanvasNode, signal?: AbortSignal, context?: NodeModelValidationContext) {
       const binding = await service.resolveModel(data.model?.trim() || undefined, 'image', data.providerId, signal,
         { mode: context?.mode ?? data.mode, hasReferenceImages: context?.hasReferenceImages ?? false });

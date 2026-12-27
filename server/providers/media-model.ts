@@ -1,6 +1,6 @@
 import { localH3Model } from './local-video-models.ts';
 import { isArkProvider } from '../../shared/compatible-provider.ts';
-import type { MediaRequest } from '../../shared/media-model.ts';
+import { isNativeVideoBinding, type MediaRequest } from '../../shared/media-model.ts';
 import { findCuratedModel } from '../../shared/model-presets.ts';
 import { canonicalizeVideoMode } from '../../shared/model-capabilities.ts';
 import { canvasMediaInputs, getOrderedIncomingEntries, NodeValidationError } from '../../shared/node-validation.ts';
@@ -59,8 +59,7 @@ export async function implicitVideoModel(service: ProviderService, unavailable: 
 
 // Pinned channels need no catalog lookup. An unqualified alias can also belong to AtlasCloud or OpenDesign.
 export async function usesCompatibleVideo(service: ProviderService, { data }: CanvasNode) {
-  if (data.providerId === 'opendesign-account' || data.providerId === 'atlascloud') return false;
-  if (!data.providerId && data.model?.trim().startsWith('opendesign:')) return false;
+  if (isNativeVideoBinding(data)) return false;
   const providers = await service.listProviders();
   const compatible = providers.filter(p => p.enabled && p.kind === 'openai-compatible');
   if (data.providerId) return compatible.some(p => p.id === data.providerId);

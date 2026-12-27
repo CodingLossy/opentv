@@ -97,6 +97,7 @@ import {
 } from '@/utils/canvasInput';
 import { editRecoveryId } from './editRecovery';
 import { workflowTargets } from '@/store/workflowTargets';
+import { unresolvedLockRoutes } from '@shared/consistency-images';
 import { validateCanvasNodeMediaHealth, validateCanvasWorkflowInputs } from '@shared/node-validation';
 import { hasActiveCanvasAgentTurn } from './DockAudioSpecSection';
 import { CanvasContextMenu, type CanvasContextMenuTarget } from './CanvasContextMenu';
@@ -582,18 +583,15 @@ const CanvasInner: React.FC = () => {
       }
       if (canvasMediaHealth && Object.keys(canvasMediaHealth).length > 0 && targets.length > 0) {
         const wfIssue = validateCanvasWorkflowInputs(
-          canvas,
-          targetIds,
-          locale,
-          activeEntities,
+          canvas, targetIds, locale, activeEntities,
           models,
-          canvasMediaHealth,
+          canvasMediaHealth, undefined, providers, unresolvedLockRoutes(canvas, modelWarnings),
         );
         if (wfIssue?.code.startsWith('media_input_')) return wfIssue.message;
       }
       return undefined;
     },
-    [evaluateNodeAvailability, canvas, canvasMediaHealth, locale, activeEntities, models, projectTags],
+    [evaluateNodeAvailability, canvas, canvasMediaHealth, locale, activeEntities, models, providers, modelWarnings, projectTags],
   );
   const selectedRunDisabledReason = useMemo(
     () => workflowDisabledReasonFor(selectedNodeIds),
@@ -1855,7 +1853,7 @@ const CanvasInner: React.FC = () => {
               ? validateCanvasNodeMediaHealth(canvas, canvasNode, {
                   locale,
                   entities: activeEntities,
-                  models, mediaHealth: canvasMediaHealth,
+                  models, providers, catalogWarnings: modelWarnings, mediaHealth: canvasMediaHealth,
                 })
               : null;
             const downstreamIds = findDownstreamNodeIds(canvasEdges, [node.id]);

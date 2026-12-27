@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { readFile, writeFile } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
+import { captureRunInputs, fingerprint } from '../server/workflows/run-review.ts';
 import { imageLedger } from '../server/workflows/image-batches.ts';
 import { test } from 'node:test';
+import { VALID_PNG_BUFFER } from './fixtures/media.ts';
 import { setup } from './fixtures/media-retry.ts';
 
 for (const kind of ['video', 'image'] as const) {
@@ -219,4 +221,73 @@ test('disabled server has no retry endpoint or capability flag', async t => {
   assert.equal((await app.request(url + '/media-retry')).status, 404);
   assert.equal((await app.request(url + '/run-media', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).status, 404);
   assert.deepEqual(keys(), []);
+});
+
+for (const legacy of [false, true]) test('locked text-only batch fills only missing images, legacy=' + legacy, async t => {
+  const { args, studio, store, fault, clear, submit, view, choose, state } = await setup(t, 'image');
+  const [projectId, canvasId] = args;
+  const models = await studio.providers.listModels({ providerId: 'opendesign-account', modality: 'image' });
+  t.mock.method(studio.providers, 'listModels', async () => models.map(m => ({ ...m, supportedModes: ['text-to-image'], categories: ['TEXT-TO-IMAGE'], supportsReferenceImages: false })));
+  const asset = await store.saveAssetBuffer(projectId, { buffer: VALID_PNG_BUFFER, filename: 'hero.png', kind: 'image' });
+  const hero = { id: 'hero', kind: 'character' as const, name: 'Hero', description: '', visualPrompt: 'red coat', refAssetPath: asset.relativePath };
+  await store.updateProject(projectId, { entities: [hero] });
+  await store.updateCanvas(projectId, canvasId, { consistencyLock: { locked: true, characterIds: ['hero'] } });
+  const project = await store.getProject(projectId);
+  const canvas = await store.getCanvas(projectId, canvasId);
+  const original = fingerprint(await captureRunInputs(store, project, canvas, canvas.nodes[0], undefined));
+  fault(1);
+  assert.equal((await submit()).ok, false);
+  clear();
+  if (legacy) {
+    const db = new DatabaseSync(imageLedger(project.rootDir, canvasId, args[2]));
+    try {
+      db.prepare("UPDATE batches SET data=json_set(json_remove(data,'$.imagePolicy'),'$.inputFingerprint',?)").run(original);
+    } finally { db.close(); }
+  } else {
+    t.mock.method(studio.providers, 'listModels', async () => []);
+  }
+  assert.equal((await view())?.state, 'partial');
+  const choice = await choose();
+  const file = await store.resolveAssetAbsolutePath(projectId, asset.relativePath);
+  await writeFile(file, Buffer.concat([VALID_PNG_BUFFER, Buffer.from('changed')]));
+  assert.equal((await view())?.state, legacy ? 'changed' : 'partial');
+  await writeFile(file, VALID_PNG_BUFFER);
+  await store.updateProject(projectId, { entities: [{ ...hero, visualPrompt: 'blue coat' }] });
+  assert.equal((await view())?.state, 'changed');
+  assert.equal((await submit(choice)).status, 409);
+  await store.updateProject(projectId, { entities: [hero] });
+  const count = state.requests.length;
+  assert.equal((await submit(await choose())).status, 200);
+  assert.equal(state.requests.length - count, 2);
+});
+
+test('redo all with a confirmed editor rechecks both direct and locked images', async t => {
+  const { args, store, fault, clear, submit, choose, app, url, state } = await setup(t, 'image', 3, true, true);
+  const [projectId, canvasId] = args;
+  const asset = (filename: string) => store.saveAssetBuffer(projectId, { buffer: VALID_PNG_BUFFER, filename, kind: 'image' });
+  const locked = await asset('hero.png');
+  await store.updateProject(projectId, { entities: [{ id: 'hero', kind: 'character', name: 'Hero', description: '',
+    visualPrompt: 'red coat', refAssetPath: locked.relativePath }] });
+  await store.updateCanvas(projectId, canvasId, { consistencyLock: { locked: true, characterIds: ['hero'] } });
+  fault(1);
+  assert.equal((await submit()).ok, false);
+  clear();
+  await store.updateNode(...args, { data: { inputAssets: [await asset('style.png')] } });
+  const expectedRevision = (await store.getCanvas(projectId, canvasId)).revision;
+  const post = (endpoint: string, body: object) => app.request(endpoint, { method: 'POST',
+    headers: { 'content-type': 'application/json' }, body: JSON.stringify({ expectedRevision, ...body }) });
+  const response = await post(url.split('/nodes/')[0] + '/run-review', { nodeIds: ['shot'] });
+  const review = await response.json() as import('../shared/run-review.ts').RunReview;
+  assert.equal(review.rows[0].choices[0]?.model, 'opendesign:custom');
+  const count = state.requests.length;
+  const result = await post(url + '/run-media?wait=1', { mediaChoice: await choose('all'),
+    confirmation: { signature: review.signature, selections: { shot: 0 } } });
+  assert.equal(result.status, 200, await result.text());
+  assert.equal(state.requests.length - count, 3);
+  for (const request of state.requests.slice(count)) {
+    assert.equal(request.url, '/api/v1/media/images/edits');
+    const body = JSON.parse(request.body);
+    assert.equal(body.model, 'custom');
+    assert.equal(body.images.length, 2);
+  }
 });

@@ -182,6 +182,29 @@ if (import.meta.main) describe('opentv_validate_canvas', () => {
     assert.equal(catalogFailedReport.warnings.some((w) => w.code === 'model_not_found'), false);
   });
 
+  it('retains compatible image policy when model diagnostics are disabled', async t => {
+    const tmp = await makeTempDir('lock-preflight-');
+    const deps = createDefaultMcpDeps({ projectsRoot: path.join(tmp, 'projects'), configPath: path.join(tmp, 'config.json') });
+    deps.skipToolCallTracking = true;
+    const { project, canvas } = await deps.projectStore.createProject({ name: 'Preflight' });
+    await deps.projectStore.updateProject(project.id, { entities: [{ id: 'hero', name: 'Hero', kind: 'character',
+      description: '', visualPrompt: 'red coat', refAssetPath: 'https://example.invalid/ref.png' }] });
+    await deps.projectStore.updateCanvas(project.id, canvas.id, { consistencyLock: { locked: true, characterIds: ['hero'] },
+      nodes: [{ id: 'shot', type: 'image', position: { x: 0, y: 0 }, data: { label: 'Shot', nodeType: 'image',
+        status: 'idle', prompt: 'portrait', model: 'scene', providerId: 'studio' } }] });
+    const model: ModelDescriptor = { id: 'scene', name: 'Scene', displayName: 'Scene', providerId: 'studio', providerKind: 'openai-compatible',
+      modality: 'image', supportedModes: ['text-to-image'], categories: ['TEXT-TO-IMAGE'], costTier: 'standard', available: true };
+    t.mock.method(deps.providers, 'listModelsWithWarnings', async () => ({ models: [model], warnings: [] }));
+    t.mock.method(deps.providers, 'listProviders', async () => [{ id: 'studio', kind: 'openai-compatible', enabled: true, baseUrl: 'https://studio.invalid/v1' }]);
+    const check = async () => (await callOpenTvMcpTool('opentv_validate_canvas',
+      { projectId: project.id, canvasId: canvas.id, checkModels: false }, deps)).structuredContent as { valid: boolean; issues: { code: string }[] };
+    assert.equal((await check()).valid, true);
+    model.supportedModes = ['image-to-image'];
+    model.categories = ['IMAGE-TO-IMAGE'];
+    model.compatible = { source: 'manual', protocol: 'openai-images-edit', declared: {} };
+    assert.ok((await check()).issues.some(i => i.code === 'media_input_corrupt'));
+  });
+
   it('treats remote template media and old outputs waiting to be regenerated as valid', async (t) => {
     const tmpRoot = await makeTempDir('opentv-validate-tpl-');
     const deps = createDefaultMcpDeps({

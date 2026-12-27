@@ -22,6 +22,11 @@ async function start(options: LaunchOptions) {
   try {
     const home = await mkdtemp(join(temp, 'opentv-chrome-'));
     homes.add(home);
+    // Chrome resolves the Windows default profile under USERPROFILE before
+    // accepting a separate userDataDir for automation.
+    if (process.platform === 'win32') {
+      await mkdir(join(home, 'AppData', 'Local'), { recursive: true });
+    }
     const browser = await puppeteer.launch({
       ...options,
       // Puppeteer otherwise resolves the profile in the parent's current TMPDIR.
