@@ -12,7 +12,7 @@ import { imageAspectRatio } from '../../shared/image-ratios.ts';
 import { imageOrigin, plannedInputPaths, resolveEditInputs, type ImageEditInputs } from './image-inputs.ts';
 import { toAssetRef } from '../projects/asset-paths.ts';
 import { GenerationTrace, generationStep } from '../generation-tracking.ts';
-import { markAssetAccessFailure, mediaInputError } from '../media/asset-access.ts';
+import { markAssetAccessFailure } from '../media/asset-access.ts';
 import { localizeTemplateInputs } from './template-inputs.ts';
 import { isOpenDesignVideoTake } from '../../shared/video-take.ts';
 import { BRAND } from '../../shared/brand.ts';
@@ -1111,9 +1111,9 @@ export class WorkflowExecutor {
         if (entity.visualPrompt?.trim()) promptSnippets.push(`${entity.name}: ${entity.visualPrompt.trim()}`);
         if (framesOnly) continue;
         if (entity.refAssetPath != null && typeof entity.refAssetPath !== 'string') {
-          throw mediaInputError([{ kind: 'image', name: entity.name, relativePath: '', reason: 'unreadable' }], 'zh-CN');
-        }
-        await pushAssetPath(entity.refAssetPath?.trim(), entity.name);
+          missingRef = true;
+          missingMediaItems.push({ kind: 'image', label: entity.name, absPath: '', relativePath: '', forcedReason: 'unreadable' });
+        } else await pushAssetPath(entity.refAssetPath?.trim(), entity.name);
         if (entity.refNodeId) {
           const refNode = canvasNodesById.get(entity.refNodeId);
           if (refNode?.type === 'image' && plannedUpstreamNodeIds?.has(refNode.id)) {

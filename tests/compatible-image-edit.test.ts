@@ -12,11 +12,11 @@ import { loadGraphModels } from '../server/projects/account-models.ts';
 import { evaluateCanvasNodeAvailability } from '../web/src/components/canvas/nodeModelAvailability.ts';
 import { createWorkflowProviderAdapter, ProviderService } from '../server/providers/store.ts';
 import { generateCompatibleImage } from '../server/providers/compatible.ts';
-import { WorkflowExecutor } from '../server/workflows/executor.ts';
+import { WorkflowExecutor, type ProviderGatewayLike } from '../server/workflows/executor.ts';
 import { collectCanvasMediaRefs, collectConsumedNodeMediaRefs, validateCanvasNodeInputs } from '../shared/node-validation.ts';
 import { compatibleImageSpec } from '../shared/ark-image.ts';
 import type { CanvasNode, ModelDescriptor } from '../shared/types.ts';
-import { makeValidJpeg, makeValidPng } from './fixtures/media.ts';
+import { makeValidJpeg, makeValidPng, VALID_MP4_BUFFER } from './fixtures/media.ts';
 
 const model = 'gpt-image-2';
 const providerId = 'relay';
@@ -135,6 +135,33 @@ test('invalid or missing inputs, oversize batches, cancellation and failed autho
   assert.deepEqual(events, []);
 });
 
+for (const [type, mode, refAssetPath] of [['image', 'upscale', false], ['video', 'text-to-video', 0]] as const) {
+  test(mode + ' ignores unused malformed locked paths', async t => {
+    const { store } = await setup(t);
+    const { project, canvas } = await store.createProject({ name: mode });
+    const ids = [project.id, canvas.id] as const;
+    const source = await store.saveAssetBuffer(project.id, { buffer: png, filename: 'source.png', kind: 'image' });
+    const { node } = await store.addNode(...ids, { type, data: { mode, prompt, model: type === 'image' ? 'atlascloud/image-upscaler' : 'clip',
+      inputAssets: type === 'image' ? [source] : [] } });
+    await store.updateProject(project.id, { entities: [{ id: 'actor', kind: 'character', name: 'Actor',
+      description: '', visualPrompt: '', refAssetPath: refAssetPath as unknown as string }] });
+    await store.updateCanvas(...ids, { consistencyLock: { locked: true, characterIds: ['actor'] } });
+    const calls: (string[] | undefined)[] = [];
+    const executor = new WorkflowExecutor(store, {
+      async generateImage({ imagePaths }) {
+        calls.push(imagePaths);
+        return { outputs: [{ buffer: png, mimeType: 'image/png' }], model: 'atlascloud/image-upscaler' };
+      },
+      async generateVideo({ referenceImagePaths }) {
+        calls.push(referenceImagePaths);
+        return { outputs: [{ buffer: VALID_MP4_BUFFER, mimeType: 'video/mp4' }], model: 'clip' };
+      },
+    } satisfies Pick<ProviderGatewayLike, 'generateImage' | 'generateVideo'> as ProviderGatewayLike);
+    await executor.runNode(...ids, node.id);
+    assert.deepEqual(calls, [type === 'image' ? [await store.resolveAssetAbsolutePath(project.id, source.relativePath)] : []]);
+  });
+}
+
 test('malformed locked paths cannot crash image counting or dispatch an edit', async t => {
   const { store, executor, calls } = await setup(t);
   const { project, canvas } = await store.createProject({ name: 'Invalid reference' });
@@ -142,7 +169,7 @@ test('malformed locked paths cannot crash image counting or dispatch an edit', a
   const source = await store.saveAssetBuffer(project.id, { buffer: png, filename: 'source.png', kind: 'image' });
   const { node } = await store.addNode(...ids, { type: 'image', data: { model, providerId, prompt, mode: 'image-to-image', inputAssets: [source] } });
   const locked = await store.updateCanvas(...ids, { consistencyLock: { locked: true, characterIds: ['actor'] } });
-  for (const refAssetPath of [42, false, {}]) {
+  for (const refAssetPath of [42, false, 0, {}]) {
     const entities = [{ id: 'actor', kind: 'character' as const, name: 'Actor', description: '', visualPrompt: '',
       refAssetPath: refAssetPath as unknown as string }];
     assert.equal(compatibleImageCount(node, locked, undefined, entities), 1);
