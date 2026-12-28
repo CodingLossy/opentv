@@ -26,7 +26,7 @@ import type { CanvasDraft, DraftKey } from './canvasDrafts';
 import { watchCanvasCache, withoutCanvases } from './canvasCache';
 import { canvasUpdate, nodeSelectionChange, rememberCanvasBase } from './canvasBase';
 import { groupHistory, historyEdit, remainingHistory, type CanvasHistorySnapshot } from './canvasHistory';
-import type { reconcileCanvas } from './reconcileCanvas';
+import type { replayHistory } from './reconcileCanvas';
 import { canvasSaves as standaloneSaves, createCanvasSaves } from './canvasSaves';
 import {
   isSessionSnapshotStale,
@@ -827,7 +827,7 @@ export interface AppState extends ConfirmationState {
   usageAnalytics: UsageAnalyticsSummary | null;
 
   historyPast: Record<string, CanvasHistorySnapshot[]>;
-  reconcileRecovery?: typeof reconcileCanvas;
+  reconcileRecovery?: typeof replayHistory;
   historyFuture: Record<string, CanvasHistorySnapshot[]>;
   canUndo: boolean;
   canRedo: boolean;
@@ -1309,12 +1309,10 @@ function createAppStore(
     const snapshot = undo ? past.at(-1) : future[0];
     if (!snapshot) return;
 
-    const { edit, inverse } = historyEdit(current, snapshot);
-    // Replay only the difference between the conflict alternatives. The live
-    // result becomes the starting point for the opposite history direction.
-    const restored = snapshot.recoveryBase ? state.reconcileRecovery!(edit, current, snapshot.recoveryBase) : edit;
+    const { edit: restored, inverse } = snapshot.recoveryBase
+      ? state.reconcileRecovery!(current, snapshot)
+      : historyEdit(current, snapshot);
     restored.updatedAt = new Date().toISOString();
-    if (snapshot.recoveryBase) inverse.recoveryBase = restored;
     const nextPast = undo ? remainingHistory(current, snapshot, past.slice(0, -1)) : [...past, inverse].slice(-50);
     const nextFuture = undo ? [inverse, ...future].slice(0, 50) : remainingHistory(current, snapshot, future.slice(1));
     store.setState({

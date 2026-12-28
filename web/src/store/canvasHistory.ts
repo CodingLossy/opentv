@@ -3,7 +3,7 @@ import type { CanvasDocument, CanvasEdge, CanvasGroup, CanvasNode } from '@share
 import { markGridSplit, restoreGridSplit } from './gridSplitEdit';
 
 export interface CanvasHistorySnapshot {
-  recoveryBase?: CanvasDocument;
+  recoveryBase?: Pick<CanvasHistorySnapshot, 'nodes' | 'edges' | 'groups' | 'fields'> | CanvasDocument;
   gridSplit?: { ids: string[]; action: 'remove' | 'restore' };
   groups?: CanvasDocument['groups'];
   groupEdit?: { groups: NonNullable<CanvasDocument['groups']>; moved: Pick<CanvasNode, 'id' | 'position'>[]; copy?: boolean };

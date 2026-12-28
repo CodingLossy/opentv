@@ -1,11 +1,11 @@
 import { desktopCanvasDrafts } from '../host';
 import {
-  decodeDraft, historyDepth, maxDraftBytes as maxBytes, draftRetention as retention, maxDrafts, type CanvasDraft, type DraftKey,
+  decodeDraft, historyDepth, maxDraftBytes as maxBytes, draftRetention as retention, maxDrafts, validGraph, type CanvasDraft, type DraftKey,
 } from '../../../shared/canvas-drafts.ts';
 export { draftScope, draftMatches, decodeDraft, type CanvasDraft, type DraftKey } from '../../../shared/canvas-drafts.ts';
 import { localPreferences, type Preferences } from './preferences';
 import { normalizeGroups } from '../../../shared/canvas-groups.ts';
-import { reconcileWithConflicts } from './reconcileCanvas';
+import { historyState, reconcileWithConflicts } from './reconcileCanvas';
 import { recoveryFields } from './canvasHistory';
 import { sameJson } from './sameJson';
 import type { CanvasDocument } from '@shared/types';
@@ -61,16 +61,38 @@ export function recoverDraft(raw: CanvasDraft, current: CanvasDocument) {
   // On conflict, replay no deletion for a damaged group. Its latest members
   // may exist only in the remote document, outside the draft's node set.
   const fallback = base && raw.canvas.revision !== current.revision ? base.groups : current.groups;
-  // Discard damaged history without blocking recovery of the canvas.
-  function repairHistory(items: CanvasHistorySnapshot[]) {
-    return items.every(validGroupEdit) ? items.map(item => repairGroups(item, current.groups)) : [];
+  const canvas = repairGroups(raw.canvas, fallback);
+  function repairHistory(items: CanvasHistorySnapshot[], undo: boolean) {
+    if (!items.every(validGroupEdit)) return [];
+    const legacy = items.some(item => item.fields && item.recoveryBase === undefined);
+    const repaired: CanvasHistorySnapshot[] = [];
+    // Walk outwards from the draft. Only the immediate neighbour describes
+    // the other end of a step. Ordinary snapshots omit canvas-level fields.
+    let previous: CanvasHistorySnapshot = { ...canvas, fields: recoveryFields(canvas) };
+    for (const entry of undo ? [...items].reverse() : items) {
+      const item = repairGroups(entry, current.groups);
+      if (item.fields !== undefined && (typeof item.fields?.name !== 'string' || item.groupEdit)) break;
+      const recorded = item.recoveryBase;
+      if (recorded !== undefined) {
+        if (!validGraph(recorded)) break;
+        const fields = 'name' in recorded ? recorded : recorded.fields;
+        if (item.fields && typeof fields?.name !== 'string') break;
+        // Inheriting later groups here would make Undo treat them as deletions.
+        repaired.push({ ...item, recoveryBase: repairGroups(recorded) });
+      } else if (legacy && !item.groupEdit) {
+        if (item.fields && !previous.fields) break;
+        repaired.push({ ...item, recoveryBase: historyState(previous) });
+      } else repaired.push(item);
+      previous = item;
+    }
+    return undo ? repaired.reverse() : repaired;
   }
   const draft = {
     ...raw,
-    canvas: repairGroups(raw.canvas, fallback),
+    canvas,
     base,
-    past: repairHistory(raw.past),
-    future: repairHistory(raw.future),
+    past: repairHistory(raw.past, true),
+    future: repairHistory(raw.future, false),
   };
   if (draft.canvas.revision === current.revision) {
     // The revision omits viewport changes saved by other editors.

@@ -45,7 +45,7 @@ export function draftMatches(key: DraftKey, scope: string | undefined, root: str
   return key[0] === scope && key[1] === root && key[2] === doc.projectId && key[3] === doc.id;
 }
 
-function validGraph(graph: CanvasHistorySnapshot) {
+export function validGraph(graph: CanvasHistorySnapshot) {
   return Array.isArray(graph?.nodes) && Array.isArray(graph.edges) &&
     graph.nodes.every(n => typeof n?.id === 'string' && typeof n.type === 'string' &&
       n.data && typeof n.data === 'object' && Number.isFinite(n.position?.x) && Number.isFinite(n.position?.y)) &&

@@ -5,7 +5,7 @@ import type { AppState } from './useAppStore';
 import { captureDraft, draftMatches, draftScope, draftWriter, recoverDraft, type DraftKey } from './canvasDrafts';
 import { canvasBase, canvasUpdate, originals, rememberCanvasBase } from './canvasBase';
 import type { UnconfirmedWrite } from './writeCanvas';
-import { reconcileCanvas } from './reconcileCanvas';
+import { replayHistory } from './reconcileCanvas';
 
 declare const __OPENTV_MOUNTED__: boolean;
 const mounted = typeof __OPENTV_MOUNTED__ !== 'undefined' && __OPENTV_MOUNTED__;
@@ -100,7 +100,7 @@ export function canvasPersistence({
       rememberCanvasBase(expected, canvas);
       set({
         canvases: { ...state.canvases, [key]: canvas },
-        reconcileRecovery: reconcileCanvas,
+        reconcileRecovery: replayHistory,
         historyPast: { ...state.historyPast, [key]: past },
         historyFuture: { ...state.historyFuture, [key]: future },
         canUndo: past.length > 0, canRedo: future.length > 0,

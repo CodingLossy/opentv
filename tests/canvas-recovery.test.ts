@@ -7,9 +7,23 @@ function node(id: string, x = 0): CanvasNode {
   return { id, type: 'image', position: { x, y: 0 }, data: { nodeType: 'image', label: id, status: 'idle' } };
 }
 
-for (const source of ['save', 'draft']) for (const action of ['undo', 'redo'] as const) {
+test('recorded recovery bases preserve omitted, empty and populated groups', async t => {
+  const { server } = await loadCanvasStore(t);
+  const { recoverDraft } = await server.ssrLoadModule('/src/store/canvasDrafts.ts');
+  const base = { name: 'Scene', nodes: [node('a'), node('b')], edges: [] };
+  const group = { id: 'frame', name: 'Frame', color: '#112233', nodeIds: ['a', 'b'] };
+  const canvas = { ...base, groups: [{ ...group, name: 'Latest' }] };
+  const bases = [base, { ...base, groups: [] }, { ...base, groups: [group] }];
+  const future = bases.map(recoveryBase => ({ ...canvas, recoveryBase }));
+  const result = recoverDraft({ canvas, past: [], future }, canvas);
+  for (const [index, expected] of bases.entries()) {
+    assert.deepEqual(result.future[index].recoveryBase, expected);
+  }
+});
+
+for (const source of ['save', 'draft']) for (const action of ['undo', 'redo', 'restore'] as const) {
   test(`${source} conflict recovery ${action} preserves later remote edits through save and reopen`, async t => {
-    const { useAppStore, api, canvasSaves, ApiError } = await loadCanvasStore(t);
+    const { useAppStore, api, canvasSaves, ApiError, server } = await loadCanvasStore(t);
     const base: CanvasDocument = {
       projectId: 'p', id: 'a', name: 'Scene', revision: 'one', createdAt: '', updatedAt: '',
       nodes: [node('local'), node('moved'), node('deleted')], edges: [],
@@ -40,6 +54,36 @@ for (const source of ['save', 'draft']) for (const action of ['undo', 'redo'] as
     assert.ok(await canvasSaves.flushAll());
     assert.equal(disk.name, 'Renamed');
     assert.deepEqual(disk.nodes, [...nodes, node('existing')]);
+    if (action === 'restore') {
+      const { encodeDraft, decodeDraft } = await server.ssrLoadModule('/src/store/canvasDrafts.ts');
+      const groups = [{ id: 'frame', name: 'Frame', color: '#112233', nodeIds: ['moved', 'existing'] }];
+      disk = { ...disk, revision: 'grouped', groups };
+      state.handleAppEvent({ type: 'canvas:updated', projectId: 'p', canvasId: 'a', payload: { canvas: structuredClone(disk) } });
+      await state.updateCanvasConsistencyLock({ locked: true });
+      const key = ['local', '/films', 'p', 'a', 'writer'];
+      const { historyPast, historyFuture } = useAppStore.getState();
+      const payload = encodeDraft(state.getActiveCanvas(), historyPast['p:a'], historyFuture['p:a'], disk);
+      const draft = decodeDraft(key, payload);
+      assert.equal(draft.canvas.consistencyLock.locked, true);
+      assert.equal(draft.past.at(-1).recoveryBase.groups, undefined);
+      // Simulate reopening with only the collaborator's save on disk.
+      const grouped = disk;
+      assert.ok(await canvasSaves.flushAll());
+      disk = grouped;
+      assert.ok((await state.openCanvas('p', 'a')).ok);
+      assert.ok(state.restoreCanvasDraft(key, draft, state.getActiveCanvas()));
+      assert.ok(await canvasSaves.flushAll());
+      for (const step of ['undo', 'redo'] as const) {
+        state[step]();
+        assert.ok(await canvasSaves.flushAll());
+        assert.deepEqual(disk.groups, groups);
+        assert.ok((await state.openCanvas('p', 'a')).ok);
+        const reopened = state.getActiveCanvas();
+        assert.deepEqual(reopened.nodes, step === 'undo' ? current.nodes : [...nodes, node('existing')]);
+        assert.deepEqual(reopened.groups, groups);
+      }
+      return;
+    }
     if (action === 'redo') {
       state.undo();
       assert.ok(await canvasSaves.flushAll());
