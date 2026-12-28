@@ -372,9 +372,8 @@ async function projectArchive(
     referencedPaths.add(project.coverAssetPath);
   }
   for (const entity of project.entities ?? []) {
-    if (entity.refAssetPath && isSafeRelativeAssetPath(entity.refAssetPath)) {
-      referencedPaths.add(entity.refAssetPath);
-    }
+    const refPath = typeof entity.refAssetPath === 'string' ? entity.refAssetPath.trim() : '';
+    if (isSafeRelativeAssetPath(refPath)) referencedPaths.add(refPath);
   }
 
   for (const rel of canvasRelFiles) {

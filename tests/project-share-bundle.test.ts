@@ -117,7 +117,7 @@ test('lightweight mode packs only active referenced assets, strips takeHistory, 
         kind: 'character',
         description: 'Main hero',
         visualPrompt: 'Hero portrait',
-        refAssetPath: entityRef.relativePath,
+        refAssetPath: `  ${entityRef.relativePath}  `,
       },
     ],
   });
@@ -211,6 +211,7 @@ test('lightweight mode packs only active referenced assets, strips takeHistory, 
   const indexEntry = entryNames.find((n) => n.endsWith('assets-index.json'))!;
   const archivedIndex = JSON.parse(await zip.file(indexEntry)!.async('string')) as Record<string, unknown>;
   assert.ok(activeImg.relativePath in archivedIndex);
+  assert.ok(entityRef.relativePath in archivedIndex);
   assert.equal(draftTakeAsset.relativePath in archivedIndex, false);
   assert.equal(orphanAsset.relativePath in archivedIndex, false);
 
