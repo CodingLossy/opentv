@@ -66,17 +66,20 @@ async function setup(t: TestContext, extra = false) {
     await page.locator('::-p-text(Split 2×2 Grid)').click();
   }
   const done = () => page.waitForSelector('::-p-text(Split into 4 image nodes)');
-  async function history(redo = false) {
-    const ack = saved();
+  async function pressHistory(redo = false) {
     await page.keyboard.down('Control');
     if (redo) await page.keyboard.down('Shift');
     await page.keyboard.press('z');
     if (redo) await page.keyboard.up('Shift');
     await page.keyboard.up('Control');
+  }
+  async function history(redo = false) {
+    const ack = saved();
+    await pressHistory(redo);
     await ack;
     return read();
   }
-  return { node, text, other, page, canvas, endpoint, split, done, read, saved, drag, history, store, project };
+  return { node, text, other, page, canvas, endpoint, split, done, read, saved, drag, pressHistory, history, store, project };
 }
 
 test('grid split persists undo and redo with the same readable tiles', async t => {
@@ -178,8 +181,8 @@ for (const stage of ['Request', 'Response'] as const) {
     const position = (nodes: typeof merged) => nodes.find(n => n.id === text.id)!.position;
     assert.notDeepEqual(position(merged), text.position);
     const undone = await f.history();
-    assert.equal(undone.length, 2);
-    assert.deepEqual(position(undone), position(merged));
+    assert.equal(undone.length, stage === 'Response' ? 6 : 2);
+    assert.deepEqual(position(undone), stage === 'Response' ? text.position : position(merged));
     const before = await f.history();
     assert.equal(before.length, 2);
     assert.deepEqual(position(before), text.position);
@@ -304,5 +307,117 @@ for (const redo of [false, true]) {
     await page.waitForSelector(`.react-flow__node[data-id="${later.id}"]`);
     const undone = await f.history();
     assert.deepEqual(undone.map(n => n.id).sort(), [...(redo ? [node.id] : split), first.node.id, later.id].sort());
+  });
+}
+
+async function addRemoteNote(f: Fixture) {
+  const live = await f.store.getCanvas(f.project.id, f.canvas.id);
+  const note = { id: 'remote-note', type: 'text', position: { x: 150, y: 530 }, data: { label: 'Remote' } };
+  const response = await fetch(f.endpoint, {
+    method: 'PUT', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ ...live, expectedRevision: live.revision, nodes: [...live.nodes, note] }),
+  });
+  assert.equal(response.status, 200, await response.text());
+  await f.page.waitForSelector('.react-flow__node[data-id="remote-note"]');
+  return note.id;
+}
+
+async function reopen(f: Fixture, expected: string[]) {
+  await reloadSavedCanvas(f.page);
+  await f.page.waitForSelector('.react-flow__node[data-id="remote-note"]');
+  assert.deepEqual((await f.read()).map(n => n.id).sort(), [...expected].sort());
+}
+
+test('undo an early tile drag before the split and preserve a later note through reload', { timeout: 45000 }, async t => {
+  const f = await setup(t);
+  if (!f) return;
+  const release = await pauseSplit(f, 'Response');
+  const tile = (await f.read()).find(n => n.id !== f.node.id)!;
+  const writes: number[] = [];
+  f.page.on('response', r => {
+    if (r.url() === f.endpoint && r.request().method() === 'PUT') writes.push(r.status());
+  });
+  await Promise.all([f.saved(), f.drag(tile.id)]);
+  await release();
+  await f.done();
+  const moved = (await f.read()).find(n => n.id === tile.id)!.position;
+  assert.notDeepEqual(moved, tile.position);
+  const first = await f.history();
+  assert.equal(first.length, 5);
+  assert.deepEqual(first.find(n => n.id === tile.id)?.position, tile.position);
+  const note = await addRemoteNote(f);
+  const expected = [f.node.id, note];
+  assert.deepEqual((await f.history()).map(n => n.id), expected);
+  await f.page.waitForSelector('[data-testid="undo-btn"]:disabled');
+  assert.ok(!writes.includes(409));
+  await reopen(f, expected);
+});
+
+async function pausePut(f: Fixture, stage: 'Request' | 'Response') {
+  const session = await f.page.createCDPSession();
+  const puts = [Promise.withResolvers<string>(), Promise.withResolvers<string>()];
+  let count = 0;
+  session.on('Fetch.requestPaused', event => {
+    const pause = event.request.method === 'PUT' && puts[count++];
+    if (pause) pause.resolve(event.requestId);
+    else void session.send('Fetch.continueRequest', { requestId: event.requestId });
+  });
+  await session.send('Fetch.enable', { patterns: [{ urlPattern: f.endpoint, requestStage: stage }] });
+  return {
+    wait: (i: number) => puts[i].promise,
+    resume: async (i: number) => {
+      await session.send('Fetch.continueRequest', { requestId: await puts[i].promise });
+    },
+    detach: () => session.detach(),
+  };
+}
+
+for (const mode of ['pending undo', 'repeated undo', 'repeated redo'] as const) {
+  test(`split history survives ${mode} conflicts through save and reopen`, { timeout: 45000 }, async t => {
+    const f = await setup(t);
+    if (!f) return;
+    await f.split();
+    await f.done();
+    const split = (await f.read()).map(n => n.id);
+    const redo = mode === 'repeated redo';
+    if (redo) await f.history();
+    const pending = mode === 'pending undo';
+    if (pending) await Promise.all([f.saved(), f.drag(f.node.id)]);
+    const statuses: number[] = [];
+    f.page.on('response', r => {
+      if (r.url() === f.endpoint && r.request().method() === 'PUT') statuses.push(r.status());
+    });
+    const notes: string[] = [];
+    const conflict = async () => {
+      const { node } = await f.store.addNode(f.project.id, f.canvas.id, {
+        type: 'text', position: { x: 400 + notes.length * 150, y: 530 }, data: { label: 'Other' },
+      });
+      notes.push(node.id);
+    };
+    const release = await pausePut(f, pending ? 'Response' : 'Request');
+    await f.pressHistory(redo);
+    await release.wait(0);
+    if (pending) await f.pressHistory();
+    await conflict();
+    const saved = f.page.waitForResponse(r => r.url() === f.endpoint && r.request().method() === 'PUT' &&
+      r.ok() && statuses.includes(409));
+    if (pending) {
+      await release.resume(0);
+      await release.detach();
+    } else {
+      await release.resume(0);
+      await release.wait(1);
+      await conflict();
+      await release.resume(1);
+      await release.detach();
+    }
+    await saved;
+    assert.deepEqual(statuses, pending ? [200, 409, 200] : [409, 409, 409, 200]);
+    notes.push(await addRemoteNote(f));
+    const undone = [...(redo ? [f.node.id] : split), ...notes].sort();
+    const redone = [...(redo ? split : [f.node.id]), ...notes].sort();
+    assert.deepEqual((await f.history()).map(n => n.id).sort(), undone);
+    assert.deepEqual((await f.history(true)).map(n => n.id).sort(), redone);
+    await reopen(f, redone);
   });
 }

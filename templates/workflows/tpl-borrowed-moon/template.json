@@ -1,0 +1,266 @@
+{
+  "id": "tpl-borrowed-moon",
+  "name": "碗里的月亮 · 仙侠漫剧",
+  "description": "月亮掉进送信人的碗里。把它送回天上时，另一轮月亮睁开了眼。替换分镜中方括号内的角色设定。用一张正、侧、背三视图分别生成三幅竖屏画面，每幅接一段动作和一句独白。修改台词时请同步修改同号配音。",
+  "category": "comic-drama",
+  "kind": "comic-drama",
+  "aspectRatio": "9:16",
+  "author": "nateEc",
+  "badge": "三视图漫剧",
+  "estCost": "~$0.31",
+  "durationLabel": "15s",
+  "posterGradient": "linear-gradient(146deg, #08132d 0%, #443362 55%, #b04539 100%)",
+  "posterAccent": "#f3d897",
+  "posterTag": "云海异闻",
+  "tags": [
+    "仙侠",
+    "动态漫画",
+    "三视图",
+    "第一人称旁白"
+  ],
+  "i18n": {
+    "en-US": {
+      "name": "Borrowed Moon · A Xianxia Motion Comic",
+      "description": "A courier finds the moon in her bowl. When she returns it, a second moon opens its eye. Replace the bracketed character brief. Three vertical panels each reference the same front, profile and back views. Pair each five-second shot with its numbered narration and caption.",
+      "badge": "Character sheet",
+      "posterTag": "CLOUD SEA",
+      "tags": [
+        "xianxia",
+        "motion comic",
+        "character turnaround",
+        "narration"
+      ]
+    }
+  },
+  "createdAt": "2026-12-27T00:00:00.000+08:00",
+  "nodes": [
+    {
+      "id": "script",
+      "type": "script",
+      "position": { "x": 60, "y": 1180 },
+      "data": {
+        "label": "碗里的月亮 · 人物与分镜",
+        "nodeType": "script",
+        "status": "idle",
+        "mode": "manual",
+        "autoCreateWorkflow": false,
+        "aspectRatio": "9:16",
+        "prompt": "Character: [an adult sky courier with a long braided ponytail, a crescent hairpin above her left ear, a red scarf fastened by a brass bell, ink-blue robes and a jade bowl].",
+        "scriptShots": [
+          {
+            "id": "beat-1",
+            "index": 1,
+            "title": "01 · 坠月",
+            "scene": "送信人在玉碗中发现一轮小月亮。",
+            "visualPrompt": "Single panel. Look over the courier’s shoulder at a tiny glowing moon floating in the jade bowl. Her left profile and crescent pin frame the upper left edge. The cloud sea beyond is black, with a round gap where the moon belongs.",
+            "dialogue": "昨夜，月亮掉进了我的碗里。",
+            "durationSec": 5
+          },
+          {
+            "id": "beat-2",
+            "index": 2,
+            "title": "02 · 还月",
+            "scene": "她踏云而上，举碗将金色的月亮送回天空。",
+            "visualPrompt": "Single panel. Low wide view of the courier balancing on a curled cloud above the mountain ridge. She raises the bowl with both hands. One small golden moon hovers just above its lip and her red scarf trails to the left.",
+            "dialogue": "我踩着云，把它送回天上。",
+            "durationSec": 5
+          },
+          {
+            "id": "beat-3",
+            "index": 3,
+            "title": "03 · 睁眼",
+            "scene": "另一轮白月睁开眼，盯住送信人。",
+            "visualPrompt": "Single panel. Back view of the courier in silhouette at the lower right above the caption area. The returned golden moon is high on the left. A much larger pearl-white disc behind it has one fine closed eyelid along its diameter.",
+            "dialogue": "可天上那一轮，睁开了眼。",
+            "durationSec": 5
+          }
+        ]
+      }
+    },
+    {
+      "id": "sheet",
+      "type": "image",
+      "position": { "x": 670, "y": 1170 },
+      "data": {
+        "label": "角色三视图 · Turnaround",
+        "nodeType": "image",
+        "status": "idle",
+        "mode": "text-to-image",
+        "model": "google/nano-banana-3/text-to-image",
+        "aspectRatio": "16:9",
+        "prompt": "One clean landscape character turnaround. Three evenly spaced full-length views of the same adult courier, front, profile and back. Neutral pose, identical proportions and scale, bowl held at her side. Clear silhouette and clothing seams, crisp ink contours and flat cel colors, plain warm paper background. No scenery, text, dividers or watermarks."
+      }
+    },
+    {
+      "id": "frame-1",
+      "type": "image",
+      "position": { "x": 1320, "y": 70 },
+      "data": {
+        "label": "01 · 坠月",
+        "nodeType": "image",
+        "status": "idle",
+        "mode": "image-to-image",
+        "model": "google/nano-banana-3/edit",
+        "aspectRatio": "9:16",
+        "prompt": "Single panel. Look over the courier’s shoulder at a tiny glowing moon floating in the jade bowl. Her left profile and crescent pin frame the upper left edge. The cloud sea beyond is black, with a round gap where the moon belongs. Use the turnaround only for identity. Draw the courier once in the same outfit. One 9:16 illustration with clean ink outlines, cel shading, indigo shadows and red and gold accents. Leave the lower quarter clear for captions. No grids, text or borders."
+      }
+    },
+    {
+      "id": "clip-1",
+      "type": "video",
+      "position": { "x": 1940, "y": 70 },
+      "data": {
+        "label": "01 · 水中推近",
+        "nodeType": "video",
+        "status": "idle",
+        "mode": "image-to-video",
+        "model": "minimax/h3-developer/image-to-video",
+        "aspectRatio": "9:16",
+        "resolution": "720p",
+        "durationSec": 5,
+        "prompt": "Push toward the water. A ripple passes under the little moon but the moon stays round. The courier holds her breath. A glint travels along her crescent pin. Restrained parallax between hand-painted layers. Preserve ink contours and cel shading. No cuts, lettering, dialogue or music."
+      }
+    },
+    {
+      "id": "vo-1",
+      "type": "audio",
+      "position": { "x": 1910, "y": 680 },
+      "data": {
+        "label": "01 · 旁白",
+        "nodeType": "audio",
+        "status": "idle",
+        "mode": "text-to-speech",
+        "model": "google/gemini-2.5-flash-tts",
+        "voiceId": "Kore",
+        "speakerVoice": "Kore",
+        "audioTrackKind": "voiceover",
+        "dialogueText": "昨夜，月亮掉进了我的碗里。",
+        "prompt": "昨夜，月亮掉进了我的碗里。"
+      }
+    },
+    {
+      "id": "frame-2",
+      "type": "image",
+      "position": { "x": 1320, "y": 1170 },
+      "data": {
+        "label": "02 · 还月",
+        "nodeType": "image",
+        "status": "idle",
+        "mode": "image-to-image",
+        "model": "google/nano-banana-3/edit",
+        "aspectRatio": "9:16",
+        "prompt": "Single panel. Low wide view of the courier balancing on a curled cloud above the mountain ridge. She raises the bowl with both hands. One small golden moon hovers just above its lip and her red scarf trails to the left. Use the turnaround only for identity. Draw the courier once in the same outfit. One 9:16 illustration with clean ink outlines, cel shading, indigo shadows and red and gold accents. Leave the lower quarter clear for captions. No grids, text or borders."
+      }
+    },
+    {
+      "id": "clip-2",
+      "type": "video",
+      "position": { "x": 1940, "y": 1170 },
+      "data": {
+        "label": "02 · 仰拍跟月",
+        "nodeType": "video",
+        "status": "idle",
+        "mode": "image-to-video",
+        "model": "minimax/h3-developer/image-to-video",
+        "aspectRatio": "9:16",
+        "resolution": "720p",
+        "durationSec": 5,
+        "prompt": "The cloud rises past two staggered ridgelines. The small moon lifts free of the bowl and drifts up to the left. Her scarf lags, then settles. Tilt with the moon. Restrained parallax between hand-painted layers. Preserve ink contours and cel shading. No cuts, lettering, dialogue or music."
+      }
+    },
+    {
+      "id": "vo-2",
+      "type": "audio",
+      "position": { "x": 1910, "y": 1780 },
+      "data": {
+        "label": "02 · 旁白",
+        "nodeType": "audio",
+        "status": "idle",
+        "mode": "text-to-speech",
+        "model": "google/gemini-2.5-flash-tts",
+        "voiceId": "Kore",
+        "speakerVoice": "Kore",
+        "audioTrackKind": "voiceover",
+        "dialogueText": "我踩着云，把它送回天上。",
+        "prompt": "我踩着云，把它送回天上。"
+      }
+    },
+    {
+      "id": "frame-3",
+      "type": "image",
+      "position": { "x": 1320, "y": 2270 },
+      "data": {
+        "label": "03 · 睁眼",
+        "nodeType": "image",
+        "status": "idle",
+        "mode": "image-to-image",
+        "model": "google/nano-banana-3/edit",
+        "aspectRatio": "9:16",
+        "prompt": "Single panel. Back view of the courier in silhouette at the lower right above the caption area. The returned golden moon is high on the left. A much larger pearl-white disc behind it has one fine closed eyelid along its diameter. Use the turnaround only for identity. Draw the courier once in the same outfit. One 9:16 illustration with clean ink outlines, cel shading, indigo shadows and red and gold accents. Leave the lower quarter clear for captions. No grids, text or borders."
+      }
+    },
+    {
+      "id": "clip-3",
+      "type": "video",
+      "position": { "x": 1940, "y": 2270 },
+      "data": {
+        "label": "03 · 白月睁眼",
+        "nodeType": "video",
+        "status": "idle",
+        "mode": "image-to-video",
+        "model": "minimax/h3-developer/image-to-video",
+        "aspectRatio": "9:16",
+        "resolution": "720p",
+        "durationSec": 5,
+        "prompt": "Hold on two moons. The larger disc opens one enormous ink-black eye. Its pupil turns toward the courier. Her brass bell trembles once. Freeze on that gaze. Restrained parallax between hand-painted layers. Preserve ink contours and cel shading. No cuts, lettering, dialogue or music."
+      }
+    },
+    {
+      "id": "vo-3",
+      "type": "audio",
+      "position": { "x": 1910, "y": 2880 },
+      "data": {
+        "label": "03 · 旁白",
+        "nodeType": "audio",
+        "status": "idle",
+        "mode": "text-to-speech",
+        "model": "google/gemini-2.5-flash-tts",
+        "voiceId": "Kore",
+        "speakerVoice": "Kore",
+        "audioTrackKind": "voiceover",
+        "dialogueText": "可天上那一轮，睁开了眼。",
+        "prompt": "可天上那一轮，睁开了眼。"
+      }
+    },
+    {
+      "id": "cut",
+      "type": "editor",
+      "position": { "x": 2570, "y": 1240 },
+      "data": {
+        "label": "碗里的月亮 · 竖屏漫剧",
+        "nodeType": "editor",
+        "status": "idle",
+        "aspectRatio": "9:16",
+        "resolution": "720p",
+        "fps": 24,
+        "keepClipAudio": false,
+        "burnSubtitles": true
+      }
+    }
+  ],
+  "edges": [
+    { "id": "script-to-sheet", "source": "script", "sourceHandle": "out_text", "target": "sheet", "targetHandle": "prompt" },
+    { "id": "sheet-to-frame-1", "source": "sheet", "sourceHandle": "out_image", "target": "frame-1", "targetHandle": "ref_image" },
+    { "id": "frame-1-to-clip-1", "source": "frame-1", "sourceHandle": "out_image", "target": "clip-1", "targetHandle": "first_frame" },
+    { "id": "clip-1-to-cut", "source": "clip-1", "sourceHandle": "out_video", "target": "cut", "targetHandle": "video" },
+    { "id": "vo-1-to-cut", "source": "vo-1", "sourceHandle": "out_audio", "target": "cut", "targetHandle": "audio" },
+    { "id": "sheet-to-frame-2", "source": "sheet", "sourceHandle": "out_image", "target": "frame-2", "targetHandle": "ref_image" },
+    { "id": "frame-2-to-clip-2", "source": "frame-2", "sourceHandle": "out_image", "target": "clip-2", "targetHandle": "first_frame" },
+    { "id": "clip-2-to-cut", "source": "clip-2", "sourceHandle": "out_video", "target": "cut", "targetHandle": "video" },
+    { "id": "vo-2-to-cut", "source": "vo-2", "sourceHandle": "out_audio", "target": "cut", "targetHandle": "audio" },
+    { "id": "sheet-to-frame-3", "source": "sheet", "sourceHandle": "out_image", "target": "frame-3", "targetHandle": "ref_image" },
+    { "id": "frame-3-to-clip-3", "source": "frame-3", "sourceHandle": "out_image", "target": "clip-3", "targetHandle": "first_frame" },
+    { "id": "clip-3-to-cut", "source": "clip-3", "sourceHandle": "out_video", "target": "cut", "targetHandle": "video" },
+    { "id": "vo-3-to-cut", "source": "vo-3", "sourceHandle": "out_audio", "target": "cut", "targetHandle": "audio" }
+  ]
+}

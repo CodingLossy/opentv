@@ -1,0 +1,248 @@
+{
+  "id": "tpl-deciding-vote-9x16",
+  "name": "关键一票 · 9:16 豪门复仇短剧",
+  "description": "他剪了她的工牌。五秒后，她坐上了他的董事长席位。改写分镜脚本里方括号内的人物和场景，用首帧作参考，生成三段视频。修改台词时，请同步修改对应的旁白节点。",
+  "category": "short-drama",
+  "kind": "short-drama",
+  "aspectRatio": "9:16",
+  "author": "nateEc",
+  "badge": "三镜反转",
+  "estCost": "~$0.29",
+  "durationLabel": "15s",
+  "posterGradient": "linear-gradient(140deg, #161612 0%, #49202d 58%, #79422f 100%)",
+  "posterAccent": "#efc16a",
+  "posterTag": "董事会风云",
+  "tags": [
+    "竖屏短剧",
+    "豪门复仇",
+    "三秒开场",
+    "角色一致性"
+  ],
+  "i18n": {
+    "en-US": {
+      "name": "The Deciding Vote · 9:16 Boardroom Revenge",
+      "description": "He cuts her badge in two. Five seconds later she takes his seat as chair. Edit the bracketed lead and setting in the script. The opening frame anchors all three shots. When changing a caption, update its numbered voiceover too.",
+      "badge": "Three shots",
+      "posterTag": "BOARDROOM DRAMA",
+      "tags": [
+        "vertical drama",
+        "revenge",
+        "three-second hook",
+        "character continuity"
+      ]
+    }
+  },
+  "createdAt": "2026-12-27T00:00:00.000+08:00",
+  "nodes": [
+    {
+      "id": "script",
+      "type": "script",
+      "position": { "x": 80, "y": 720 },
+      "data": {
+        "label": "关键一票 · 分镜与字幕",
+        "nodeType": "script",
+        "status": "idle",
+        "mode": "manual",
+        "aspectRatio": "9:16",
+        "autoCreateWorkflow": false,
+        "prompt": "Lead: [a 38-year-old billionaire founder with a blunt black bob, an ivory suit and a burgundy scarf]. Setting: [a walnut boardroom above the city at dawn, warm light from the right].",
+        "scriptShots": [
+          {
+            "id": "beat-1",
+            "index": 1,
+            "title": "剪断工牌",
+            "scene": "长桌前，一把剪刀剪断女主的工牌。",
+            "visualPrompt": "Tight vertical close-up. A pair of open silver shears straddles a plain teal ID badge in the foreground. Behind it the lead meets the chairman’s gaze, face sharp in the upper third. Only his pinstriped cuff and hand enter from frame left.",
+            "motionPrompt": "In the first three seconds the blades snap shut and the two halves drop onto the table. Rack focus to the lead. She stays still, then smiles without speaking. One continuous shot.",
+            "dialogue": "他当众剪了我的工牌。",
+            "durationSec": 5
+          },
+          {
+            "id": "beat-2",
+            "index": 2,
+            "title": "收购反击",
+            "scene": "原董事长离席，女主坐上主位，举起金色表决牌。",
+            "visualPrompt": "Use the reference for the same lead, clothes, room and light. Medium shot down the long table. The lead stands at the head of the table with one hand on the empty black chair. A gold voting paddle rests on the table. Remove the shears. Directors line both sides.",
+            "motionPrompt": "The lead sits in the black chair and raises the gold paddle. The directors stand in response. The man in pinstripes leaves frame left. Slow forward push, mouths closed.",
+            "dialogue": "我买下公司，罢免了他。",
+            "durationSec": 5
+          },
+          {
+            "id": "beat-3",
+            "index": 3,
+            "title": "最后一票",
+            "scene": "门外有人投出反对票，手上戴着父亲下葬时的戒指。",
+            "visualPrompt": "Match the reference lead and boardroom. Over the shoulder of an unseen voter at the door. A hand wearing a distinctive black jade signet ring rests on a red voting paddle in the foreground. The lead sits at the far end of the table. Keep the voter’s face out of frame.",
+            "motionPrompt": "The ringed hand raises the red paddle in opposition. The lead freezes. Rack focus from her eyes to the jade ring. Hold on the ring for the final second. Never reveal the voter.",
+            "dialogue": "等等，那枚戒指跟我爸下葬了。",
+            "durationSec": 5
+          }
+        ]
+      }
+    },
+    {
+      "id": "frame-1",
+      "type": "image",
+      "position": { "x": 650, "y": 560 },
+      "data": {
+        "label": "01 · 剪断工牌",
+        "nodeType": "image",
+        "status": "idle",
+        "mode": "text-to-image",
+        "model": "google/nano-banana-3/text-to-image",
+        "aspectRatio": "9:16",
+        "prompt": "Tight vertical close-up. A pair of open silver shears straddles a plain teal ID badge in the foreground. Behind it the lead meets the chairman’s gaze, face sharp in the upper third. Only his pinstriped cuff and hand enter from frame left. Vertical 9:16 film still. Keep the bottom quarter clear for captions. No lettering or logos."
+      }
+    },
+    {
+      "id": "clip-1",
+      "type": "video",
+      "position": { "x": 1900, "y": 80 },
+      "data": {
+        "label": "01 · 开场",
+        "nodeType": "video",
+        "status": "idle",
+        "mode": "image-to-video",
+        "model": "minimax/h3-developer/image-to-video",
+        "aspectRatio": "9:16",
+        "resolution": "720p",
+        "durationSec": 5,
+        "prompt": "In the first three seconds the blades snap shut and the two halves drop onto the table. Rack focus to the lead. She stays still, then smiles without speaking. One continuous shot."
+      }
+    },
+    {
+      "id": "vo-1",
+      "type": "audio",
+      "position": { "x": 1870, "y": 688 },
+      "data": {
+        "label": "01 · 内心旁白",
+        "nodeType": "audio",
+        "status": "idle",
+        "model": "google/gemini-2.5-flash-tts",
+        "mode": "text-to-speech",
+        "audioTrackKind": "voiceover",
+        "dialogueText": "他当众剪了我的工牌。",
+        "prompt": "他当众剪了我的工牌。"
+      }
+    },
+    {
+      "id": "frame-2",
+      "type": "image",
+      "position": { "x": 1300, "y": 1060 },
+      "data": {
+        "label": "02 · 收购反击",
+        "nodeType": "image",
+        "status": "idle",
+        "mode": "image-to-image",
+        "model": "google/nano-banana-3/edit",
+        "aspectRatio": "9:16",
+        "prompt": "Use the reference for the same lead, clothes, room and light. Medium shot down the long table. The lead stands at the head of the table with one hand on the empty black chair. A gold voting paddle rests on the table. Remove the shears. Directors line both sides. Vertical 9:16 film still. Keep the bottom quarter clear for captions. No lettering or logos."
+      }
+    },
+    {
+      "id": "clip-2",
+      "type": "video",
+      "position": { "x": 1900, "y": 1060 },
+      "data": {
+        "label": "02 · 反击",
+        "nodeType": "video",
+        "status": "idle",
+        "mode": "image-to-video",
+        "model": "minimax/h3-developer/image-to-video",
+        "aspectRatio": "9:16",
+        "resolution": "720p",
+        "durationSec": 5,
+        "prompt": "The lead sits in the black chair and raises the gold paddle. The directors stand in response. The man in pinstripes leaves frame left. Slow forward push, mouths closed."
+      }
+    },
+    {
+      "id": "vo-2",
+      "type": "audio",
+      "position": { "x": 1870, "y": 1668 },
+      "data": {
+        "label": "02 · 内心旁白",
+        "nodeType": "audio",
+        "status": "idle",
+        "model": "google/gemini-2.5-flash-tts",
+        "mode": "text-to-speech",
+        "audioTrackKind": "voiceover",
+        "dialogueText": "我买下公司，罢免了他。",
+        "prompt": "我买下公司，罢免了他。"
+      }
+    },
+    {
+      "id": "frame-3",
+      "type": "image",
+      "position": { "x": 1300, "y": 2040 },
+      "data": {
+        "label": "03 · 最后一票",
+        "nodeType": "image",
+        "status": "idle",
+        "mode": "image-to-image",
+        "model": "google/nano-banana-3/edit",
+        "aspectRatio": "9:16",
+        "prompt": "Match the reference lead and boardroom. Over the shoulder of an unseen voter at the door. A hand wearing a distinctive black jade signet ring rests on a red voting paddle in the foreground. The lead sits at the far end of the table. Keep the voter’s face out of frame. Vertical 9:16 film still. Keep the bottom quarter clear for captions. No lettering or logos."
+      }
+    },
+    {
+      "id": "clip-3",
+      "type": "video",
+      "position": { "x": 1900, "y": 2040 },
+      "data": {
+        "label": "03 · 悬念",
+        "nodeType": "video",
+        "status": "idle",
+        "mode": "image-to-video",
+        "model": "minimax/h3-developer/image-to-video",
+        "aspectRatio": "9:16",
+        "resolution": "720p",
+        "durationSec": 5,
+        "prompt": "The ringed hand raises the red paddle in opposition. The lead freezes. Rack focus from her eyes to the jade ring. Hold on the ring for the final second. Never reveal the voter."
+      }
+    },
+    {
+      "id": "vo-3",
+      "type": "audio",
+      "position": { "x": 1870, "y": 2648 },
+      "data": {
+        "label": "03 · 内心旁白",
+        "nodeType": "audio",
+        "status": "idle",
+        "model": "google/gemini-2.5-flash-tts",
+        "mode": "text-to-speech",
+        "audioTrackKind": "voiceover",
+        "dialogueText": "等等，那枚戒指跟我爸下葬了。",
+        "prompt": "等等，那枚戒指跟我爸下葬了。"
+      }
+    },
+    {
+      "id": "cut",
+      "type": "editor",
+      "position": { "x": 2560, "y": 1160 },
+      "data": {
+        "label": "关键一票 · 竖屏成片",
+        "nodeType": "editor",
+        "status": "idle",
+        "aspectRatio": "9:16",
+        "resolution": "720p",
+        "fps": 24,
+        "keepClipAudio": false,
+        "burnSubtitles": false
+      }
+    }
+  ],
+  "edges": [
+    { "id": "script-to-frame-1", "source": "script", "sourceHandle": "out_text", "target": "frame-1", "targetHandle": "prompt" },
+    { "id": "frame-1-to-clip-1", "source": "frame-1", "sourceHandle": "out_image", "target": "clip-1", "targetHandle": "first_frame" },
+    { "id": "clip-1-to-cut", "source": "clip-1", "sourceHandle": "out_video", "target": "cut", "targetHandle": "video" },
+    { "id": "vo-1-to-cut", "source": "vo-1", "sourceHandle": "out_audio", "target": "cut", "targetHandle": "audio" },
+    { "id": "frame-1-to-frame-2", "source": "frame-1", "sourceHandle": "out_image", "target": "frame-2", "targetHandle": "ref_image" },
+    { "id": "frame-2-to-clip-2", "source": "frame-2", "sourceHandle": "out_image", "target": "clip-2", "targetHandle": "first_frame" },
+    { "id": "clip-2-to-cut", "source": "clip-2", "sourceHandle": "out_video", "target": "cut", "targetHandle": "video" },
+    { "id": "vo-2-to-cut", "source": "vo-2", "sourceHandle": "out_audio", "target": "cut", "targetHandle": "audio" },
+    { "id": "frame-1-to-frame-3", "source": "frame-1", "sourceHandle": "out_image", "target": "frame-3", "targetHandle": "ref_image" },
+    { "id": "frame-3-to-clip-3", "source": "frame-3", "sourceHandle": "out_image", "target": "clip-3", "targetHandle": "first_frame" },
+    { "id": "clip-3-to-cut", "source": "clip-3", "sourceHandle": "out_video", "target": "cut", "targetHandle": "video" },
+    { "id": "vo-3-to-cut", "source": "vo-3", "sourceHandle": "out_audio", "target": "cut", "targetHandle": "audio" }
+  ]
+}

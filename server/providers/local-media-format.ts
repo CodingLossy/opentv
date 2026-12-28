@@ -29,3 +29,13 @@ export function isMediaContent(buffer: Buffer) {
     [0, 1, 2, 3].every(index => start + size * index >= buffer.length || buffer[start + size * index] === 0x47) &&
     /[\x00-\x08\x0b\x0e-\x1f\x7f\ufffd]/.test(buffer.toString('utf8', 0, size * 4)));
 }
+
+const tensorSidecars = new Set(['.pt', '.pth', '.ckpt', '.pkl']);
+
+/** A completed torch.save zip or binary pickle saved beside video clips. */
+export function isTensorSidecar(buffer: Buffer, filename: string) {
+  const ext = /\.[^.\\/]+$/.exec(filename.toLowerCase())?.[0] ?? '';
+  if (!tensorSidecars.has(ext)) return false;
+  if (buffer.length >= 4 && buffer.toString('latin1', 0, 4) === 'PK\x03\x04') return true;
+  return buffer.length >= 2 && buffer[0] === 0x80 && buffer[1]! >= 2 && buffer[1]! <= 5;
+}

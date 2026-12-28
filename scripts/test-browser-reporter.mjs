@@ -16,6 +16,7 @@ function transient(error) {
 async function* classify(source) {
   const retry = new Set();
   const blocked = new Set();
+  const passed = new Set();
   for await (const event of source) {
     const { type, data } = event;
     if (type === 'test:fail' && !data.todo && data.details.error?.failureType !== 'subtestsFailed') {
@@ -23,11 +24,20 @@ async function* classify(source) {
       if (file && transient(data.details.error)) retry.add(file);
       else blocked.add(file);
     }
-    if (type === 'test:summary' && !data.file) {
-      writeFileSync(process.env.OPENTV_BROWSER_REPORT, JSON.stringify({
-        retry: [...retry].filter(file => !blocked.has(file)),
-        blocked: blocked.size > 0 || data.counts.cancelled > 0,
-      }));
+    if (type === 'test:summary') {
+      if (data.file) {
+        if (data.success && data.counts.tests > 0 && data.counts.failed === 0 && data.counts.cancelled === 0) {
+          passed.add(data.file);
+        } else {
+          passed.delete(data.file);
+        }
+      } else {
+        writeFileSync(process.env.OPENTV_BROWSER_REPORT, JSON.stringify({
+          retry: [...retry].filter(file => !blocked.has(file)),
+          blocked: blocked.size > 0 || data.counts.cancelled > 0,
+          passed: [...passed].filter(file => !blocked.has(file)),
+        }));
+      }
     }
     yield event;
   }

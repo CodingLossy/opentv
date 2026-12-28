@@ -22,11 +22,11 @@ import { hasConnectionContent, markConnectionChanges, reconnectScriptShots } fro
 import { completeGroups, includesWholeGroup, normalizeGroups } from '@shared/canvas-groups';
 import type { GroupPlacement, Measurements } from '@shared/group-placement';
 import { canvasPersistence, matchesSavedCanvas } from './canvasPersistence';
-import { recoveryFields, type CanvasDraft, type DraftKey } from './canvasDrafts';
+import type { CanvasDraft, DraftKey } from './canvasDrafts';
 import { watchCanvasCache, withoutCanvases } from './canvasCache';
 import { canvasUpdate, nodeSelectionChange, rememberCanvasBase } from './canvasBase';
-import { markGridSplit, restoreGridSplit } from './gridSplitHistory';
-import { groupHistory, remainingHistory, restoreGroupEdit, type CanvasHistorySnapshot } from './canvasHistory';
+import { groupHistory, historyEdit, remainingHistory, type CanvasHistorySnapshot } from './canvasHistory';
+import type { reconcileCanvas } from './reconcileCanvas';
 import { canvasSaves as standaloneSaves, createCanvasSaves } from './canvasSaves';
 import {
   isSessionSnapshotStale,
@@ -827,6 +827,7 @@ export interface AppState extends ConfirmationState {
   usageAnalytics: UsageAnalyticsSummary | null;
 
   historyPast: Record<string, CanvasHistorySnapshot[]>;
+  reconcileRecovery?: typeof reconcileCanvas;
   historyFuture: Record<string, CanvasHistorySnapshot[]>;
   canUndo: boolean;
   canRedo: boolean;
@@ -1308,21 +1309,14 @@ function createAppStore(
     const snapshot = undo ? past.at(-1) : future[0];
     if (!snapshot) return;
 
-    const split = snapshot.gridSplit && restoreGridSplit(current, snapshot, snapshot.gridSplit);
-    const target = split?.target ?? restoreGroupEdit(current, snapshot);
-    const inverse = split?.inverse ?? structuredClone(snapshot.groupEdit ? groupHistory(current, target, snapshot.groupEdit.copy) : {
-      fields: target.fields && recoveryFields(current),
-      nodes: current.nodes, edges: current.edges, groups: current.groups,
-    });
+    const { edit, inverse } = historyEdit(current, snapshot);
+    // Replay only the difference between the conflict alternatives. The live
+    // result becomes the starting point for the opposite history direction.
+    const restored = snapshot.recoveryBase ? state.reconcileRecovery!(edit, current, snapshot.recoveryBase) : edit;
+    restored.updatedAt = new Date().toISOString();
+    if (snapshot.recoveryBase) inverse.recoveryBase = restored;
     const nextPast = undo ? remainingHistory(current, snapshot, past.slice(0, -1)) : [...past, inverse].slice(-50);
     const nextFuture = undo ? [inverse, ...future].slice(0, 50) : remainingHistory(current, snapshot, future.slice(1));
-    const { nodes, edges, groups = [], fields } = structuredClone(target);
-    const restored = {
-      ...current, ...(fields && recoveryFields(fields)),
-      nodes, edges, groups,
-      updatedAt: new Date().toISOString(),
-    };
-    if (snapshot.gridSplit) markGridSplit(restored, snapshot.gridSplit);
     store.setState({
       ...canvasUpdate(state, key, restored),
       historyPast: { ...state.historyPast, [key]: nextPast },

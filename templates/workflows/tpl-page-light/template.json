@@ -1,0 +1,266 @@
+{
+  "id": "tpl-page-light",
+  "name": "再读一页 · 夹书灯口播",
+  "description": "先拍夹书灯，再看转轴细节，最后由出镜人介绍。在分镜中替换商品，在第三张图里替换出镜人。演示和口播画面都用首张商品图作参考。修改字幕时同步修改同号配音，最后一句只接入对口型节点。导出竖屏视频和 SRT 字幕。",
+  "category": "commercial",
+  "kind": "video",
+  "aspectRatio": "9:16",
+  "author": "nateEc",
+  "badge": "商品口播",
+  "estCost": "~$0.30",
+  "durationLabel": "15s",
+  "posterGradient": "linear-gradient(132deg, #10242c 0%, #18545c 50%, #b26331 100%)",
+  "posterAccent": "#ffe49e",
+  "posterTag": "睡前阅读",
+  "tags": [
+    "商品广告",
+    "口播",
+    "口型同步",
+    "SRT 字幕"
+  ],
+  "i18n": {
+    "en-US": {
+      "name": "One More Page · Book Light Ad",
+      "description": "Open on the product, show the hinge, then cut to a presenter. Set the product in the script and the presenter in the third image. Both edits reference the original product frame. Change each caption and its numbered recording together. The final line goes through lip-sync once. Export a vertical ad and SRT captions.",
+      "badge": "Product demo",
+      "posterTag": "ONE MORE PAGE",
+      "tags": [
+        "e-commerce",
+        "product demo",
+        "lip-sync",
+        "SRT"
+      ]
+    }
+  },
+  "createdAt": "2026-12-27T00:00:00.000+08:00",
+  "nodes": [
+    {
+      "id": "script",
+      "type": "script",
+      "position": { "x": 60, "y": 1180 },
+      "data": {
+        "label": "再读一页 · 商品与台词",
+        "nodeType": "script",
+        "status": "idle",
+        "mode": "manual",
+        "autoCreateWorkflow": false,
+        "aspectRatio": "9:16",
+        "prompt": "Product to show in every shot: [a pocket clip-on book light, a flat petrol-blue spring clip, a single round brass pivot and a slim ivory light bar with rounded ends, unbranded].",
+        "scriptShots": [
+          {
+            "id": "beat-1",
+            "index": 1,
+            "title": "商品主图 · Hero",
+            "scene": "夹书灯立在石台上，铜轴掠过一道暖光。",
+            "visualPrompt": "Three-quarter product shot of one open book light on a low slate block. Its brass pivot faces camera on the left. Soft amber rim light reveals the edge of the matte clip. An open book falls out of focus behind it. Compose for a handheld vertical ad.",
+            "dialogue": "还想读一页，又怕开大灯？",
+            "durationSec": 5
+          },
+          {
+            "id": "beat-2",
+            "index": 2,
+            "title": "转轴特写 · Detail",
+            "scene": "手指轻压灯头，光斑落在书页上。",
+            "visualPrompt": "Use the reference as the exact product. Macro side view of its brass pivot and flat clip gripping the back cover of a cream book on a walnut nightstand. An adult reader’s fingertip rests on top of the light bar ready to tilt it. Preserve the silhouette, finish, proportions and any original label. One light only.",
+            "dialogue": "夹在书上，转一下灯头。",
+            "durationSec": 5
+          },
+          {
+            "id": "beat-3",
+            "index": 3,
+            "title": "出镜人 · Presenter",
+            "scene": "出镜人拿着打开的书，面向镜头。",
+            "visualPrompt": "Preserve the exact silhouette, finish, proportions and label of the reference light. A [woman in her thirties with a dark curly bob and oatmeal sweater] holds the open book below her chin. The same light clips to the outer edge, brass pivot visible. Warm bedside setting. Chest-up phone portrait, direct gaze, lips at rest and fully visible, face in upper half.",
+            "dialogue": "试试这盏夹书灯，读完这一章。",
+            "durationSec": 5
+          }
+        ]
+      }
+    },
+    {
+      "id": "frame-1",
+      "type": "image",
+      "position": { "x": 675, "y": 625 },
+      "data": {
+        "label": "商品主图 · Hero",
+        "nodeType": "image",
+        "status": "idle",
+        "mode": "text-to-image",
+        "model": "google/nano-banana-3/text-to-image",
+        "aspectRatio": "9:16",
+        "prompt": "Three-quarter product shot of one open book light on a low slate block. Its brass pivot faces camera on the left. Soft amber rim light reveals the edge of the matte clip. An open book falls out of focus behind it. Compose for a handheld vertical ad. Vertical 9:16 frame. Keep the bottom quarter clear for captions. No added lettering or watermarks."
+      }
+    },
+    {
+      "id": "clip-1",
+      "type": "video",
+      "position": { "x": 1940, "y": 70 },
+      "data": {
+        "label": "01 · 环绕",
+        "nodeType": "video",
+        "status": "idle",
+        "mode": "image-to-video",
+        "model": "minimax/h3-developer/image-to-video",
+        "aspectRatio": "9:16",
+        "resolution": "720p",
+        "durationSec": 5,
+        "prompt": "Make a slow thirty-degree orbit around the stationary product. Let one thin reflection move across the brass pivot. Preserve every edge and joint. Hold the final view for a beat. Single continuous shot. No dialogue, text, cuts or music."
+      }
+    },
+    {
+      "id": "vo-1",
+      "type": "audio",
+      "position": { "x": 1910, "y": 680 },
+      "data": {
+        "label": "01 · 旁白",
+        "nodeType": "audio",
+        "status": "idle",
+        "mode": "text-to-speech",
+        "model": "google/gemini-2.5-flash-tts",
+        "voiceId": "Kore",
+        "speakerVoice": "Kore",
+        "audioTrackKind": "voiceover",
+        "dialogueText": "还想读一页，又怕开大灯？",
+        "prompt": "还想读一页，又怕开大灯？"
+      }
+    },
+    {
+      "id": "frame-2",
+      "type": "image",
+      "position": { "x": 1320, "y": 1170 },
+      "data": {
+        "label": "转轴特写 · Detail",
+        "nodeType": "image",
+        "status": "idle",
+        "mode": "image-to-image",
+        "model": "google/nano-banana-3/edit",
+        "aspectRatio": "9:16",
+        "prompt": "Use the reference as the exact product. Macro side view of its brass pivot and flat clip gripping the back cover of a cream book on a walnut nightstand. An adult reader’s fingertip rests on top of the light bar ready to tilt it. Preserve the silhouette, finish, proportions and any original label. One light only. Vertical 9:16 frame. Keep the bottom quarter clear for captions. No added lettering or watermarks."
+      }
+    },
+    {
+      "id": "clip-2",
+      "type": "video",
+      "position": { "x": 1940, "y": 1170 },
+      "data": {
+        "label": "02 · 演示",
+        "nodeType": "video",
+        "status": "idle",
+        "mode": "image-to-video",
+        "model": "minimax/h3-developer/image-to-video",
+        "aspectRatio": "9:16",
+        "resolution": "720p",
+        "durationSec": 5,
+        "prompt": "The fingertip tilts the bar toward the page around its single hinge. The base stays clipped to the book. A narrow patch of warm light crosses the paper. Steady macro view. Single continuous shot. No dialogue, text, cuts or music."
+      }
+    },
+    {
+      "id": "vo-2",
+      "type": "audio",
+      "position": { "x": 1910, "y": 1780 },
+      "data": {
+        "label": "02 · 旁白",
+        "nodeType": "audio",
+        "status": "idle",
+        "mode": "text-to-speech",
+        "model": "google/gemini-2.5-flash-tts",
+        "voiceId": "Kore",
+        "speakerVoice": "Kore",
+        "audioTrackKind": "voiceover",
+        "dialogueText": "夹在书上，转一下灯头。",
+        "prompt": "夹在书上，转一下灯头。"
+      }
+    },
+    {
+      "id": "frame-3",
+      "type": "image",
+      "position": { "x": 1320, "y": 2270 },
+      "data": {
+        "label": "出镜人 · Presenter",
+        "nodeType": "image",
+        "status": "idle",
+        "mode": "image-to-image",
+        "model": "google/nano-banana-3/edit",
+        "aspectRatio": "9:16",
+        "prompt": "Preserve the exact silhouette, finish, proportions and label of the reference light. A [woman in her thirties with a dark curly bob and oatmeal sweater] holds the open book below her chin. The same light clips to the outer edge, brass pivot visible. Warm bedside setting. Chest-up phone portrait, direct gaze, lips at rest and fully visible, face in upper half. Vertical 9:16 frame. Keep the bottom quarter clear for captions. No added lettering or watermarks."
+      }
+    },
+    {
+      "id": "clip-3",
+      "type": "video",
+      "position": { "x": 1940, "y": 2270 },
+      "data": {
+        "label": "03 · 口播底片",
+        "nodeType": "video",
+        "status": "idle",
+        "mode": "image-to-video",
+        "model": "minimax/h3-developer/image-to-video",
+        "aspectRatio": "9:16",
+        "resolution": "720p",
+        "durationSec": 5,
+        "prompt": "The presenter looks directly at the camera and gives one small nod. Keep the book and light still below the chin. A steady, natural phone shot with a clear, resting mouth for later lip-sync. Single continuous shot. No dialogue, text, cuts or music."
+      }
+    },
+    {
+      "id": "vo-3",
+      "type": "audio",
+      "position": { "x": 1910, "y": 2880 },
+      "data": {
+        "label": "03 · 出镜配音",
+        "nodeType": "audio",
+        "status": "idle",
+        "mode": "text-to-speech",
+        "model": "google/gemini-2.5-flash-tts",
+        "voiceId": "Kore",
+        "speakerVoice": "Kore",
+        "audioTrackKind": "voiceover",
+        "dialogueText": "试试这盏夹书灯，读完这一章。",
+        "prompt": "试试这盏夹书灯，读完这一章。"
+      }
+    },
+    {
+      "id": "sync",
+      "type": "video",
+      "position": { "x": 2520, "y": 2270 },
+      "data": {
+        "label": "03 · 对口型",
+        "nodeType": "video",
+        "status": "idle",
+        "mode": "lipsync",
+        "model": "veed/lipsync",
+        "aspectRatio": "9:16",
+        "prompt": "Match the presenter to this recording. Keep the book light, framing and room unchanged. No text."
+      }
+    },
+    {
+      "id": "cut",
+      "type": "editor",
+      "position": { "x": 3110, "y": 1240 },
+      "data": {
+        "label": "再读一页 · 成片与字幕",
+        "nodeType": "editor",
+        "status": "idle",
+        "aspectRatio": "9:16",
+        "resolution": "720p",
+        "fps": 24,
+        "keepClipAudio": true,
+        "burnSubtitles": false
+      }
+    }
+  ],
+  "edges": [
+    { "id": "script-to-frame-1", "source": "script", "sourceHandle": "out_text", "target": "frame-1", "targetHandle": "prompt" },
+    { "id": "frame-1-to-clip-1", "source": "frame-1", "sourceHandle": "out_image", "target": "clip-1", "targetHandle": "first_frame" },
+    { "id": "clip-1-to-cut", "source": "clip-1", "sourceHandle": "out_video", "target": "cut", "targetHandle": "video" },
+    { "id": "vo-1-to-cut", "source": "vo-1", "sourceHandle": "out_audio", "target": "cut", "targetHandle": "audio" },
+    { "id": "frame-1-to-frame-2", "source": "frame-1", "sourceHandle": "out_image", "target": "frame-2", "targetHandle": "ref_image" },
+    { "id": "frame-2-to-clip-2", "source": "frame-2", "sourceHandle": "out_image", "target": "clip-2", "targetHandle": "first_frame" },
+    { "id": "clip-2-to-cut", "source": "clip-2", "sourceHandle": "out_video", "target": "cut", "targetHandle": "video" },
+    { "id": "vo-2-to-cut", "source": "vo-2", "sourceHandle": "out_audio", "target": "cut", "targetHandle": "audio" },
+    { "id": "frame-1-to-frame-3", "source": "frame-1", "sourceHandle": "out_image", "target": "frame-3", "targetHandle": "ref_image" },
+    { "id": "frame-3-to-clip-3", "source": "frame-3", "sourceHandle": "out_image", "target": "clip-3", "targetHandle": "first_frame" },
+    { "id": "clip-3-to-sync", "source": "clip-3", "sourceHandle": "out_video", "target": "sync", "targetHandle": "video" },
+    { "id": "vo-3-to-sync", "source": "vo-3", "sourceHandle": "out_audio", "target": "sync", "targetHandle": "audio" },
+    { "id": "sync-to-cut", "source": "sync", "sourceHandle": "out_video", "target": "cut", "targetHandle": "video" }
+  ]
+}

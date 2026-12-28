@@ -168,3 +168,45 @@ test('comic template keeps positional captions and independent narration after o
     audioPaths: plan.audioAssets.map(a => a.relativePath) };
   assert.deepEqual(await renderCase(server, doc, body, project.rootDir, '12'), { sub: 'A/B', voice: 'Y/-' });
 });
+
+test('boardroom template reuses the opening frame and syncs captions and narration after import', async t => {
+  const { server, image, video } = await fixture(t, true);
+  const { project, canvas } = await server.templateStore.instantiateProject(server.store, 'tpl-deciding-vote-9x16');
+  const script = canvas.nodes.find(n => n.type === 'script')!;
+  const lines = script.data.scriptShots!.map(shot => shot.dialogue);
+  assert.equal(lines.length, 3);
+  assert.ok(lines.every(line => line?.trim()));
+  assert.equal(new Set(lines).size, 3);
+  const refs: string[][] = [];
+  const frames: string[] = [];
+  const executor = new WorkflowExecutor(server.store, {
+    async generateText() { throw new Error('Manual shots should not require a text model'); },
+    async generateImage(input) {
+      refs.push(input.imagePaths ?? []);
+      return { model: 'image', outputs: [{ buffer: image, mimeType: 'image/png' }] };
+    },
+    async generateVideo(input) {
+      assert.equal(input.aspectRatio, '9:16');
+      assert.equal(input.durationSec, 5);
+      assert.ok(input.firstFramePath);
+      frames.push(input.firstFramePath);
+      return { model: 'video', outputs: [{ buffer: video, mimeType: 'video/mp4' }] };
+    },
+    async generateAudio(input) {
+      const index = lines.indexOf(input.text);
+      assert.ok(index >= 0);
+      return { model: 'audio', outputs: [{ buffer: tone(tones[index]), mimeType: 'audio/wav' }] };
+    },
+  });
+  for (const kind of ['script', 'image', 'video', 'audio']) {
+    for (const node of canvas.nodes.filter(n => n.type === kind)) await executor.runNode(project.id, canvas.id, node.id);
+  }
+  const doc = await server.store.getCanvas(project.id, canvas.id);
+  const images = doc.nodes.filter(n => n.type === 'image').map(n => path.join(project.rootDir, n.data.outputAssets![0].relativePath));
+  assert.deepEqual(refs, [[], [images[0]], [images[0]]]);
+  assert.deepEqual(frames, images);
+  const editor = doc.nodes.find(n => n.type === 'editor')!;
+  assert.equal(editor.data.aspectRatio, '9:16');
+  const cut = await renderCase(server, doc, { nodeId: editor.id, generateSrt: true }, project.rootDir, '123');
+  assert.deepEqual(cut, { sub: lines.join('/'), voice: 'A/B/C' });
+});

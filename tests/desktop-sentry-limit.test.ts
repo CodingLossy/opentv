@@ -351,6 +351,43 @@ for (const crashes of [0, 1, 3]) {
   });
 }
 
+for (const [damage, payload] of [
+  ['missing payload', undefined], ['null payload', null], ['payload without a session ID', { init: true, status: 'ok' }],
+] as const) {
+  test('a full outbox whose oldest session has a ' + damage + ' never blocks a launch', async t => {
+    const f = await fixture(t);
+    f.offline(true);
+    await f.capture(1, true);
+    for (let i = 0; i < 9; i++) {
+      t.mock.timers.tick(61_000);
+      await f.restart();
+    }
+    const saved = JSON.parse(await readFile(f.outbox, 'utf8'));
+    assert.equal(saved.queue.length, 20);
+    const damaged = saved.queue.find((item: { type: string }) => item.type === 'session');
+    const { sid } = damaged.payload;
+    damaged.payload = payload;
+    await writeFile(f.outbox, JSON.stringify(saved));
+    for (let i = 0; i < 4; i++) {
+      t.mock.timers.tick(61_000);
+      await f.restart();
+      const { queue } = JSON.parse(await readFile(f.outbox, 'utf8'));
+      assert.ok(queue.length <= 20);
+      assert.ok(queue.every((item: { type: string; payload?: { sid?: string } }) => item.type === 'event' || item.payload?.sid));
+    }
+    f.offline(false);
+    t.mock.timers.tick(61_000);
+    await f.restart();
+    assert.equal(f.events.filter(e => e.level === 'fatal').length, 1);
+    // The other half of the damaged pair is still a valid record. Every other session keeps both halves.
+    const sessions = f.sessions.filter(s => s.sid !== sid);
+    const starts = sessions.filter(s => s.init).map(s => s.sid);
+    const ends = sessions.filter(s => !s.init).map(s => s.sid);
+    assert.deepEqual(starts.slice(0, -1), ends);
+    assert.ok(ends.length >= 8, 'matched pairs: ' + ends.length);
+  });
+}
+
 test('a pre-ready startup crash is saved synchronously and delivered on the next launch', async t => {
   const f = await fixture(t);
   f.crashBeforeReady();

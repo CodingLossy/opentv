@@ -2,7 +2,7 @@ import { isMap, isSeq, parseDocument } from 'yaml';
 import { STATUS_CODES } from 'node:http';
 import path from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
-import { hasMediaExtension, isMediaContent } from './local-media-format.ts';
+import { hasMediaExtension, isMediaContent, isTensorSidecar } from './local-media-format.ts';
 import { isJsonStreamNumber, isStreamCount, isStreamField, isStreamNumber } from './comfy-stream-fields.ts';
 import { isHttpErrorDetail, isSerializedTransferFailure, isTransferCode, isTransferFailure } from './comfy-transfer-errors.ts';
 import { classifyDroppedFile } from '../../shared/asset-drop.ts';
@@ -747,7 +747,7 @@ export async function collectComfyOutputs(
         if (!mimeType && !checkSlot) {
           checkSlot = promptFile.test(filename) || isStreamCount(filename.replace(/\.(?:json|txt)$/i, '').toLowerCase());
         }
-        if (isAudioOnlyOgg(buffer) || hasValidAiffHeader(buffer, buffer.length) || isArchiveSidecar(buffer, header, filename)) continue;
+        if (isAudioOnlyOgg(buffer) || hasValidAiffHeader(buffer, buffer.length) || isArchiveSidecar(buffer, header, filename) || (!mimeType && !videoLabel && isTensorSidecar(buffer, filename))) continue;
         const audioHint = /^audio\//i.test(header?.trim() ?? '') || /^audio\//i.test(item.format ?? '');
         // Containers labelled as video can also carry a standalone soundtrack.
         const ambiguous = mimeType && /^video\/(?:mp4|webm|quicktime|x-matroska|x-msvideo|avi)$/.test(mimeType);

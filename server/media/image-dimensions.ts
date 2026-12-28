@@ -227,6 +227,16 @@ export function probeImageBufferDimensions(buffer: Uint8Array | Buffer, orient =
   );
 }
 
+/** EXIF orientation of a complete PNG or WebP file, which FFmpeg does not apply in every release. */
+export function probeChunkImageOrientation(buffer: Uint8Array): { orientation: number } | undefined {
+  const view = new DataView(buffer.buffer, buffer.byteOffset, buffer.byteLength);
+  const format = probePng(buffer, view, false) ? 'PNG' : probeWebp(buffer, view, false) ? 'WebP' : undefined;
+  if (!format) return undefined;
+  // Without the VP8X EXIF flag a WebP has no orientation, as in probeWebp.
+  const tagged = format === 'PNG' || (buffer[15] === 0x58 && (buffer[20]! & 8) !== 0);
+  return { orientation: (tagged ? chunkOrientation(buffer, view, format) : undefined) ?? 1 };
+}
+
 export async function probeImageFileDimensions(filePath: string): Promise<ImageDimensions | undefined> {
   let handle;
   try {

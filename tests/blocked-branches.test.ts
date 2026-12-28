@@ -12,7 +12,7 @@ import { compatibleCatalog } from '../shared/compatible-capabilities.ts';
 import type { CanvasDocument, CanvasNode, CanvasNodeData, NodeType } from '../shared/types.ts';
 import { makeValidPng, VALID_MP4_BUFFER } from './fixtures/media.ts';
 
-type Link = readonly [source: string, target: string];
+type Link = readonly [source: string, target: string, targetHandle?: string];
 interface Setup { nodes: Record<string, [NodeType, Partial<CanvasNodeData>?]>; links?: Link[]; locked?: string[]; existing?: boolean; discovered?: boolean }
 
 /** `clip` is a video model that accepts one image. Calls record exactly what each provider received. */
@@ -38,7 +38,7 @@ async function setup(t: TestContext, { nodes, links = [], locked = [], existing,
     id: 'hero-' + id, kind: 'character' as const, name: id, description: '', visualPrompt: '', refNodeId: id,
   })) });
   await store.updateCanvas(...ids, {
-    edges: links.map(([source, target]) => ({ id: `${source}-${target}`, source, target })),
+    edges: links.map(([source, target, targetHandle]) => ({ id: `${source}-${target}`, source, target, targetHandle })),
     consistencyLock: { locked: locked.length > 0, characterIds: locked.map(id => 'hero-' + id) },
   });
 
@@ -84,7 +84,7 @@ async function setup(t: TestContext, { nodes, links = [], locked = [], existing,
     for (const file of sheet) assert.ok(reader.includes(file), 'missing a fresh character image');
     assert.ok(!reader.includes(old.get(id) ?? ''), 'used an outdated character image');
   };
-  return { run, count, images, videos, failing, assertFresh };
+  return { executor, ids, run, count, images, videos, failing, assertFresh };
 }
 
 const clipNode: [NodeType, Partial<CanvasNodeData>] = ['video', { model: 'clip', providerId: 'studio', mode: 'reference-to-video' }];
@@ -123,6 +123,38 @@ test('keeps images shared with a valid video, and shots beside the blocked one',
   assert.equal(s.count('solo'), 0);
   assert.equal(job.nodeFailures?.find(failure => failure.nodeId === 'final')?.reason, 'skipped');
 });
+
+for (const [handle, batchCount, shared] of [
+  ['last_frame', 4, false], ['last_frame', 1, false], ['last_frame', 4, true], ['first_frame', 4, false],
+] as const) {
+  test(`HappyWan with a missing opposite frame and a ${shared ? 'shared' : 'private'} ${handle} batch of ${batchCount}`, async t => {
+    const nodes: Setup['nodes'] = {
+      frames: image(batchCount),
+      shot: ['video', { model: 'opendesign:happywan', mode: 'first-last-frame',
+        inputAssets: [{ id: 'saved', kind: 'image', name: 'saved.png', relativePath: 'assets/saved.png',
+          createdAt: '', role: handle === 'last_frame' ? 'first_frame' : 'end_frame' }] }],
+    };
+    const links: Link[] = [['frames', 'shot', handle]];
+    if (shared) {
+      nodes.wide = ['video', { mode: 'reference-to-video' }];
+      links.push(['frames', 'wide']);
+    }
+    const s = await setup(t, { nodes, links });
+    await assert.rejects(s.executor.runWorkflow(...s.ids, { all: true, stopOnError: true }), {
+      code: 'media_input_missing', message: /saved\.png/,
+    });
+    assert.equal(s.images.length, 0);
+    const { job, outputs } = await s.run();
+    assert.equal(job.status, 'error');
+    // Continue-on-error can detect excess first frames before checking the missing last frame.
+    assert.match(job.error ?? '', handle === 'first_frame'
+      ? /HappyWan 图生视频不支持首帧或尾帧与参考图混用/
+      : /saved\.png/);
+    assert.equal(s.images.length, shared || batchCount === 1 ? batchCount : 0);
+    assert.equal(s.videos.size, shared ? 1 : 0);
+    if (shared) await s.assertFresh(s.videos.get('wide')!, 'frames', outputs);
+  });
+}
 
 test('an unavailable model does not hold back its images', async t => {
   const s = await setup(t, { nodes: { sheet: image(4), offline: ['video', { model: 'offline', mode: 'reference-to-video' }] },

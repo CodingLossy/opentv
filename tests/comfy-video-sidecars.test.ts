@@ -640,4 +640,70 @@ for (const engine of ['comfyui', 'freevideo']) {
       }
     });
   }
+
+  it(engine + ' saves clips around tensor and checkpoint sidecars without dropping a failed slot', async t => {
+    const dir = await mkdtemp(join(tmpdir(), 'comfy-tensor-'));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const paths = ['take.mp4', 'take-2.mp4', 'take-3.mp4'].map(name => join(dir, name));
+    const clips = paths.map((_, i) => Buffer.concat([VALID_MP4_BUFFER, Buffer.from([0, 0, 0, 9, 102, 114, 101, 101, i])]));
+    const originals = paths.map((_, i) => Buffer.from('original ' + i));
+    const read = () => Promise.all(paths.map(path => readFile(path)));
+    // A protocol 4 pickle, and a zip archive as written by torch.save.
+    const pickle = Buffer.from('gASVMAAAAAAAAAB9lCiMBnRlbnNvcpSMCF9fbWFpbl9flIwGVGVuc29ylJOUKVKUjARzdGVwlEsDdS4=', 'base64');
+    const torchZip = Buffer.from('UEsDBBQAAAAAADBonF2Afzm3OQAAADkAAAAQAAAAYXJjaGl2ZS9kYXRhLnBrbIACfXEAKFgGAAAAdGVuc29ycQFjX19tYWluX18KVGVuc29yCnECKVJxA1gEAAAAc3RlcHEESwN1LlBLAwQUAAAAAAAwaJxdhT3jGQYAAAAGAAAAEQAAAGFyY2hpdmUvYnl0ZW9yZGVybGl0dGxlUEsDBBQAAAAAADBonF2bjtJtAQAAAAEAAAAPAAAAYXJjaGl2ZS92ZXJzaW9uM1BLAQIUAxQAAAAAADBonF2Afzm3OQAAADkAAAAQAAAAAAAAAAAAAACAAQAAAABhcmNoaXZlL2RhdGEucGtsUEsBAhQDFAAAAAAAMGicXYU94xkGAAAABgAAABEAAAAAAAAAAAAAAIABZwAAAGFyY2hpdmUvYnl0ZW9yZGVyUEsBAhQDFAAAAAAAMGicXZuO0m0BAAAAAQAAAA8AAAAAAAAAAAAAAIABnAAAAGFyY2hpdmUvdmVyc2lvblBLBQYAAAAAAwADALoAAADKAAAAAAA=', 'base64');
+    const service = new ProviderService(join(dir, 'config.json'));
+    const providerId = 'local-minimax-h3';
+    for (const ext of ['pt', 'pth', 'ckpt', 'pkl']) {
+      for (const sidecar of [pickle, torchZip]) {
+        const middle: Candidate = ['weights.' + ext, sidecar, 'application/octet-stream', 200, 'output'];
+        const { baseUrl } = await workflow(t, [['a.mp4', clips[0], 'video/mp4'], middle, ['c.mp4', clips[2], 'video/mp4']]);
+        await service.upsertProvider({ id: providerId, kind: 'local-video', name: 'Test', enabled: true,
+          baseUrl, notes: 'engine=' + engine });
+        const run = () => service.generateVideo({ providerId, model: 'local-h3', prompt: 'rain', saveToPath: paths[0] });
+        for (const status of [200, 206]) {
+          await Promise.all(paths.map((path, i) => writeFile(path, originals[i])));
+          setCompleteResponse([middle], status);
+          await run();
+          assert.deepEqual((await read()).slice(0, 2), [clips[0], clips[2]]);
+        }
+        // An incomplete transfer of the sidecar still blocks the batch.
+        await Promise.all(paths.map((path, i) => writeFile(path, originals[i])));
+        middle[3] = 200;
+        middle[6] = { cutAt: 8 };
+        await assert.rejects(run());
+        assert.deepEqual(await read(), originals);
+        middle[6] = undefined;
+      }
+      // A clip saved under a tensor name is still a clip.
+      {
+        const middle: Candidate = ['middle.' + ext, clips[1], 'application/octet-stream', 200, 'output'];
+        const { baseUrl } = await workflow(t, [['a.mp4', clips[0], 'video/mp4'], middle, ['c.mp4', clips[2], 'video/mp4']]);
+        await service.upsertProvider({ id: providerId, kind: 'local-video', name: 'Test', enabled: true,
+          baseUrl, notes: 'engine=' + engine });
+        await Promise.all(paths.map((path, i) => writeFile(path, originals[i])));
+        await service.generateVideo({ providerId, model: 'local-h3', prompt: 'rain', saveToPath: paths[0] });
+        assert.deepEqual(await read(), clips);
+      }
+      // An error body or a failed download under a tensor name keeps the saved takes.
+      for (const failure of ['text', 'json', 'declared-404'] as const) {
+        const middle: Candidate = ['middle.' + ext, Buffer.from('Video not found'), 'text/plain', 200, 'output'];
+        if (failure === 'json') {
+          middle[1] = Buffer.from('{"detail":"Not Found"}');
+          middle[2] = 'application/json';
+        }
+        if (failure === 'declared-404') {
+          middle[1] = Buffer.alloc(0);
+          middle[2] = undefined;
+          middle[3] = 404;
+          middle[5] = 'video/mp4';
+        }
+        const { baseUrl } = await workflow(t, [['a.mp4', clips[0], 'video/mp4'], middle, ['c.mp4', clips[2], 'video/mp4']]);
+        await service.upsertProvider({ id: providerId, kind: 'local-video', name: 'Test', enabled: true,
+          baseUrl, notes: 'engine=' + engine });
+        await Promise.all(paths.map((path, i) => writeFile(path, originals[i])));
+        await assert.rejects(service.generateVideo({ providerId, model: 'local-h3', prompt: 'rain', saveToPath: paths[0] }));
+        assert.deepEqual(await read(), originals, ext + ' ' + failure);
+      }
+    }
+  });
 }

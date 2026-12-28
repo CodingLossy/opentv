@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { runCommand } from '../child-processes.ts';
 import { probeMedia, resolveMediaBinaries } from './ffmpeg.ts';
-import { probeImageFileDimensions } from './image-dimensions.ts';
+import { probeChunkImageOrientation, probeImageBufferDimensions, probeImageFileDimensions } from './image-dimensions.ts';
 
 export const MIN_GRID_DIM = 1;
 export const MAX_GRID_DIM = 6;
@@ -11,6 +11,17 @@ export const MAX_GRID_PADDING_PX = 512;
 const MAX_SOURCE_BYTES = 64 * 1024 * 1024;
 const MAX_SOURCE_PIXELS = 100_000_000;
 const ALLOWED_IMAGE_FORMATS = 'png_pipe,jpeg_pipe,bmp_pipe,gif,webp_pipe,image2,mov,mp4,m4a,3gp,3g2,mj2';
+
+/** FFmpeg filters that turn stored pixels into the displayed ones, by EXIF orientation. */
+const ORIENTATION_FILTERS: Record<number, string> = {
+  2: 'hflip',
+  3: 'hflip,vflip',
+  4: 'vflip',
+  5: 'transpose=cclock_flip',
+  6: 'transpose=clock',
+  7: 'transpose=clock_flip',
+  8: 'transpose=cclock',
+};
 
 export interface GridSplitOptions {
   inputPath: string;
@@ -111,7 +122,12 @@ export async function splitGridImage(options: GridSplitOptions): Promise<GridSpl
     throw new Error('FFmpeg is required to split grid images.');
   }
 
-  const { width: sourceWidth, height: sourceHeight } = await resolveOrientedDimensions(inputPath, signal);
+  // The orientation chunk can follow the image data, so the header alone is not enough.
+  const source = await readFile(inputPath, { signal });
+  const chunkImage = probeChunkImageOrientation(source);
+  const orientFilter = chunkImage && ORIENTATION_FILTERS[chunkImage.orientation];
+  const { width: sourceWidth, height: sourceHeight } =
+    (chunkImage && probeImageBufferDimensions(source)) ?? await resolveOrientedDimensions(inputPath, signal);
   if (sourceWidth * sourceHeight > MAX_SOURCE_PIXELS) {
     throw new GridSplitValidationError('Source image exceeds the maximum supported pixel count.');
   }
@@ -130,7 +146,7 @@ export async function splitGridImage(options: GridSplitOptions): Promise<GridSpl
   try {
     const total = rows * cols;
     const splitLabels = Array.from({ length: total }, (_, idx) => `[s${idx}]`).join('');
-    const filterParts: string[] = [`[0:v]format=rgba,split=${total}${splitLabels}`];
+    const filterParts: string[] = [`[0:v]${orientFilter ? `${orientFilter},` : ''}format=rgba,split=${total}${splitLabels}`];
     const outputArgs: string[] = [];
     const outputMeta: Array<{ index: number; row: number; col: number; filePath: string }> = [];
 
@@ -154,6 +170,8 @@ export async function splitGridImage(options: GridSplitOptions): Promise<GridSpl
       'error',
       '-protocol_whitelist',
       'file',
+      // Oriented by the filter above. FFmpeg still rotates JPEG and other formats itself.
+      ...(chunkImage ? ['-noautorotate'] : []),
       '-i',
       inputPath,
       '-filter_complex',

@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { appendFileSync, globSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, globSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -104,7 +104,11 @@ function warn(message) {
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, '⚠️ ' + message + '\n\n');
 }
 
-function run(group, batch, concurrency, classify = false) {
+function readBrowserReport(report) {
+  return existsSync(report) ? JSON.parse(readFileSync(report, 'utf8')) : null;
+}
+
+function run(group, batch, concurrency, { classify = false, requireSummary = false } = {}) {
   if (!batch.length) return { ok: true, retry: [] };
   console.log(`Running ${group} (${batch.length} files, concurrency ${concurrency}):\n${batch.join('\n')}`);
   const report = join(scratch, group + '.json');
@@ -119,8 +123,9 @@ function run(group, batch, concurrency, classify = false) {
     '--test-skip-pattern=' + liveCases.join('|'),
     '--test-reporter=spec', '--test-reporter-destination=stdout',
   ];
-  if (group !== 'node' && (classify || dir)) {
-    const reporter = classify ? new URL('./test-browser-reporter.mjs', import.meta.url).href : 'tap';
+  const useBrowserReporter = classify || requireSummary;
+  if (group !== 'node' && (useBrowserReporter || dir)) {
+    const reporter = useBrowserReporter ? new URL('./test-browser-reporter.mjs', import.meta.url).href : 'tap';
     // Node flushes reporter destinations with fsync, which fails on Windows NUL.
     args.push('--test-reporter=' + reporter, '--test-reporter-destination=' + join(dir || scratch, group + '.tap'));
   }
@@ -133,8 +138,21 @@ function run(group, batch, concurrency, classify = false) {
   const result = spawnSync(process.execPath, group === 'node' ? args : [...args, ...batch], { stdio: 'inherit', env });
   if (result.error) throw result.error;
   if (result.signal) throw new Error(group + ' interrupted by ' + result.signal);
+  if (requireSummary) {
+    if (result.status !== 0) return { ok: false, retry: [] };
+    const summary = readBrowserReport(report);
+    const passedFiles = new Set(summary?.passed ?? []);
+    const missing = batch.filter(file => !passedFiles.has(resolve(file)));
+    if (!summary || summary.blocked || summary.retry.length > 0 || missing.length > 0) {
+      console.error(`Incomplete ${group} report (missing successful file summary): ${(missing.length ? missing : batch).join(', ')}`);
+      return { ok: false, retry: [] };
+    }
+    return { ok: true, retry: [] };
+  }
   if (result.status !== 1 || !classify) return { ok: result.status === 0, retry: [] };
-  const { retry, blocked } = JSON.parse(readFileSync(report, 'utf8'));
+  const summary = readBrowserReport(report);
+  if (!summary) return { ok: false, retry: [] };
+  const { retry, blocked } = summary;
   const failed = batch.filter(file => retry.includes(resolve(file)));
   return { ok: !blocked && failed.length > 0 && failed.length === retry.length, retry: failed };
 }
@@ -150,15 +168,15 @@ try {
   let passed = run('node', node, positive(process.env.OPENTV_TEST_CONCURRENCY, 6)).ok;
   const retry = [];
   for (const result of [
-    run('browser', regular, positive(process.env.OPENTV_BROWSER_CONCURRENCY, 2), true),
-    run('swiftshader', heavy, 1, true),
+    run('browser', regular, positive(process.env.OPENTV_BROWSER_CONCURRENCY, 2), { classify: true }),
+    run('swiftshader', heavy, 1, { classify: true }),
   ]) {
     if (!result.ok) passed = false;
     retry.push(...result.retry);
   }
   for (const [index, file] of retry.entries()) {
     console.log('Retrying isolated browser failure once: ' + file);
-    if (run('retry-' + index, [file], 1).ok) {
+    if (run('retry-' + index, [file], 1, { requireSummary: true }).ok) {
       recovered.push(file);
       warn('FLAKY ' + file + ' passed on the isolated retry.');
     } else {
@@ -170,7 +188,7 @@ try {
   for (const [file, issue] of quarantine) {
     if (!/^OPEND-\d+$/.test(issue) || !isBrowserTest(file)) throw new Error('Invalid quarantine entry: ' + file);
     if (!files.includes(file)) continue;
-    const result = run(`quarantine-${issue}-${quarantineIndex++}`, [file], 1);
+    const result = run(`quarantine-${issue}-${quarantineIndex++}`, [file], 1, { requireSummary: true });
     warn(`QUARANTINE ${issue} ${file} ${result.ok ? 'passed' : 'failed'}`);
   }
   if (dir) {

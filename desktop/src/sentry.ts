@@ -35,7 +35,8 @@ type EventPayload = {
 const exception = (item: Pending) => (item.payload as EventPayload)?.exception?.values?.[0];
 
 function restore(item: Pending) {
-  if (item.type === 'session') return true;
+  // The queue pairs sessions by ID, so a damaged record without one cannot stay in it.
+  if (item.type === 'session') return typeof (item.payload as { sid?: unknown } | null | undefined)?.sid === 'string';
   const payload = item.payload as EventPayload;
   const error = exception(item);
   if (!error || omitEvent(error.value, error.stacktrace?.frames?.length)) return false;

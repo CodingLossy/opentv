@@ -463,7 +463,13 @@ jobs:
             ffmpeg_path=$(command -v ffmpeg)
             ffprobe_path=$(command -v ffprobe)
           else
-            sudo apt-get update -qq -o Acquire::Languages=none
+            # A download occasionally crawls for 5 to 16 minutes while other jobs need seconds.
+            # Cut off and retry only the download, never the installation.
+            download_ffmpeg() {
+              sudo timeout 60 apt-get update -qq -o Acquire::Languages=none &&
+                sudo timeout 60 apt-get install -y -qq --no-install-recommends --download-only ffmpeg
+            }
+            download_ffmpeg || download_ffmpeg || sudo apt-get update -qq -o Acquire::Languages=none
             sudo apt-get install -y -qq --no-install-recommends ffmpeg
             has_fixture_encoders /usr/bin/ffmpeg
             /usr/bin/ffprobe -version >/dev/null
