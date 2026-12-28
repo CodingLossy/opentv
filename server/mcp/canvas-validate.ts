@@ -1,6 +1,6 @@
 import * as z from 'zod';
 import { workflowLevels, withReferenceDependencies } from '../../shared/canvas-inputs.ts';
-import { isTemplateMedia, mediaHealthKey } from '../../shared/media-refs.ts';
+import { isTemplateMedia, mediaHealthKey, type MediaHealthSource } from '../../shared/media-refs.ts';
 import { isModelAvailable, matchOpenDesignModel } from '../../shared/model-capabilities.ts';
 import { resolveModelAlias } from '../../shared/model-presets.ts';
 import {
@@ -12,7 +12,6 @@ import {
   isWorkflowSource,
   workflowInputIssues,
   type ConsumedMediaRef,
-  type MediaHealthMap,
   type NodeValidationLocale,
 } from '../../shared/node-validation.ts';
 import type {
@@ -27,7 +26,9 @@ import type {
 import { parseWorkflowScope } from '../../shared/workflow-scope.ts';
 import { inspectCanvasMediaHealth } from '../media/validate-media.ts';
 import { normalizeCanvasMedia } from '../projects/account-models.ts';
-import type { McpToolCategory, McpToolDefinition } from './tools.ts';
+import { inputHealthKey } from '../projects/asset-paths.ts';
+import type { ProjectAccess } from '../projects/source-access.ts';
+import type { McpDeps, McpToolCategory, McpToolDefinition } from './tools.ts';
 
 export const VALIDATE_CANVAS_MCP_TOOL_CATEGORIES = {
   opentv_validate_canvas: 'execution',
@@ -110,7 +111,7 @@ export interface ValidateCanvasOptions {
   locale?: NodeValidationLocale;
   models?: readonly ModelDescriptor[];
   catalogWarnings?: readonly ModelCatalogWarning[];
-  mediaHealth?: MediaHealthMap;
+  mediaHealth?: MediaHealthSource;
   checkModels?: boolean;
 }
 
@@ -229,7 +230,7 @@ export function collectWorkflowConsumedMediaRefs(
         entities: options.entities,
         catalog: options.models,
       })) {
-        if (templateImageKeys.has(mediaHealthKey(ref.kind, ref.relativePath))) continue;
+        if (templateImageKeys.has(inputHealthKey(ref))) continue;
         refs.push(ref);
       }
     }
@@ -402,7 +403,9 @@ export async function validateCanvasWorkflow(
   };
 }
 
-export function createValidateCanvasMcpTools(): McpToolDefinition[] {
+export function createValidateCanvasMcpTools(
+  workflowAccess: (deps: McpDeps, projectId: string) => ProjectAccess,
+): McpToolDefinition[] {
   return [
     {
       name: 'opentv_validate_canvas',
@@ -462,6 +465,7 @@ export function createValidateCanvasMcpTools(): McpToolDefinition[] {
           ? await inspectCanvasMediaHealth(deps.projectStore, project, canvas, {
               signal: deps.signal,
               assets: consumedRefs,
+              canAccessProject: workflowAccess(deps, project.id),
             })
           : {};
 
@@ -472,7 +476,7 @@ export function createValidateCanvasMcpTools(): McpToolDefinition[] {
           locale: resolveValidationLocale(deps.locale),
           models,
           catalogWarnings,
-          mediaHealth,
+          mediaHealth: ref => mediaHealth[inputHealthKey(ref)],
           checkModels: args.checkModels !== false,
         });
         return { ...report };

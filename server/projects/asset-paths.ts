@@ -17,11 +17,17 @@ export function templateMediaSource(ref: AssetRef): TemplateMediaSource | undefi
   return { kind: ref.kind, url: ref.url, cachePath: `assets/.template-media/${key}.${ext}` };
 }
 
+// Only local inputs can refer to this canvas's template cache.
+export function inputHealthKey(ref: ConsumedMediaRef) {
+  const key = mediaHealthKey(ref.kind, ref.relativePath);
+  return ref.sourceProjectId ? JSON.stringify([ref.sourceProjectId, key]) : key;
+}
+
 export function canvasHealthInputs(canvas: CanvasDocument, refs: readonly ConsumedMediaRef[], includeTemplates: boolean) {
   const pending = new Map<string, ConsumedMediaRef>();
   for (const ref of refs) {
     if (!ref.relativePath?.trim()) continue;
-    const key = mediaHealthKey(ref.kind, ref.relativePath);
+    const key = inputHealthKey(ref);
     if (!pending.has(key)) pending.set(key, ref);
   }
   const templates = new Map<string, Map<string, TemplateMediaSource>>();
