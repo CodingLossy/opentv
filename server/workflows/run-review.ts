@@ -1,3 +1,4 @@
+import { resolveMediaAsset } from '../projects/asset-paths.ts';
 import { transientExecutionKeys } from './node-status.ts';
 import { imageInputKey } from '../../shared/rejected-image.ts';
 import { isVideoEditOrder, workflowEditOrders } from '../../shared/video-order-inputs.ts';
@@ -21,7 +22,10 @@ import { assertValidMediaInputs } from '../media/validate-media.ts';
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
 async function fileDigest(store: ProjectStore, projectId: string, relativePath: string, canAccessProject: ProjectAccess | undefined) {
-  const path = await resolveInputAsset(store, projectId, relativePath, canAccessProject);
+  return digestFile(await resolveInputAsset(store, projectId, relativePath, canAccessProject));
+}
+
+async function digestFile(path: string) {
   const hash = createHash('sha256');
   for await (const chunk of createReadStream(path)) hash.update(chunk);
   return hash.digest('hex');
@@ -49,7 +53,7 @@ export async function matchesOrderImages(store: ProjectStore, project: ProjectMe
     if (path.trim().replaceAll('\\', '/').replace(/^\/+/, '').startsWith('remote/')) return false;
     if (!snapshot.digest) continue;
     try {
-      images.add(await fileDigest(store, source, path, canAccessProject));
+      images.add(await digestFile(await resolveMediaAsset(store, source, ref, canAccessProject)));
     } catch (error) {
       if (source !== project.id && error instanceof Error && error.message === `Project not found: ${source}`) return false;
       if (unresolvedInputReason(error) !== 'unreadable' || (error as NodeJS.ErrnoException).code === 'ENOENT') return false;
@@ -72,10 +76,14 @@ export async function captureRunInputs(store: ProjectStore, project: ProjectMeta
   });
   canvas = await localizeTemplateInputs(store, project, canvas, node, plannedUpstreamNodeIds, canAccessProject, undefined, model);
   const files: string[] = [];
+  const imagePaths = new Set<string>();
   const images = new Set<string>();
   for (const ref of collectConsumedNodeMediaRefs(canvas, node, { entities: project.entities, plannedUpstreamNodeIds, model })) {
     try {
-      const hash = await fileDigest(store, ref.sourceProjectId || project.id, ref.relativePath, canAccessProject);
+      const path = await resolveMediaAsset(store, ref.sourceProjectId || project.id, ref, canAccessProject);
+      if (ref.kind === 'image' && imagePaths.has(path)) continue;
+      if (ref.kind === 'image') imagePaths.add(path);
+      const hash = await digestFile(path);
       files.push(hash);
       if (ref.kind === 'image') images.add(hash);
     } catch {

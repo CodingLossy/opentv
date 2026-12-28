@@ -1,5 +1,5 @@
 import { mediaInputError } from './asset-access.ts';
-import { resolveHealthAsset, templateCacheInputs } from '../projects/asset-paths.ts';
+import { resolveMediaAsset, templateCacheInputs } from '../projects/asset-paths.ts';
 import { FileCache } from '../file-cache.ts';
 import { spawnManaged as spawn, stopChild } from '../child-processes.ts';
 import { open, stat } from 'node:fs/promises';
@@ -1023,7 +1023,7 @@ export async function inspectCanvasMediaHealth(
     const name = ref.label || path.basename(relativePath);
     let absPath: string;
     try {
-      absPath = cachePath ? await store.resolveAssetAbsolutePath(project.id, cachePath) : await resolveHealthAsset(store, project.id, ref);
+      absPath = cachePath ? await store.resolveAssetAbsolutePath(project.id, cachePath) : await resolveMediaAsset(store, project.id, ref);
     } catch {
       health[key] = { kind, relativePath, name, reason: 'unreadable' };
       return;

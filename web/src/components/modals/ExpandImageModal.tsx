@@ -177,7 +177,7 @@ export function ExpandImageModal({ nodeId }: { nodeId: string }) {
         const draft: CanvasNode = { id: 'expand-draft', type: 'image', position: node.position,
           data: { ...node.data, ...data, nodeType: 'image', outputAssets: undefined } };
         const images = collectConsumedNodeMediaRefs(canvas, draft, {
-          entities: state.getActiveProject()?.entities, editImagesOnly: true });
+          entities: state.getActiveProject()?.entities, editImagesOnly: true, lockedImageAssets: useAppStore.getState().projectAssets[projectId] });
         const mask = await state.uploadAsset(projectId, await expandMask(plan, `${name}-expand-mask.png`), { category: 'image' });
         data.imageMask = { relativePath: mask.relativePath, source: padded.relativePath, imageCount: images.length,
           route: destination.route };

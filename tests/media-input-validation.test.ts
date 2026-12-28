@@ -666,6 +666,11 @@ describe('OPEND-7239: media input preflight blocks empty and corrupt files befor
     const vidPath = await handle.store.resolveAssetAbsolutePath(project.id, vidAsset.relativePath);
     const audPath = await handle.store.resolveAssetAbsolutePath(project.id, audAsset.relativePath);
 
+    const exact = imgAsset.relativePath + '\u3000';
+    await writeFile(imgPath + '\u3000', Buffer.alloc(0));
+    const exactHealth = await fetchHealth({ assets: [{ kind: 'image', relativePath: exact }] });
+    assert.equal(exactHealth[mediaHealthKey('image', exact)]?.reason, 'empty');
+
     await writeFile(imgPath, Buffer.alloc(0));
     await writeFile(vidPath, Buffer.from('0123456789abcdef', 'utf8'));
     await unlink(audPath);

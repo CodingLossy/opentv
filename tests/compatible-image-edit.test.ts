@@ -1,3 +1,4 @@
+import { captureRunInputs, reviewRun } from '../server/workflows/run-review.ts';
 import { compatibleImageCount } from '../shared/compatible-image-inputs.ts';
 import { PNG } from 'pngjs';
 import { maskDestination } from '../shared/image-mask.ts';
@@ -414,6 +415,39 @@ async function maskFixture(t: TestContext, json = false) {
   const resolvedMask = { path: await store.resolveAssetAbsolutePath(project.id, mask.relativePath), route };
   return { ...ctx, entry, provider, resolvedMask, ids, node, imageMask, source, reference };
 }
+
+test('locked suffix falls back during input capture and run review', async t => {
+  const { store, ids, source, node, service, entry } = await maskFixture(t);
+  const canvas = await store.updateCanvas(...ids, { consistencyLock: { locked: true, characterIds: ['actor'] } });
+  for (const suffix of ['\u3000', '\u00a0', ' ', '\t', ' \t\u3000']) {
+    const project = await store.updateProject(ids[0], { entities: [{ id: 'actor', kind: 'character', name: 'Actor',
+      description: '', visualPrompt: '', refAssetPath: source.relativePath + suffix }] });
+    await reviewRun(store, ...ids, { all: true }, canvas.revision!, [entry], () => true, service);
+    const snapshot = await captureRunInputs(store, project, canvas, node, undefined);
+    assert.equal(snapshot.files.length, 3);
+  }
+});
+
+for (const distinct of [false, true]) test('locked suffix keeps the saved mask bound after reload, distinct=' + distinct, async t => {
+  const { store, ids, source, node, imageMask, executor, calls } = await maskFixture(t);
+  const entities = [{ id: 'actor', kind: 'character' as const, name: 'Actor', description: '', visualPrompt: '',
+    refAssetPath: source.relativePath + '\u3000' }];
+  await store.updateProject(ids[0], { entities });
+  const canvas = await store.updateCanvas(...ids, { consistencyLock: { locked: true, characterIds: ['actor'] } });
+  const draft = { ...node, data: { ...node.data, inputAssets: [source] } };
+  if (distinct) await writeFile(await store.resolveAssetAbsolutePath(ids[0], entities[0].refAssetPath), makeValidPng(90));
+  const lockedImageAssets = await store.listAssets(ids[0]);
+  const images = collectConsumedNodeMediaRefs(canvas, draft, { entities, editImagesOnly: true, lockedImageAssets });
+  await store.updateNode(...ids, node.id, { data: { inputAssets: [source], imageMask: { ...imageMask, imageCount: images.length } } });
+  const saved = (await store.getCanvas(...ids)).nodes[0];
+  await executor.runNode(...ids, saved.id);
+  assert.equal(saved.data.imageMask?.imageCount, distinct ? 2 : 1);
+  const form = await calls[0].formData();
+  assert.ok(form.has('mask'));
+  const files = [...form.values()].filter(f => typeof f !== 'string');
+  assert.deepEqual(await Promise.all(files.map(async file => Buffer.from(await file.arrayBuffer()))),
+    distinct ? [png, makeValidPng(90), maskPng()] : [png, maskPng()]);
+});
 
 test('masked canvas edit binds first image and preserves prompt and references at the model limit', async t => {
   const { executor, calls, ids, node, endpoint, entry } = await maskFixture(t);

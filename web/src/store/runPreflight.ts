@@ -62,7 +62,7 @@ export function confirmImageMasks(state: AppState, canvas: CanvasDocument, nodes
     if (!imageMask || node.type !== 'image') continue;
     const destination = maskDestination(state.providers.find(p => p.id === providerId),
       state.models.find(m => m.providerId === providerId && m.id === model && m.modality === 'image'));
-    const images = collectConsumedNodeMediaRefs(canvas, node, { entities, editImagesOnly: true });
+    const images = collectConsumedNodeMediaRefs(canvas, node, { entities, editImagesOnly: true, lockedImageAssets: state.projectAssets[canvas.projectId] });
     if (!destination || normalizeImageMode(mode) !== 'image-to-image' || imageMask.route !== destination.route ||
         imageMask.source !== images[0]?.relativePath || imageMask.sourceProjectId !== images[0]?.sourceProjectId ||
         imageMask.imageCount !== images.length) {

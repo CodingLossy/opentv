@@ -87,7 +87,8 @@ export function videoOrderInputKey(project: ProjectInputs, canvas: CanvasDocumen
   // A receipt identifies the original operation even if the catalog is now unavailable.
   if (edit && !node.data.mode?.trim()) node = { ...node, data: { ...node.data, mode: 'video-to-video' } };
   const { model, mode, durationSec, resolution, aspectRatio, generateAudio } = node.data;
-  const media = collectConsumedNodeMediaRefs(canvas, node, { entities: edit ? undefined : project.entities })
+  // Persisted order keys use trimmed names. Recovery separately compares the resolved image bytes.
+  const media = collectConsumedNodeMediaRefs(canvas, node, { entities: edit ? undefined : project.entities, lockedImageAssets: [] })
     .map(ref => [ref.sourceProjectId ?? '', ref.kind, ref.relativePath]);
   const protocol = videoUpscaleProtocol(model);
   if (protocol) {

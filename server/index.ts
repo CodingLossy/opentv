@@ -126,7 +126,7 @@ import { assetThumbnail } from './media/thumbnails.ts';
 import { isAssetAccessFailure, resolveStitchAsset } from './media/asset-access.ts';
 import { validateStitchInputs } from './media/stitch-inputs.ts';
 import { inspectCanvasMediaHealth } from './media/validate-media.ts';
-import type { TimelineMediaRef } from '../shared/media-refs.ts';
+import { mediaHealthPath, type TimelineMediaRef } from '../shared/media-refs.ts';
 import type { ConsumedMediaRef, MediaInputKind } from '../shared/node-validation.ts';
 import { hostedApiPrefix, standaloneApiPrefix } from '../shared/api-prefix.ts';
 import { assetResponse, serializeAssets } from './asset-response.ts';
@@ -1076,7 +1076,7 @@ export async function createServer(
           }
           assets.push({
             kind: item.kind as MediaInputKind,
-            relativePath: item.relativePath.trim(),
+            relativePath: mediaHealthPath(item.kind as MediaInputKind, item.relativePath),
             label: typeof item.label === 'string' && item.label.trim()
               ? item.label.trim()
               : path.basename(item.relativePath.trim()),

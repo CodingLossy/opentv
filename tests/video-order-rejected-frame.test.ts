@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { test, type TestContext } from 'node:test';
+import { videoOrderInputsChanged } from '../shared/video-order-inputs.ts';
 import { matchesOrderImages } from '../server/workflows/run-review.ts';
 import { eventBus } from '../server/events.ts';
 import type { CanvasNode } from '../shared/types.ts';
@@ -72,6 +73,15 @@ async function pendingShot(t: TestContext, crossProject = false, template?: 'web
     restart: () => { executor = new WorkflowExecutor(store, providers); },
     recover: (access?: (id: string) => boolean) => executor.recoverVideoOrder(project.id, order.id, access) };
 }
+
+test('locked suffix does not invalidate an unchanged pending frame', async t => {
+  const { store, ids, first, read, order } = await pendingShot(t);
+  const project = await store.updateProject(ids[0], { entities: [{ id: 'actor', kind: 'character', name: 'Actor',
+    description: '', visualPrompt: '', refAssetPath: first.relativePath + '\u00a0' }] });
+  const canvas = await store.updateCanvas(...ids, { consistencyLock: { locked: true, characterIds: ['actor'] } });
+  assert.equal(videoOrderInputsChanged(order, project, canvas, await read()), false);
+  assert.equal(await matchesOrderImages(store, project, canvas, await read(), order), true);
+});
 
 for (const route of ['single', 'workflow'] as const) {
   test(route + ' recheck stores the original rejection and only submits again after a frame change', async t => {

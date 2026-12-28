@@ -40,6 +40,7 @@ export function DockImageMask({ node, model, busy, setBusy }: {
   const projectId = useAppStore(s => s.activeProjectId);
   const canvas = useAppStore(s => s.getActiveCanvas());
   const entities = useAppStore(s => s.getActiveProject()?.entities);
+  const lockedImageAssets = useAppStore(s => projectId ? s.projectAssets[projectId] : undefined);
   const provider = useAppStore(s => s.providers.find(p => p.id === node.data.providerId));
   const update = useAppStore(s => s.updateNode);
   const source = useRef<HTMLImageElement>(null);
@@ -57,7 +58,7 @@ export function DockImageMask({ node, model, busy, setBusy }: {
     </p>
   );
   if (!projectId || !canvas || (!destination && !mask)) return reshaped || null;
-  const images = collectConsumedNodeMediaRefs(canvas, node, { entities, editImagesOnly: true });
+  const images = collectConsumedNodeMediaRefs(canvas, node, { entities, lockedImageAssets, editImagesOnly: true });
   const first = images[0];
   const stale = mask && (!destination || mask.route !== destination.route || mask.imageCount !== images.length ||
     mask.source !== first?.relativePath || mask.sourceProjectId !== first?.sourceProjectId);
@@ -78,9 +79,12 @@ export function DockImageMask({ node, model, busy, setBusy }: {
       const current = useAppStore.getState();
       if (current.activeProjectId !== projectId || current.activeCanvasId !== canvas.id ||
           !current.getActiveCanvas()?.nodes.some(n => n.id === node.id)) return;
+      const attached = collectConsumedNodeMediaRefs(canvas, node, {
+        entities, editImagesOnly: true, lockedImageAssets: current.projectAssets[projectId],
+      });
       update(node.id, { imageMask: {
         relativePath: asset.relativePath, source: first.relativePath, sourceProjectId: first.sourceProjectId,
-        imageCount: images.length, route: destination.route,
+        imageCount: attached.length, route: destination.route,
       } }, true, true);
     } catch {
       state.pushToast('Upload failed', 'error');

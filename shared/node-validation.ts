@@ -1001,6 +1001,7 @@ export function collectConsumedNodeMediaRefs(
     plannedUpstreamNodeIds?: ReadonlySet<string>;
     entities?: readonly StoryEntity[];
     editImagesOnly?: boolean;
+    lockedImageAssets?: readonly Pick<AssetRef, 'relativePath'>[];
     catalog?: readonly ModelDescriptor[];
     model?: ModelDescriptor;
   } = {},
@@ -1121,7 +1122,8 @@ export function collectConsumedNodeMediaRefs(
       if (!entity) continue;
       if (entity.refAssetPath && isLocalRelativeMediaPath(entity.refAssetPath)) {
         consistencyImageEntries.push({
-          key: mediaHealthPath('image', entity.refAssetPath),
+          key: (options.editImagesOnly || options.lockedImageAssets) && !options.lockedImageAssets?.some(asset => asset.relativePath === entity.refAssetPath)
+            ? entity.refAssetPath.trim() : mediaHealthPath('image', entity.refAssetPath),
           label: entity.name?.trim() || mediaBaseName(entity.refAssetPath),
         });
       }
@@ -1157,9 +1159,7 @@ export function collectConsumedNodeMediaRefs(
     }
     if (options.editImagesOnly && !consumed.length) return [];
     if (imageMode !== 'upscale') {
-      for (const img of consistencyImageEntries) {
-        push('image', img.key, img.label, img.sourceProjectId);
-      }
+      for (const img of consistencyImageEntries) push('image', img.key, img.label, img.sourceProjectId);
     }
     const mask = effectiveNode.data.imageMask;
     if (!options.editImagesOnly && mask?.relativePath) push('image', mask.relativePath.trim(), mediaBaseName(mask.relativePath));

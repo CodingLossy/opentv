@@ -43,6 +43,7 @@ for (const suffix of ['\u3000', '\u00a0']) {
     await check();
     await rm(path.join(project.rootDir, plain));
     await check('media_input_missing');
+    await writeFile(file, makeValidPng(90));
     const unlocked = { ...node, data: { ...node.data, inputAssets: [{ ...direct, relativePath: exact }] } };
     await check('media_input_missing', { ...canvas, nodes: [unlocked] }, unlocked);
   });
