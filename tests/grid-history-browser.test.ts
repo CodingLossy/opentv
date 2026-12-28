@@ -217,3 +217,47 @@ test('a split response after switching away and back adds no undo step', { timeo
   assert.equal((await f.read()).length, 5);
   assert.equal(await f.page.$eval('button[aria-label="Undo"]', el => el.hasAttribute('disabled')), true);
 });
+
+test('grid undo and redo preserve remote edits received before each command', async t => {
+  const f = await setup(t, true);
+  if (!f || !f.text) return;
+  const note = f.text;
+  await f.split();
+  await f.done();
+  const tiles = (await f.read()).filter(n => n.id !== f.node.id && n.id !== note.id);
+  assert.equal(tiles.length, 4);
+  const readCanvas = () => f.store.getCanvas(f.project.id, f.canvas.id);
+  const remote = async (id: string, x: number) => {
+    const live = await readCanvas();
+    const nodes = live.nodes.filter(n => n.type !== 'text').map(n => n.id === f.node.id
+      ? { ...n, position: { ...n.position, x } } : n);
+    nodes.push({ ...note, id });
+    const edges = [{ id, source: f.node.id, target: id }];
+    const nodeIds = [f.node.id];
+    if (nodes.some(n => n.id === tiles[0].id)) {
+      nodeIds.push(tiles[0].id);
+      edges.push({ id: 'keep-link', source: tiles[0].id, target: tiles[1].id });
+      edges.push({ id: 'tile-link', source: tiles[0].id, target: id });
+    }
+    const groups = [{ id: 'group-live', name: id, color: '#123456', nodeIds }];
+    const response = await fetch(f.endpoint, {
+      method: 'PUT', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ...live, expectedRevision: live.revision, nodes, edges, groups }),
+    });
+    assert.equal(response.status, 200, await response.text());
+    await f.page.waitForSelector(`.react-flow__node[data-id="${id}"]`);
+  };
+  await remote('first', 200);
+  const undone = await f.history();
+  assert.deepEqual(undone.map(n => n.id), [f.node.id, 'first']);
+  assert.equal(undone[0].position.x, 200);
+  assert.deepEqual((await readCanvas()).edges.map(e => e.id), ['first']);
+  await remote('second', 300);
+  const restored = await f.history(true);
+  assert.deepEqual(restored.map(n => n.id), [f.node.id, 'second', ...tiles.map(n => n.id)]);
+  assert.equal(restored[0].position.x, 300);
+  const saved = await readCanvas();
+  assert.deepEqual(saved.edges.map(e => e.id), ['second', 'keep-link']);
+  assert.equal(saved.groups?.[0].name, 'second');
+  assert.deepEqual(saved.groups?.[0].nodeIds, [f.node.id, tiles[0].id]);
+});

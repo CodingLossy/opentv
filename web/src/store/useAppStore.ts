@@ -25,7 +25,8 @@ import { canvasPersistence, matchesSavedCanvas } from './canvasPersistence';
 import { recoveryFields, type CanvasDraft, type DraftKey } from './canvasDrafts';
 import { watchCanvasCache, withoutCanvases } from './canvasCache';
 import { canvasUpdate, nodeSelectionChange, rememberCanvasBase } from './canvasBase';
-import { groupHistory, remainingHistory, restoreGroupEdit } from './canvasHistory';
+import { restoreGridSplit } from './gridSplitHistory';
+import { groupHistory, remainingHistory, restoreGroupEdit, type CanvasHistorySnapshot } from './canvasHistory';
 import { canvasSaves as standaloneSaves, createCanvasSaves } from './canvasSaves';
 import {
   isSessionSnapshotStale,
@@ -191,13 +192,7 @@ export function normalizeSettingsSection(section?: string): SettingsSection {
   }
 }
 
-export interface CanvasHistorySnapshot {
-  groups?: CanvasDocument['groups'];
-  groupEdit?: { groups: NonNullable<CanvasDocument['groups']>; moved: Pick<CanvasNode, 'id' | 'position'>[]; copy?: boolean };
-  fields?: Pick<CanvasDocument, 'name' | 'viewport' | 'consistencyLock'>;
-  nodes: CanvasNode[];
-  edges: CanvasEdge[];
-}
+export type { CanvasHistorySnapshot } from './canvasHistory';
 
 export function agentDraftKey(projectId?: string | null, canvasId?: string, sessionId?: string) {
   return JSON.stringify([projectId, canvasId, sessionId]);
@@ -1313,8 +1308,9 @@ function createAppStore(
     const snapshot = undo ? past.at(-1) : future[0];
     if (!snapshot) return;
 
-    const target = restoreGroupEdit(current, snapshot);
-    const inverse = structuredClone(snapshot.groupEdit ? groupHistory(current, target, snapshot.groupEdit.copy) : {
+    const split = snapshot.gridSplit && restoreGridSplit(current, snapshot, snapshot.gridSplit, undo);
+    const target = split?.target ?? restoreGroupEdit(current, snapshot);
+    const inverse = split?.inverse ?? structuredClone(snapshot.groupEdit ? groupHistory(current, target, snapshot.groupEdit.copy) : {
       fields: target.fields && recoveryFields(current),
       nodes: current.nodes, edges: current.edges, groups: current.groups,
     });

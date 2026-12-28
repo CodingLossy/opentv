@@ -1,6 +1,14 @@
 import { defaultPadding, normalizeGroups } from '../../../shared/canvas-groups.ts';
-import type { CanvasDocument, CanvasGroup } from '@shared/types';
-import type { CanvasHistorySnapshot } from './useAppStore';
+import type { CanvasDocument, CanvasEdge, CanvasGroup, CanvasNode } from '@shared/types';
+
+export interface CanvasHistorySnapshot {
+  gridSplit?: string[];
+  groups?: CanvasDocument['groups'];
+  groupEdit?: { groups: NonNullable<CanvasDocument['groups']>; moved: Pick<CanvasNode, 'id' | 'position'>[]; copy?: boolean };
+  fields?: Pick<CanvasDocument, 'name' | 'viewport' | 'consistencyLock'>;
+  nodes: CanvasNode[];
+  edges: CanvasEdge[];
+}
 
 // Group commands own membership, presentation and the positions they moved.
 // Keep the live graph when undoing them, even after another editor has saved.
