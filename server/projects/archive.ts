@@ -1,7 +1,7 @@
 import { cloneConnections } from './clone-connections.ts';
 import { visitCanvasMedia } from './canvas-assets.ts';
 import { copyFile, link, mkdir, rm, readdir, readFile, realpath, stat, inLibrary } from './project-files.ts';
-import { compression, compressedStream } from './archive-output.ts';
+import { archivedEntityPath, compression, compressedStream } from './archive-output.ts';
 import { isWorkflowSource } from '../../shared/media-refs.ts';
 import { BRAND } from '../../shared/brand.ts';
 import type { ZipFile } from 'yauzl';
@@ -371,9 +371,9 @@ async function projectArchive(
   if (project.coverAssetPath && isSafeRelativeAssetPath(project.coverAssetPath)) {
     referencedPaths.add(project.coverAssetPath);
   }
-  for (const entity of project.entities ?? []) {
-    const refPath = typeof entity.refAssetPath === 'string' ? entity.refAssetPath.trim() : '';
-    if (isSafeRelativeAssetPath(refPath)) referencedPaths.add(refPath);
+  for (const entity of mode === 'lightweight' ? project.entities ?? [] : []) {
+    const refPath = await archivedEntityPath(store, projectId, entity.refAssetPath);
+    if (refPath) referencedPaths.add(refPath);
   }
 
   for (const rel of canvasRelFiles) {

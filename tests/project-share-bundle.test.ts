@@ -66,6 +66,32 @@ test('excludes portable and runtime sessions by default unless includeSessions o
   assert.ok(backupSessionEntries.length >= 2, 'Explicit backup-with-sessions mode should keep sessions for local migration');
 });
 
+test('lightweight export prefers an existing exact entity path over a trimmed sibling', async t => {
+  const { server: { store } } = await serverFixture(t);
+  for (const suffix of ['\u00a0', '\u3000']) {
+    const { project } = await store.createProject({ name: 'Exact reference' });
+    const cover = await store.saveAssetBuffer(project.id, { filename: 'cover.png', buffer: Buffer.from('cover'), kind: 'image' });
+    const original = await store.saveAssetBuffer(project.id, { filename: 'hero.png', buffer: Buffer.from('other'), kind: 'image' });
+    const exact = original.relativePath + suffix;
+    await writeFile(path.join(project.rootDir, exact), 'intended');
+    await store.updateAssetIndex(project, index => {
+      index[exact] = { ...index[original.relativePath], relativePath: exact };
+    });
+    await store.updateProject(project.id, { coverAssetPath: cover.relativePath, entities: [{
+      id: 'actor', name: 'Actor', kind: 'character', description: '', visualPrompt: '', refAssetPath: exact,
+    }] });
+    const { buffer } = await exportProjectZip(store, project.id, { mode: 'lightweight' });
+    const zip = await JSZip.loadAsync(buffer);
+    const root = zip.file(/\/project\.json$/)[0].name.slice(0, -'project.json'.length);
+    assert.equal(await zip.file(root + exact)?.async('string'), 'intended');
+    assert.equal(zip.file(root + original.relativePath), null);
+    const index = JSON.parse(await zip.file(root + 'assets-index.json')!.async('string'));
+    assert.ok(exact in index);
+    const imported = await importProjectZip(store, buffer);
+    assert.equal(await readFile(path.join(imported.project.rootDir, exact), 'utf8'), 'intended');
+  }
+});
+
 test('lightweight mode packs only active referenced assets, strips takeHistory, and trims assets-index', async (t) => {
   const { server } = await serverFixture(t);
   const { store } = server;
