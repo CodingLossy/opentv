@@ -124,6 +124,7 @@ export async function splitCanvasImageNodeGrid(
     }
   };
 
+  let canvasCommitted = false;
   let publishCover: (() => Promise<void>) | undefined;
   try {
     for (const tile of split.tiles) {
@@ -209,7 +210,7 @@ export async function splitCanvasImageNodeGrid(
           meta: newNodes,
         };
       },
-      expectedRevision !== undefined ? { expectedRevision } : undefined,
+      { expectedRevision, onCanvasCommit: () => { canvasCommitted = true; } },
     );
 
     await publishCover?.();
@@ -224,7 +225,7 @@ export async function splitCanvasImageNodeGrid(
       createdNodes,
     };
   } catch (error) {
-    await cleanupSavedAssets();
+    if (!canvasCommitted) await cleanupSavedAssets();
     throw error;
   }
 }

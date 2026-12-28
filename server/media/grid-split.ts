@@ -1,4 +1,5 @@
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { mkdtemp, readFile, stat } from 'node:fs/promises';
+import { rm } from '../projects/project-files.ts';
 import os from 'node:os';
 import path from 'node:path';
 import { runCommand } from '../child-processes.ts';

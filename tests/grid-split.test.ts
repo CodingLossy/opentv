@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import fs, { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
@@ -94,6 +94,34 @@ describe('Multi-grid image splitting (#788)', () => {
     assert.equal((await opts.projectStore.listAssets(opts.projectId)).length, 1);
     assert.equal((await opts.projectStore.getProject(opts.projectId)).coverAssetPath, undefined);
   });
+
+  for (const stage of ['canvas', 'metadata'] as const) {
+    it('keeps exactly the referenced images after a failed ' + stage + ' write', async t => {
+      const opts = await gridFixture();
+      const { projectStore, projectId, canvasId } = opts;
+      const project = await projectStore.getProject(projectId);
+      const before = await projectStore.getCanvas(projectId, canvasId);
+      const canvasFile = path.join(project.rootDir, project.canvases[0].file);
+      const failure = Object.assign(new Error('write failed'), { code: 'ENOSPC' });
+      const rename = fs.rename;
+      let committed = false;
+      t.mock.method(fs, 'rename', async (from: string, to: string) => {
+        if (stage === 'canvas' && to === canvasFile) throw failure;
+        if (stage === 'metadata' && committed && to === path.join(project.rootDir, 'project.json')) throw failure;
+        await rename(from, to);
+        if (to === canvasFile) committed = true;
+      });
+      await assert.rejects(splitCanvasImageNodeGrid({ ...opts, expectedRevision: before.revision }), error => error === failure);
+      const reopened = new ProjectStore(projectStore.projectsRoot);
+      const saved = await reopened.getCanvas(projectId, canvasId);
+      const files = await reopened.listProjectAssets(projectId);
+      const refs = saved.nodes.flatMap(node => node.data.outputAssets ?? []);
+      assert.equal(saved.nodes.length, stage === 'canvas' ? 1 : 5);
+      assert.equal(refs.length, saved.nodes.length);
+      assert.deepEqual(files.map(file => file.relativePath).sort(), refs.map(ref => ref.relativePath).sort());
+      for (const ref of refs) PNG.sync.read(await fs.readFile(path.join(project.rootDir, ref.relativePath)));
+    });
+  }
 
   it('preserves a cover set between the automatic cover check and metadata write', async (t) => {
     const opts = await gridFixture();
