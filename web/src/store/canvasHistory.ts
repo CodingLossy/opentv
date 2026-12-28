@@ -2,7 +2,7 @@ import { defaultPadding, normalizeGroups } from '../../../shared/canvas-groups.t
 import type { CanvasDocument, CanvasEdge, CanvasGroup, CanvasNode } from '@shared/types';
 
 export interface CanvasHistorySnapshot {
-  gridSplit?: string[];
+  gridSplit?: { ids: string[]; action: 'remove' | 'restore' };
   groups?: CanvasDocument['groups'];
   groupEdit?: { groups: NonNullable<CanvasDocument['groups']>; moved: Pick<CanvasNode, 'id' | 'position'>[]; copy?: boolean };
   fields?: Pick<CanvasDocument, 'name' | 'viewport' | 'consistencyLock'>;

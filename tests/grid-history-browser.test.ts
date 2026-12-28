@@ -261,3 +261,48 @@ test('grid undo and redo preserve remote edits received before each command', as
   assert.equal(saved.groups?.[0].name, 'second');
   assert.deepEqual(saved.groups?.[0].nodeIds, [f.node.id, tiles[0].id]);
 });
+
+for (const redo of [false, true]) {
+  test(`grid split preserves later remote work after a 409 saving ${redo ? 'Redo' : 'Undo'}`, { timeout: 45000 }, async t => {
+    const f = await setup(t);
+    if (!f) return;
+    const { page, endpoint, node } = f;
+    await f.split();
+    await f.done();
+    const split = (await f.read()).map(n => n.id);
+    assert.equal(split.length, 5);
+    if (redo) await f.history();
+
+    // Hold the first PUT until another writer has advanced the server revision.
+    const session = await page.createCDPSession();
+    const pending = Promise.withResolvers<string>();
+    session.on('Fetch.requestPaused', event => {
+      if (event.request.method === 'PUT') pending.resolve(event.requestId);
+      else void session.send('Fetch.continueRequest', { requestId: event.requestId });
+    });
+    await session.send('Fetch.enable', { patterns: [{ urlPattern: endpoint }] });
+    const conflict = page.waitForResponse(r => r.url() === endpoint && r.status() === 409);
+    const saved = f.history(redo);
+    const requestId = await pending.promise;
+    const createNote = (x: number) => f.store.addNode(f.project.id, f.canvas.id, {
+      type: 'text', position: { x, y: 530 }, data: { label: 'Remote' },
+    });
+    const first = await createNote(150);
+    await session.send('Fetch.continueRequest', { requestId });
+    await session.detach();
+    await conflict;
+    const recovered = await saved;
+    assert.deepEqual(recovered.map(n => n.id).sort(), [...(redo ? split : [node.id]), first.node.id].sort());
+
+    const live = await f.store.getCanvas(f.project.id, f.canvas.id);
+    const later = { ...first.node, id: 'later', position: { x: 500, y: 530 } };
+    const response = await fetch(endpoint, {
+      method: 'PUT', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ...live, expectedRevision: live.revision, nodes: [...live.nodes, later] }),
+    });
+    assert.equal(response.status, 200, await response.text());
+    await page.waitForSelector(`.react-flow__node[data-id="${later.id}"]`);
+    const undone = await f.history();
+    assert.deepEqual(undone.map(n => n.id).sort(), [...(redo ? [node.id] : split), first.node.id, later.id].sort());
+  });
+}

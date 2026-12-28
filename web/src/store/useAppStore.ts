@@ -25,7 +25,7 @@ import { canvasPersistence, matchesSavedCanvas } from './canvasPersistence';
 import { recoveryFields, type CanvasDraft, type DraftKey } from './canvasDrafts';
 import { watchCanvasCache, withoutCanvases } from './canvasCache';
 import { canvasUpdate, nodeSelectionChange, rememberCanvasBase } from './canvasBase';
-import { restoreGridSplit } from './gridSplitHistory';
+import { markGridSplit, restoreGridSplit } from './gridSplitHistory';
 import { groupHistory, remainingHistory, restoreGroupEdit, type CanvasHistorySnapshot } from './canvasHistory';
 import { canvasSaves as standaloneSaves, createCanvasSaves } from './canvasSaves';
 import {
@@ -1308,7 +1308,7 @@ function createAppStore(
     const snapshot = undo ? past.at(-1) : future[0];
     if (!snapshot) return;
 
-    const split = snapshot.gridSplit && restoreGridSplit(current, snapshot, snapshot.gridSplit, undo);
+    const split = snapshot.gridSplit && restoreGridSplit(current, snapshot, snapshot.gridSplit);
     const target = split?.target ?? restoreGroupEdit(current, snapshot);
     const inverse = split?.inverse ?? structuredClone(snapshot.groupEdit ? groupHistory(current, target, snapshot.groupEdit.copy) : {
       fields: target.fields && recoveryFields(current),
@@ -1318,11 +1318,11 @@ function createAppStore(
     const nextFuture = undo ? [inverse, ...future].slice(0, 50) : remainingHistory(current, snapshot, future.slice(1));
     const { nodes, edges, groups = [], fields } = structuredClone(target);
     const restored = {
-      ...current,
-      ...(fields && recoveryFields(fields)),
+      ...current, ...(fields && recoveryFields(fields)),
       nodes, edges, groups,
       updatedAt: new Date().toISOString(),
     };
+    if (snapshot.gridSplit) markGridSplit(restored, snapshot.gridSplit);
     store.setState({
       ...canvasUpdate(state, key, restored),
       historyPast: { ...state.historyPast, [key]: nextPast },

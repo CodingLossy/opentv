@@ -1,4 +1,5 @@
 import { normalizeGroups } from '../../../shared/canvas-groups.ts';
+import { gridSplitRecovery } from './gridSplitHistory';
 import { groupOwners } from './canvasHistory';
 import type { canvasUpdate } from './canvasBase';
 import type { UnconfirmedWrite } from './writeCanvas';
@@ -211,11 +212,12 @@ export async function rebaseConflict(
   const visible = visibleAfterRebase(context, current, merged, latest);
   originals.set(merged, latest);
   const previous = useDisk ? current : latest;
+  const split = !keepHistory && !useDisk ? gridSplitRecovery(current, latest, merged) : undefined;
   unacknowledged.delete(key);
   set(state => ({
     ...context.canvasUpdate(state, key, visible),
     ...(!keepHistory && {
-      historyPast: { ...state.historyPast, [key]: [{
+      historyPast: { ...state.historyPast, [key]: [split ?? {
         nodes: previous.nodes, edges: previous.edges, ...(previous.groups && { groups: previous.groups }),
         fields: { name: previous.name, viewport: previous.viewport, consistencyLock: previous.consistencyLock },
       }] },
