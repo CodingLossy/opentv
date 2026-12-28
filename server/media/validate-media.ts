@@ -1006,14 +1006,16 @@ export async function inspectCanvasMediaHealth(
   await runWithConcurrency(inputs, VALIDATION_CONCURRENCY, async ({ key, ref, template }) => {
     const cachePath = template?.cachePath;
     const { kind, relativePath } = ref;
+    const owner = (options.canAccessProject && ref.sourceProjectId) || project.id;
     const name = ref.label || path.basename(relativePath);
     let absPath: string;
     try {
       absPath = options.canAccessProject
-        ? await resolveInputAsset(store, ref.sourceProjectId || project.id, cachePath ?? relativePath, options.canAccessProject)
+        ? await resolveInputAsset(store, owner, cachePath ?? relativePath, options.canAccessProject)
         : await store.resolveAssetAbsolutePath(project.id, cachePath ?? relativePath);
     } catch (error) {
-      if (key) health[key] = { kind, relativePath, name, reason: unresolvedInputReason(error) };
+      const reason = unresolvedInputReason(error, owner !== project.id ? owner : undefined);
+      if (key) health[key] = { kind, relativePath, name, reason };
       return;
     }
     const { ok, reason = 'corrupt', ...details } = await validateMediaFile(absPath, kind, {

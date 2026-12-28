@@ -61,13 +61,14 @@ async function fixture(t: TestContext) {
   return { deps, store, project, source, relativePath, put, addShot, validate, read };
 }
 
-for (const scenario of ['local', 'source only', 'same path', 'source missing', 'access denied']) {
+for (const scenario of ['local', 'source only', 'same path', 'source missing', 'source deleted', 'access denied']) {
   test(`preflight and run review select the same image: ${scenario}`, async t => {
     const { deps, store, project, source, relativePath, put, addShot, validate, read } = await fixture(t);
     if (scenario !== 'source only') await put(project);
     if (scenario !== 'source missing') await put(source);
     const owner = scenario === 'local' ? project.id : source.id;
     const id = await addShot(scenario === 'local' ? undefined : owner);
+    if (scenario === 'source deleted') await store.deleteProject(source.id);
     const saved = await read();
     const target = saved.nodes.find(n => n.id === id)!;
     const allowed = (key: string) => key === project.id || (key === source.id && scenario !== 'access denied');
@@ -85,7 +86,7 @@ for (const scenario of ['local', 'source only', 'same path', 'source missing', '
     } catch (error) {
       if (!(error instanceof NodeValidationError && error.code === 'media_input_missing')) throw error;
     }
-    assert.equal(readable, allowed(owner) && scenario !== 'source missing');
+    assert.equal(readable, allowed(owner) && scenario !== 'source missing' && scenario !== 'source deleted');
     assert.deepEqual(reads(), allowed(owner) ? [owner] : []);
     assert.equal(report.valid, readable);
     assert.deepEqual(preflight, reads());
