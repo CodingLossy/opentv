@@ -4,7 +4,8 @@ import { isLocalRelativeMediaPath, isTemplateMedia } from '@shared/media-refs';
 import type { AssetRef, CanvasNode } from '@shared/types';
 import { ApiError, api } from '@/api/client';
 import { getTranslations } from '@/i18n';
-import { currentWorkflowContext } from '@/store/useAppStore';
+import { recordGridSplit } from '@/store/gridSplitHistory';
+import { canvasKey, currentWorkflowContext } from '@/store/useAppStore';
 
 function isSplittableImageRef(ref: AssetRef | undefined): boolean {
   if (!ref || ref.kind !== 'image' || isTemplateMedia(ref)) return false;
@@ -52,10 +53,16 @@ export function useSplitGridNode() {
     if (!activeProjectId || !activeCanvasId) return;
 
     busyRef.current = true;
+    const key = canvasKey(activeProjectId, activeCanvasId);
+    // Returning to the same canvas starts a new editing session.
+    let leftCanvas = false;
+    const unsubscribe = workflowCtx.store.subscribe(state => {
+      if (state.activeProjectId !== activeProjectId || state.activeCanvasId !== activeCanvasId) leftCanvas = true;
+    });
     const { workspace } = getTranslations(locale);
     try {
       const flushed = await workflowCtx.flushBeforeMutation(activeProjectId, activeCanvasId);
-      if (!flushed || workflowCtx.signal.aborted) return;
+      if (!flushed || leftCanvas || workflowCtx.signal.aborted) return;
       const afterSave = workflowCtx.store.getState();
       if (afterSave.activeProjectId !== activeProjectId || afterSave.activeCanvasId !== activeCanvasId) {
         return;
@@ -70,8 +77,14 @@ export function useSplitGridNode() {
       if (workflowCtx.signal.aborted) return;
 
       workflowCtx.applyRemoteCanvas(activeProjectId, activeCanvasId, result.canvas);
+      void workflowCtx.store.getState().refreshProjectAssets(activeProjectId);
+      if (leftCanvas) return;
+      // A pending PUT may have deferred the remote update. Let its 409 retry
+      // finish rebuilding history before recording the split on the merged graph.
+      if (workflowCtx.hasUnsavedChanges(key)) await initial.canvasSaves.flush(key);
+      if (leftCanvas || workflowCtx.signal.aborted) return;
+      recordGridSplit(workflowCtx.store, key, result.createdNodes);
       const current = workflowCtx.store.getState();
-      void current.refreshProjectAssets(activeProjectId);
       if (current.activeProjectId === activeProjectId && current.activeCanvasId === activeCanvasId) {
         current.pushToast(workspace.splitGridDone(result.createdNodes.length), 'success');
       }
@@ -87,6 +100,7 @@ export function useSplitGridNode() {
         current.pushToast(message, conflict ? 'warning' : 'error');
       }
     } finally {
+      unsubscribe();
       busyRef.current = false;
     }
   }, []);
