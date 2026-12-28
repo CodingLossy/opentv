@@ -10,13 +10,14 @@ export const isImageLimit = (error: unknown): error is Error => error instanceof
   (error instanceof NodeValidationError && limitCodes.has(error.code ?? ''));
 
 /**
- * Work can be skipped only when wires are the only dependencies. Locked character images reach other nodes
- * without a wire, so what those nodes receive depends on timing, which skipping work would change.
+ * Before dispatch, only reject a video that exceeds its limit even if every optional
+ * sheet fails. Explicit wires still contribute their full planned batch size.
  */
-export function canSkipWork(levels: CanvasNode[][], canvas: CanvasDocument, entities: readonly StoryEntity[] | undefined) {
-  const scheduled = new Set(levels.flat().map(node => node.id));
-  return levels.some(level => level.some(node => node.type === 'image')) &&
-    !lockedReferenceImages(canvas, entities).some(sheet => scheduled.has(sheet.id));
+export function imageLimitCanvas(levels: CanvasNode[][], canvas: CanvasDocument, entities?: readonly StoryEntity[]) {
+  const images = new Set(levels.flat().filter(node => node.type === 'image').map(node => node.id));
+  if (!images.size) return;
+  if (!lockedReferenceImages(canvas, entities).some(sheet => images.has(sheet.id))) return canvas;
+  return { ...canvas, consistencyLock: undefined };
 }
 
 /** Drops blocked videos and the work that only they would use. */
