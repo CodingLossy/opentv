@@ -24,7 +24,14 @@ test('project writers use guarded filesystem, lock and subprocess imports', asyn
     assert.doesNotMatch(source, /['"](?:proper-lockfile|(?:node:)?child_process)['"]/, file);
     for (const [, names] of source.matchAll(/import\s+([^;]+?)\s+from\s+['"](?:node:)?fs(?:\/promises)?['"]/g)) {
       assert.ok(names.startsWith('{'), file);
-      assert.doesNotMatch(names, /\b(?:mkdir|rm|rmdir|unlink|rename|copyFile|cp|link|symlink|writeFile|appendFile|createWriteStream|utimes|truncate)(?:Sync)?\b/, file);
+      // Grid splitting only removes its own OS scratch directory, independent of the active library.
+      let checked = names;
+      if (file === 'media/grid-split.ts' && /\brm\b/.test(names)) {
+        assert.match(source, /const tempDir = await mkdtemp\(path\.join\(os\.tmpdir\(\), 'opentv-grid-split-'/);
+        assert.deepEqual([...source.matchAll(/\brm\s*\(\s*([^,)]+)/g)].map(match => match[1]), ['tempDir']);
+        checked = names.replace(/\brm\b/, '');
+      }
+      assert.doesNotMatch(checked, /\b(?:mkdir|rm|rmdir|unlink|rename|copyFile|cp|link|symlink|writeFile|appendFile|createWriteStream|utimes|truncate)(?:Sync)?\b/, file);
       if (/\bopen\b/.test(names)) assert.doesNotMatch(source, /\bopen\([^,]+,\s*(?!\s*['"]r['"])/, file);
     }
   }

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, renameSync } from 'node:fs';
 import fs, { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -7,6 +7,7 @@ import { after, describe, it } from 'node:test';
 import { PNG } from 'pngjs';
 import { GridSplitValidationError, splitGridImage } from '../server/media/grid-split.ts';
 import { splitCanvasImageNodeGrid } from '../server/projects/grid-split.ts';
+import { inLibrary } from '../server/projects/library-scope.ts';
 import { ProjectStore } from '../server/projects/store.ts';
 import { createServer } from './fixtures/server.ts';
 
@@ -154,6 +155,28 @@ describe('Multi-grid image splitting (#788)', () => {
     for (const dir of tempDirs) {
       await rm(dir, { recursive: true, force: true }).catch(() => undefined);
     }
+  });
+
+  it('cleans temporary tiles even when the library is replaced after FFmpeg writes them', async t => {
+    const dir = await makeTempDir('opentv-grid-cleanup-');
+    const library = path.join(dir, 'library');
+    mkdirSync(library);
+    const store = new ProjectStore(library);
+    const inputPath = path.join(dir, 'grid.png');
+    await writeFile(inputPath, makeColoredGridPng(2, 2, 16).buffer);
+    t.mock.method(os, 'tmpdir', () => dir);
+    const scratch = () => readdirSync(dir).filter(name => name.startsWith('opentv-grid-split-'));
+    const signal = new AbortController().signal;
+    // The first cancellation checkpoint after FFmpeg is before the tiles are read.
+    t.mock.method(signal, 'throwIfAborted', () => {
+      if (existsSync(library + '.old') || !scratch().some(name => existsSync(path.join(dir, name, 'tile-04.png')))) return;
+      renameSync(library, library + '.old');
+      mkdirSync(library);
+    });
+    const result = await inLibrary(store.library, () => splitGridImage({ inputPath, rows: 2, cols: 2, signal }));
+    assert.throws(() => store.library.assertCurrent(), { code: 'library_replaced' });
+    assert.equal(result.tiles.length, 4);
+    assert.deepEqual(scratch(), []);
   });
 
   it('splits a 2x2 grid image accurately in reading order', async () => {

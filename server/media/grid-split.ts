@@ -1,5 +1,4 @@
-import { mkdtemp, readFile, stat } from 'node:fs/promises';
-import { rm } from '../projects/project-files.ts';
+import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { runCommand } from '../child-processes.ts';
@@ -198,6 +197,9 @@ export async function splitGridImage(options: GridSplitOptions): Promise<GridSpl
       tiles,
     };
   } finally {
-    await rm(tempDir, { recursive: true, force: true }).catch(() => undefined);
+    // OS scratch files must be removable even after the active project library is replaced.
+    await rm(tempDir, { recursive: true, force: true }).catch(() => {
+      console.warn('Could not remove a temporary grid split directory.');
+    });
   }
 }
