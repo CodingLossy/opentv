@@ -1054,12 +1054,13 @@ export class WorkflowExecutor {
     let missingRef = false;
     const seenPaths = new Set<string>();
 
-    const pushAssetPath = async (relativePath?: string, label?: string, owner = project.id) => {
+    const pushAssetPath = async (relativePath?: string, label?: string, owner = project.id, locked = false): Promise<void> => {
       if (!relativePath) return;
       const displayLabel = label?.trim() || path.basename(relativePath);
       try {
         const abs = await resolveInputAsset(this.store, owner, relativePath, canAccessProject);
         if (!existsSync(abs)) {
+          if (locked && relativePath !== relativePath.trimEnd()) return pushAssetPath(relativePath.trimEnd(), label, owner);
           missingRef = true;
           missingMediaItems.push({
             absPath: abs,
@@ -1110,10 +1111,11 @@ export class WorkflowExecutor {
       if (entity) {
         if (entity.visualPrompt?.trim()) promptSnippets.push(`${entity.name}: ${entity.visualPrompt.trim()}`);
         if (framesOnly) continue;
-        if (entity.refAssetPath != null && typeof entity.refAssetPath !== 'string') {
+        const ref = entity.refAssetPath;
+        if (ref != null && typeof ref !== 'string') {
           missingRef = true;
           missingMediaItems.push({ kind: 'image', label: entity.name, absPath: '', relativePath: '', forcedReason: 'unreadable' });
-        } else await pushAssetPath(entity.refAssetPath?.trim(), entity.name);
+        } else await pushAssetPath(ref?.startsWith('assets/') ? ref : ref?.trim(), entity.name, project.id, true);
         if (entity.refNodeId) {
           const refNode = canvasNodesById.get(entity.refNodeId);
           if (refNode?.type === 'image' && plannedUpstreamNodeIds?.has(refNode.id)) {
@@ -1121,9 +1123,7 @@ export class WorkflowExecutor {
             continue;
           }
           for (const out of refNode?.data.outputAssets ?? []) {
-            if (out.kind === 'image') {
-              await pushAssetPath(out.relativePath, out.name, out.sourceProjectId);
-            }
+            if (out.kind === 'image') await pushAssetPath(out.relativePath, out.name, out.sourceProjectId);
           }
         }
         continue;

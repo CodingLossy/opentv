@@ -181,6 +181,48 @@ test('malformed locked paths cannot crash image counting or dispatch an edit', a
   assert.equal(calls.length, 0);
 });
 
+for (const space of ['\u3000', '\u00a0']) {
+  test('locked edits prefer exact filenames ending in U+' + space.codePointAt(0)?.toString(16), async t => {
+    const { store, executor, calls, service } = await setup(t);
+    const { project, canvas } = await store.createProject({ name: 'Imported character' });
+    const ids = [project.id, canvas.id] as const;
+    const direct = await store.saveAssetBuffer(project.id, { buffer: png, filename: 'direct.png', kind: 'image' });
+    const actor = await store.saveAssetBuffer(project.id, { buffer: makeValidPng(50), filename: 'actor.png', kind: 'image' });
+    const refAssetPath = actor.relativePath + space;
+    const exact = path.join(project.rootDir, refAssetPath);
+    const original = await store.resolveAssetAbsolutePath(project.id, actor.relativePath);
+    const entities = [{ id: 'actor', name: 'Actor', kind: 'character' as const, description: '', visualPrompt: '', refAssetPath }];
+    await store.updateProject(project.id, { entities });
+    await store.updateCanvas(...ids, { consistencyLock: { locked: true, characterIds: ['actor'] } });
+    const run = async (source: typeof direct, expected: Buffer[]) => {
+      const { node } = await store.addNode(...ids, { type: 'image', data: { model, providerId, prompt, mode: 'image-to-image', inputAssets: [source] } });
+      if (!expected.length) {
+        await assert.rejects(executor.runNode(...ids, node.id), /at most 1/);
+        assert.equal(calls.length, 0);
+        return;
+      }
+      await executor.runNode(...ids, node.id);
+      const form = await calls.shift()!.formData();
+      const files = [...form.values()].filter(value => typeof value !== 'string');
+      assert.deepEqual(await Promise.all(files.map(async file => Buffer.from(await file.arrayBuffer()))), expected);
+    };
+    await writeFile(exact, makeValidPng(90));
+    await rm(original);
+    await run(direct, [png, makeValidPng(90)]);
+    await writeFile(original, makeValidPng(50));
+    await run(actor, [makeValidPng(50), makeValidPng(90)]);
+    await service.upsertProvider({ id: providerId, customModels: [{ ...alias, id: model, capabilities: { maxInputImages: 1 } }] });
+    await run(actor, []);
+    const same = { ...actor, relativePath: refAssetPath };
+    const locked = await store.getCanvas(...ids);
+    assert.equal(compatibleImageCount({ id: 'same', type: 'image', data: {
+      label: 'Edit', nodeType: 'image', status: 'idle', mode: 'image-to-image', inputAssets: [same],
+    } }, locked, undefined, entities), 1);
+    await rm(exact);
+    await run(actor, [makeValidPng(50)]);
+  });
+}
+
 test('MCP edits send direct then locked images, workflow preflight also counts planned inputs', async t => {
   const { service, store, executor, calls } = await setup(t);
   const { project, canvas } = await store.createProject({ name: 'Edit', aspectRatio: '9:16' });

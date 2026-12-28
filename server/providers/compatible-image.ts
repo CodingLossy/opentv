@@ -1,6 +1,7 @@
 import { maskByteLimit, maskPixelLimit } from '../../shared/image-mask.ts';
 import { probeImageBufferDimensions } from '../media/image-dimensions.ts';
 import { open } from 'node:fs/promises';
+import { isAbsolute } from 'node:path';
 import { downloadMediaOutput } from './atlascloud.ts';
 import { validateProviderMediaInput } from '../media/validate-media.ts';
 
@@ -71,7 +72,7 @@ export async function editInputs(refs: (string | Buffer)[], json: boolean, signa
   let total = 0;
   for (const input of refs) {
     signal?.throwIfAborted();
-    const value = typeof input === 'string' ? input.trim() : input;
+    const value = typeof input === 'string' && !isAbsolute(input) ? input.trim() : input;
     if (typeof value === 'string' && /^https?:/i.test(value)) {
       if (!json) throw new Error('Multipart image edits require image files.');
       images.push(imageUrl(value));
