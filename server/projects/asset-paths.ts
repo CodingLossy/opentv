@@ -1,7 +1,21 @@
 import { createHash } from 'node:crypto';
+import { stat } from 'node:fs/promises';
+import type { ProjectStore } from './store.ts';
 import { isTemplateMedia, mediaBaseName, mediaHealthKey, type ConsumedMediaRef } from '../../shared/media-refs.ts';
 import { isExternalAssetUrl, localAssetLocation } from '../../shared/asset-urls.ts';
 import type { AssetItem, AssetRef, CanvasDocument, CanvasNode } from '../../shared/types.ts';
+
+export async function resolveHealthAsset(store: ProjectStore, projectId: string, ref: ConsumedMediaRef) {
+  const exact = await store.resolveAssetAbsolutePath(projectId, ref.relativePath);
+  if (ref.kind !== 'image' || ref.relativePath === ref.relativePath.trimEnd()) return exact;
+  try {
+    await stat(exact);
+    return exact;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    return store.resolveAssetAbsolutePath(projectId, ref.relativePath.trimEnd());
+  }
+}
 
 export interface TemplateMediaSource {
   kind: 'video' | 'audio';

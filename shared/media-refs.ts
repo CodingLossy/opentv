@@ -38,8 +38,12 @@ export function isLocalRelativeMediaPath(relativePath?: string): boolean {
   return true;
 }
 
+export function mediaHealthPath(kind: MediaInputKind, value: string): string {
+  return kind === 'image' && value.startsWith('assets/') ? value : value.trim();
+}
+
 export function mediaHealthKey(kind: MediaInputKind, relativePath: string): string {
-  return `${kind}:${relativePath.trim().replaceAll('\\', '/').replace(/^\/+/, '')}`;
+  return `${kind}:${mediaHealthPath(kind, relativePath).replaceAll('\\', '/').replace(/^\/+/, '')}`;
 }
 
 export function mediaBaseName(relativePath: string): string {
@@ -110,15 +114,16 @@ export function collectCanvasMediaRefs(
   if (!canvas) return [];
   const refs: ConsumedMediaRef[] = [];
   const seen = new Set<string>();
-  const push = (kind: AssetRef['kind'] | MediaInputKind, relativePath: string | undefined, label?: string) => {
+  const push = (kind: AssetRef['kind'] | MediaInputKind, relativePath: string | undefined, label?: string, locked = false) => {
     if (kind !== 'image' && kind !== 'video' && kind !== 'audio') return;
     if (!relativePath || !isLocalRelativeMediaPath(relativePath)) return;
+    relativePath = locked ? mediaHealthPath(kind, relativePath) : relativePath.trim();
     const dedupeKey = mediaHealthKey(kind, relativePath);
     if (seen.has(dedupeKey)) return;
     seen.add(dedupeKey);
     refs.push({
       kind,
-      relativePath: relativePath.trim(),
+      relativePath,
       label: label?.trim() || mediaBaseName(relativePath),
     });
   };
@@ -144,7 +149,7 @@ export function collectCanvasMediaRefs(
     for (const charId of canvas.consistencyLock.characterIds ?? []) {
       const entity = entitiesById.get(charId);
       if (entity?.refAssetPath) {
-        push('image', entity.refAssetPath, entity.name);
+        push('image', entity.refAssetPath, entity.name, true);
       }
     }
   }

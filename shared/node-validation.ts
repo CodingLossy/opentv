@@ -18,7 +18,7 @@ import { isSeedanceModel } from './compatible-provider.ts';
 import { atlasUpscalerForNode, findCuratedModel, resolveModelAlias, validUpscaleSpec } from './model-presets.ts';
 import {
   collectCanvasMediaRefs, getOrderedIncomingEntries, isWorkflowSource,
-  isLocalRelativeMediaPath, mediaBaseName, mediaHealthKey,
+  isLocalRelativeMediaPath, mediaBaseName, mediaHealthKey, mediaHealthPath,
   type ConsumedMediaRef, type MediaHealthMap, type MediaInputDiagnostic, type MediaInputInvalidReason, type MediaInputKind,
 } from './media-refs.ts';
 import type { AssetRef, AssetRole, CanvasDocument, CanvasNode, CanvasNodeData, ModelDescriptor, NodeType, StoryEntity } from './types.ts';
@@ -1121,7 +1121,7 @@ export function collectConsumedNodeMediaRefs(
       if (!entity) continue;
       if (entity.refAssetPath && isLocalRelativeMediaPath(entity.refAssetPath)) {
         consistencyImageEntries.push({
-          key: entity.refAssetPath.trim(),
+          key: mediaHealthPath('image', entity.refAssetPath),
           label: entity.name?.trim() || mediaBaseName(entity.refAssetPath),
         });
       }
@@ -1147,7 +1147,7 @@ export function collectConsumedNodeMediaRefs(
     if (seen.has(dedupeKey) && !(kind !== 'image' && effectiveNode.type === 'video' &&
         parseExplicitVideoMode(effectiveNode.data.mode) === 'reference-to-video')) return;
     seen.add(dedupeKey);
-    consumed.push({ kind, relativePath: relativePath.trim(), label, ...(sourceProjectId ? { sourceProjectId } : {}) });
+    consumed.push({ kind, relativePath: mediaHealthPath(kind, relativePath), label, ...(sourceProjectId ? { sourceProjectId } : {}) });
   };
 
   if (effectiveNode.type === 'image') {
@@ -1162,7 +1162,7 @@ export function collectConsumedNodeMediaRefs(
       }
     }
     const mask = effectiveNode.data.imageMask;
-    if (!options.editImagesOnly && mask?.relativePath) push('image', mask.relativePath, mediaBaseName(mask.relativePath));
+    if (!options.editImagesOnly && mask?.relativePath) push('image', mask.relativePath.trim(), mediaBaseName(mask.relativePath));
     return consumed;
   }
 
