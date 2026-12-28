@@ -34,7 +34,7 @@ import { clearFailedVideoReceipt, finishInterruptedBatch } from './receipt-prote
 import { MediaNodeBusyError, MissingProviderCredentialsError, pendingVideoStopsQueue, VideoPendingError } from '../providers/errors.ts';
 import { videoConfirmation, deliveryOrder, editReplacement, isVideoEditOrder, outstandingVideoOrder, recoveringJobId, restoreOnlyVideoOrder, videoOrderInputKey, videoOrderInputsChanged } from './video-orders.ts';
 import { consumedMediaItems } from './consumed-media.ts';
-import { canSkipWork, isImageLimit, withoutBlockedBranches } from './blocked-branches.ts';
+import { imageLimitCanvas, isImageLimit, withoutBlockedBranches } from './blocked-branches.ts';
 import { bindExecutionProvider, requireUpscaleReview, validateBindings, validateInputMedia, type GenerationGateway, type NodeModelValidationContext } from './execution-provider.ts';
 export type { GeneratedMediaOutput, NodeModelValidationContext } from './execution-provider.ts';
 import { atlasUpscalerId } from '../../shared/atlas-upscaler.ts';
@@ -3660,7 +3660,7 @@ export class WorkflowExecutor {
     const editSources = new Map<string, Blob>();
     const validationContexts = new Map<string, NodeModelValidationContext>();
     const blocked = new Map<string, Error>();
-    const skipsWork = !stopOnError && canSkipWork(levels, scheduled, project.entities);
+    const limitCanvas = !stopOnError && imageLimitCanvas(levels, initialCanvas, project.entities);
     if (totalNodes > 0) {
       try {
         const planned = new Set<string>();
@@ -3687,9 +3687,9 @@ export class WorkflowExecutor {
             if (!stopOnError) {
               await this.providers.preflightSyncVideo?.(node, { mode: resolveCanvasVideoMode(initialCanvas, node),
                 requireProvider: !!requiredProviderId, syncBinding }, options.signal);
-              if (!skipsWork) continue;
+              if (!limitCanvas) continue;
               try {
-                const { context } = await this.prepareAndValidateNodeInputs(project, initialCanvas, node, planned,
+                const { context } = await this.prepareAndValidateNodeInputs(project, limitCanvas, node, planned,
                   options.signal, options.canAccessProject, options.referenceReviews?.get(node.id));
                 await validateBindings(this.providers, [node], options.signal,
                   new Map([[node.id, { ...context, requireProvider: !!requiredProviderId, syncBinding }]]), undefined, true);
@@ -3747,7 +3747,7 @@ export class WorkflowExecutor {
     }
 
     let unused: CanvasNode[] = [];
-    if (blocked.size) ({ levels, unused } = withoutBlockedBranches(levels, scheduled, blocked, recovering));
+    if (blocked.size) ({ levels, unused } = withoutBlockedBranches(levels, dependencies, blocked, recovering));
 
     if (options.jobId && this.cancelledJobs.has(options.jobId)) throw new Error('Job cancelled');
     const jobId = runId;
