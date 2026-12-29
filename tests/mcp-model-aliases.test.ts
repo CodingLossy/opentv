@@ -120,8 +120,9 @@ test('MCP keeps unresolved provider prefixes when checking saved video models', 
     assert.equal(url, baseUrl + '/models');
     return Response.json({ data: [{ id: studio.id, type: 'video' }] });
   });
-  await providers.upsertProvider({ id: 'opendesign-account', enabled: false });
-  await providers.upsertProvider({ id: 'atlascloud', enabled: false });
+  for (const existing of await providers.listProviders()) {
+    if (existing.enabled) await providers.upsertProvider({ id: existing.id, enabled: false });
+  }
   await providers.upsertProvider({ id: studio.providerId, kind: 'openai-compatible', baseUrl, apiKey: 'fixture',
     customModels: [{ ...studio, supportedModes: ['text-to-video'] }] });
   t.mock.method(providers, 'listModelsWithWarnings', async () => ({ models: [studio], warnings: [] }));
