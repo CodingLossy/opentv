@@ -18,6 +18,7 @@ import { resolveMappedOpenDesignModel, shouldShowCatalogErrorNotice } from './no
 import React, { use, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { animateSpinner } from '@/utils/animateSpinner';
+import { formatUserError } from '@/utils/errorDisplay';
 import RiAddLine from 'open-design-ui/icons/add-line';
 import RiAiGenerate3dLine from 'open-design-ui/icons/ai-generate-3d-line';
 import RiArrowDownSLine from 'open-design-ui/icons/arrow-down-s-line';
@@ -893,7 +894,6 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
   const stitchCanvas = useAppStore((s) => s.stitchCanvas);
   const openDirector3D = useAppStore((s) => s.openDirector3D);
   const openVideoEditor = useAppStore((s) => s.openVideoEditor);
-  const uploadAsset = useAppStore((s) => s.uploadAsset);
   const pushToast = useAppStore((s) => s.pushToast);
   const pushHistorySnapshot = useAppStore((s) => s.pushHistorySnapshot);
   const requestFocusNode = useAppStore((s) => s.requestFocusNode);
@@ -1449,21 +1449,21 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
     const files = Array.from(input.files ?? []);
     input.value = '';
     if (files.length === 0 || !activeProjectId) return;
-    try {
-      const uploaded = [];
-      for (const f of files) {
-        const asset = await uploadAsset(activeProjectId, f, { role: 'reference' });
+    const uploaded: AssetRef[] = [], failed: string[] = [];
+    for (const file of files) {
+      try {
+        const asset = await useAppStore.getState().uploadAsset(activeProjectId, file, { role: 'reference' });
         uploaded.push(videoReferenceAsset(asset, activeVideoMode));
+      } catch (error) {
+        failed.push(`${file.name} (${formatUserError(error, locale, { context: 'toast' })})`);
       }
-      const state = useAppStore.getState();
-      if (state.activeProjectId !== activeProjectId || state.activeCanvasId !== activeCanvasId) return;
-      const latestNode = state.getActiveCanvas()?.nodes.find((n) => n.id === node.id);
-      if (!latestNode) return;
-      updateNode(node.id, { inputAssets: [...(latestNode.data.inputAssets ?? []), ...uploaded] });
-      pushToast(isZh ? `已添加 ${uploaded.length} 个参考素材` : `Attached ${uploaded.length} asset(s)`, 'success');
-    } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'Upload failed', 'error');
     }
+    const state = useAppStore.getState();
+    if (state.activeProjectId !== activeProjectId || state.activeCanvasId !== activeCanvasId) return;
+    const latestNode = state.getActiveCanvas()?.nodes.find((n) => n.id === node.id);
+    if (!latestNode) return;
+    if (uploaded.length) updateNode(node.id, { inputAssets: [...(latestNode.data.inputAssets ?? []), ...uploaded] });
+    pushToast({ formatted: translations.referenceUploadResult(uploaded.length, failed) }, failed.length ? 'error' : 'success');
   };
 
   const insertReference = (

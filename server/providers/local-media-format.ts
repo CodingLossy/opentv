@@ -23,15 +23,54 @@ export function hasMediaExtension(filename: string) {
   return mediaExtensions.has(/\.[^.\\/]+$/.exec(filename.toLowerCase())?.[0] ?? '');
 }
 
+// Terminal colors and erase-line commands use ESC [ or a single CSI byte. The sample may end mid-sequence.
+const terminalStyle = /(?:\x1b\[|\x9b)[\d;:]*(?:[mK]|$)|\x1b$/g;
+
+function isTextSample(sample: Buffer, encoding: 'utf-8' | 'utf-16le') {
+  try {
+    // The last character may straddle the sample boundary. A literal U+FFFD
+    // is valid text, so distinguish it from a decoding error.
+    const text = new TextDecoder(encoding, { fatal: true }).decode(sample, { stream: true });
+    const plain = text.replace(terminalStyle, '').replace(/\0+$/, '');
+    if (encoding === 'utf-16le' && /[\ufffe\uffff]/.test(plain)) return false;
+    return !/[\x00-\x08\x0b\x0e-\x1f\x7f]/.test(plain);
+  } catch (error) {
+    if (!(error instanceof TypeError)) throw error;
+    // A Latin-1 diagnostic can contain accents and single-byte terminal controls.
+    return encoding === 'utf-8' &&
+      /^[\t\n\f\r -~\xa0-\xff]*\0*$/.test(sample.toString('latin1').replace(terminalStyle, ''));
+  }
+}
+
+function isTransportStream(buffer: Buffer, size: 188 | 192) {
+  // Require two packet intervals from the first sync byte, after any M2TS timestamp.
+  const prefix = size - 188;
+  if (buffer.length < prefix + 2 * size) return false;
+  const packets = Math.min(4, Math.floor(buffer.length / size));
+  let utf16 = true;
+  // A partial packet can disprove sync even before its header is complete.
+  const end = Math.min(buffer.length, 4 * size);
+  for (let start = prefix; start < end; start += size) {
+    if (buffer[start] !== 0x47) return false;
+    if (start + 3 >= end) break;
+    if (buffer[start + 1] !== 0) utf16 = false;
+    // A packet must have a payload, an adaptation field, or both.
+    const control = buffer[start + 3] & 0x30;
+    if (!control) return false;
+    if (start + 4 >= end) break;
+    if (control === 0x20 && buffer[start + 4] !== 183) return false;
+    if (control === 0x30 && buffer[start + 4] > 182) return false;
+  }
+  // Repeated error text can put ASCII 'G' (or UTF-16LE 'G\0') at every sync position.
+  const sample = buffer.subarray(0, packets * size);
+  return !(utf16 && isTextSample(sample, 'utf-16le')) && !isTextSample(sample, 'utf-8');
+}
+
 /** Recognizes real video and audio by content, because an error response can carry any label. */
 export function isMediaContent(buffer: Buffer) {
   const head = buffer.toString('latin1', 0, 16);
   if (signatures.some(signature => signature.test(head))) return true;
-  // Repeated text can put ASCII 'G' at every sync position. Look for binary data
-  // in the sampled packets too. M2TS adds four bytes before each TS packet.
-  return [[0, 188], [4, 192]].some(([start, size]) => buffer.length >= start + size * 2 &&
-    [0, 1, 2, 3].every(index => start + size * index >= buffer.length || buffer[start + size * index] === 0x47) &&
-    /[\x00-\x08\x0b\x0e-\x1f\x7f\ufffd]/.test(buffer.toString('utf8', 0, size * 4)));
+  return isTransportStream(buffer, 188) || isTransportStream(buffer, 192);
 }
 
 /** Image workflows can add a movie named .gif. A label that says picture or GIF means that it replaces one. */

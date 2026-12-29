@@ -40,7 +40,8 @@
 - 🎬 **210+ One-Click Remixable Short Drama Workflows.** Start from 210+ built-in short drama, motion comic, lip-sync ad, and A/B templates — swap cast, art style, voices, and languages in minutes.
 - 🌍 **Make One Short Drama, Monetize Globally:** 🎨 Create → 🗣️ Localize → 💰 Distribute. Produce at 1/10 cost with **MiniMax H3**, **HappyWan**, **MAGI-2**, and **Nano Banana 3**, then spin one master storyboard into EN/JA/KO/ES dubs, lip-sync & SRT — monetizing simultaneously across **ReelShort, DramaBox, PineDrama, BUMP, Vigloo, Hongguo, TikTok & Instagram Reels**.
 - 💻 **Local-First & Uncapped Concurrency.** Plain local folders + native Electron desktop app. Run **100% login-free with BYOK** (`631+` models), or sign in with **[OpenDesign Go](https://go.open-design.ai/?utm_source=github&utm_medium=referral&utm_campaign=opentv&utm_content=readme_en)** for unified access to frontier LLMs and multimodal models.
-- 🎥 **[Seedance 2.6 is live on OpenTV · Up to 85.7% off on desktop](https://open-design.ai/pricing/?utm_source=github&utm_medium=referral&utm_campaign=seedance_26_launch&utm_content=readme_opentv_multimodal_en)** — Monthly and annual Pro, Max and Ultra plans include 7 days of Seedance 2.6 at half price. On OpenTV’s annual Ultra plan ($200/month for the first year), using all your multimodal credits during the offer can reduce the cost of 720p video by up to 85.7% compared with the official rate. [Web offers · Up to 60% off annual plans · DeepSeek with Go for $8 in your first month](https://open-design.ai/pricing/?utm_source=github&utm_medium=referral&utm_campaign=seedance_26_launch&utm_content=readme_opentv_multimodal_plans_en)
+- 🎁 **Save up to 60% on annual OpenDesign plans. Get Go for just $8 in your first month.**<br>
+  Access leading language and multimodal models for text, image, and video creation in one place. Hosted image and video generation requires Go Plus or higher. [View plans →](https://open-design.ai/pricing/?utm_source=github&utm_medium=referral&utm_content=readme_opentv_multimodal_plans_en)
 
 <a id="workspace"></a>
 
@@ -105,6 +106,8 @@ Includes a bundled local engine, native folder picker, and automatic local CLI a
 [macOS (Apple silicon)](https://releases.open-design.ai/opentv/desktop/stable/latest/OpenTV-mac-arm64.dmg) · [macOS (Intel)](https://releases.open-design.ai/opentv/desktop/stable/latest/OpenTV-mac-x64.dmg) · [Windows (x64)](https://releases.open-design.ai/opentv/desktop/stable/latest/OpenTV-win-x64-setup.exe)
 
 [All versions, release notes, and backup downloads](https://github.com/nexu-io/opentv/releases)
+
+OpenTV versions after 0.1.16 require macOS 13 (Ventura) or later. On macOS 12, use 0.1.16.
 
 To run from source, install **Node.js `>= 22.19.0`** and **FFmpeg / FFprobe** (`brew install ffmpeg` on macOS).
 

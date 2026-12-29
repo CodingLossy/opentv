@@ -1,12 +1,16 @@
 import assert from 'node:assert/strict';
-import fs, { link, mkdtemp, readFile, realpath, rename, rm, writeFile, type FileHandle } from 'node:fs/promises';
+import { execFile, spawn } from 'node:child_process';
+import fs, { link, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile, type FileHandle } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
+import { promisify } from 'node:util';
+import { withCrossProcessMediaLocks } from '../server/providers/local-media-locks.ts';
 import { LocalMediaSaveError, saveLocalMedia } from '../server/providers/local-media-save.ts';
-import { makeValidPng } from './fixtures/media.ts';
+import { rawProcessEnv } from '../server/providers/store.ts';
+import { makeValidPng, VALID_MP4_BUFFER } from './fixtures/media.ts';
 
 function batch(id: number) {
   const outputs = [id, id + 1].map(n => ({ buffer: makeValidPng(n), mimeType: 'image/png' }));
@@ -183,5 +187,317 @@ for (const kind of ['existing PNG', 'parent directory', 'second PNG']) {
     await failure.retrySave();
     assert.equal(cleaned, true);
     assert.deepEqual(await readFile(redirected), result.outputs.at(-1)!.buffer);
+  });
+}
+
+const competitor = `
+  import { readFile } from 'node:fs/promises';
+  import { saveLocalMedia } from './server/providers/local-media-save.ts';
+  const [target, mimeType, ...files] = process.argv.slice(1);
+  const outputs = await Promise.all(files.map(async file => ({ buffer: await readFile(file), mimeType })));
+  await saveLocalMedia({ modelId: 'local', providerId: 'local', outputs }, target);
+`;
+
+const pauseBeforeSecondRename = `
+  import fs, { readFile } from 'node:fs/promises';
+  import { syncBuiltinESMExports } from 'node:module';
+  import { saveLocalMedia } from './server/providers/local-media-save.ts';
+  const [target, second, mimeType, ...files] = process.argv.slice(1);
+  const move = fs.rename;
+  fs.rename = async (from, to) => {
+    if (to === second) {
+      process.stdout.write('READY\\n');
+      setInterval(() => {}, 10_000);
+      await new Promise(() => {});
+    }
+    return move(from, to);
+  };
+  syncBuiltinESMExports();
+  const outputs = await Promise.all(files.map(async file => ({ buffer: await readFile(file), mimeType })));
+  await saveLocalMedia({ modelId: 'local', providerId: 'local', outputs }, target);
+`;
+
+const holdLockChild = `
+  import { withCrossProcessMediaLocks } from './server/providers/local-media-locks.ts';
+  const [key, backend, lockDir] = process.argv.slice(1);
+  await withCrossProcessMediaLocks([key], performance.now() + 5000, async () => {
+    process.stdin.resume();
+    process.stdout.write('LOCKED\\n');
+    await new Promise(resolve => process.stdin.once('end', resolve));
+  }, { backend: backend || undefined, lockDir: lockDir || undefined });
+`;
+
+function waitForLine(stream: NodeJS.ReadableStream, expected: string) {
+  return new Promise<void>((resolve, reject) => {
+    let buffer = '';
+    const onData = (chunk: Buffer | string) => {
+      buffer += String(chunk);
+      if (buffer.includes(expected)) {
+        stream.off('data', onData);
+        stream.off('end', onEnd);
+        resolve();
+      }
+    };
+    const onEnd = () => reject(new Error(`Expected "${expected}" before stdout closed, got: ${buffer}`));
+    stream.on('data', onData);
+    stream.once('end', onEnd);
+  });
+}
+
+function mediaBuffer(ext: 'png' | 'mp4', id: number) {
+  return ext === 'png'
+    ? makeValidPng(id)
+    : Buffer.concat([VALID_MP4_BUFFER, Buffer.from('0000000966726565', 'hex'), Buffer.of(id)]);
+}
+
+for (const ext of ['png', 'mp4'] as const) {
+  const mimeType = ext === 'png' ? 'image/png' : 'video/mp4';
+  const media = (id: number) => mediaBuffer(ext, id);
+
+  for (const existing of [false, true]) {
+    const races = ['publication', 'numbered path failure', 'rollback'];
+    if (existing) races.push('hard-linked publication');
+    for (const race of races) {
+      test(`concurrent ${ext} saves to ${existing ? 'existing' : 'new'} files during ${race}`, async t => {
+        const fail = race === 'numbered path failure' || race === 'rollback';
+        const dir = await realpath(await mkdtemp(join(tmpdir(), 'media race-')));
+        t.after(() => rm(dir, { recursive: true, force: true }));
+        const first = join(dir, 'take.' + ext), second = join(dir, 'take-2.' + ext);
+        const target = fail ? second : first;
+        const last = fail ? join(dir, 'take-2-2.' + ext) : second;
+        const inputs = [join(dir, 'a'), join(dir, 'b')];
+        const other = [media(3), media(4)];
+        await Promise.all(inputs.map((file, i) => writeFile(file, other[i])));
+        if (existing) {
+          await writeFile(first, media(5));
+          await writeFile(second, media(6));
+        }
+        let competingTarget = first;
+        if (race === 'hard-linked publication') {
+          const alias = await mkdtemp(join(tmpdir(), 'linked media-'));
+          t.after(() => rm(alias, { recursive: true, force: true }));
+          competingTarget = join(alias, 'take.' + ext);
+          await link(first, competingTarget);
+          await link(second, join(alias, 'take-2.' + ext));
+        }
+
+        // Pause after the final guard on the shared path. Give the other process
+        // time to finish, but let a serialized writer wait for us to release.
+        let child: Promise<unknown> | undefined;
+        async function compete() {
+          child = promisify(execFile)(process.execPath, ['--experimental-strip-types', '--input-type=module',
+            '-e', competitor, competingTarget, mimeType, ...inputs]);
+          await Promise.race([child, delay(750, undefined, { ref: false })]);
+        }
+        const outputs = [media(1), media(2)].map(buffer => ({ buffer, mimeType }));
+        if (existing) {
+          const sample = await fs.open(second);
+          const proto = Object.getPrototypeOf(sample);
+          await sample.close();
+          const { write } = proto;
+          t.mock.method(proto, 'write', async function(this: FileHandle, data: Buffer, ...args: number[]) {
+            const shared = race === 'rollback' ? data.equals(media(6)) : data === outputs[fail ? 0 : 1].buffer;
+            if (shared && !child) await compete();
+            return write.call(this, data, ...args);
+          });
+        }
+        const move = rename;
+        const mock = t.mock.method(fs, 'rename', async (from: string, to: string) => {
+          if ((race === 'rollback' ? from : to) === second && !child) await compete();
+          if (fail && to === last) throw Object.assign(new Error('publish failed'), { code: 'EIO' });
+          await move(from, to);
+        });
+        syncBuiltinESMExports();
+        t.after(() => { mock.mock.restore(); syncBuiltinESMExports(); });
+
+        const save = saveLocalMedia({ modelId: 'local', providerId: 'local', outputs }, target);
+        if (fail) await assert.rejects(save, { code: 'EIO' });
+        else await save;
+        assert.ok(child);
+        await child;
+        assert.deepEqual((await readdir(dir)).sort(), ['a', 'b', 'take-2.' + ext, 'take.' + ext]);
+        const actual = await Promise.all([readFile(first), readFile(second)]);
+        const expected = !fail && actual[0].equals(outputs[0].buffer) ? outputs.map(o => o.buffer) : other;
+        assert.ok(actual.every((bytes, i) => bytes.equals(expected[i])), 'completed batch was mixed or overwritten by rollback');
+      });
+    }
+  }
+
+  for (const mode of ['hard-linked', 'restricted-dir'] as const) {
+    for (const race of ['publication', 'partial failure', 'rollback'] as const) {
+      test(`concurrent ${ext} saves with distinct TMPDIR in ${mode} during ${race}`, {
+        skip: mode === 'restricted-dir' && (process.platform === 'win32' || process.getuid?.() === 0),
+      }, async t => {
+        const fail = race === 'partial failure' || race === 'rollback';
+        const dir = await realpath(await mkdtemp(join(tmpdir(), 'media cross-tmp-')));
+        const childTmp = await realpath(await mkdtemp(join(tmpdir(), 'media child-tmp-')));
+        const inputsDir = await realpath(await mkdtemp(join(tmpdir(), 'media inputs-')));
+        t.after(async () => {
+          if (mode === 'restricted-dir') await fs.chmod(dir, 0o700);
+          await Promise.all([
+            rm(dir, { recursive: true, force: true }),
+            rm(childTmp, { recursive: true, force: true }),
+            rm(inputsDir, { recursive: true, force: true }),
+          ]);
+        });
+        const first = join(dir, 'take.' + ext), second = join(dir, 'take-2.' + ext);
+        const inputs = [join(inputsDir, 'a'), join(inputsDir, 'b')];
+        const other = [media(3), media(4)];
+        await Promise.all(inputs.map((file, i) => writeFile(file, other[i])));
+        await writeFile(first, media(5));
+        await writeFile(second, media(6));
+        let competingTarget = first;
+        if (mode === 'hard-linked') {
+          const alias = await realpath(await mkdtemp(join(tmpdir(), 'linked cross-tmp-')));
+          t.after(() => rm(alias, { recursive: true, force: true }));
+          competingTarget = join(alias, 'take.' + ext);
+          await link(first, competingTarget);
+          await link(second, join(alias, 'take-2.' + ext));
+        } else {
+          await fs.chmod(dir, 0o555);
+        }
+
+        let child: Promise<unknown> | undefined;
+        async function compete() {
+          child = promisify(execFile)(process.execPath, ['--experimental-strip-types', '--input-type=module',
+            '-e', competitor, competingTarget, mimeType, ...inputs], {
+            env: { ...rawProcessEnv(), TMPDIR: childTmp, TEMP: childTmp, TMP: childTmp },
+          });
+          await Promise.race([child, delay(1500, undefined, { ref: false })]);
+        }
+
+        const outputs = [media(1), media(2)].map(buffer => ({ buffer, mimeType }));
+        const sample = await fs.open(second);
+        const proto = Object.getPrototypeOf(sample);
+        await sample.close();
+        const { write } = proto;
+        t.mock.method(proto, 'write', async function(this: FileHandle, data: Buffer, ...args: number[]) {
+          const shared = race === 'rollback' ? data.equals(media(5)) : data === outputs[1].buffer;
+          if (shared && !child) await compete();
+          if (fail && data === outputs[1].buffer) {
+            throw Object.assign(new Error('publish failed'), { code: 'EIO' });
+          }
+          return write.call(this, data, ...args);
+        });
+
+        const save = saveLocalMedia({ modelId: 'local', providerId: 'local', outputs }, first);
+        if (fail) await assert.rejects(save, { code: 'EIO' });
+        else await save;
+        assert.ok(child);
+        await child;
+        assert.deepEqual((await readdir(dir)).sort(), ['take-2.' + ext, 'take.' + ext]);
+        const actual = await Promise.all([readFile(first), readFile(second)]);
+        const expected = !fail && actual[0].equals(outputs[0].buffer) ? outputs.map(o => o.buffer) : other;
+        assert.ok(actual.every((bytes, i) => bytes.equals(expected[i])), 'completed batch was mixed or overwritten by rollback');
+      });
+    }
+  }
+}
+
+for (const ext of ['png', 'mp4'] as const) {
+  test(`fresh process saves both ${ext} files after killing a writer between writes`, async t => {
+    const mimeType = ext === 'png' ? 'image/png' : 'video/mp4';
+    const root = await realpath(await mkdtemp(join(tmpdir(), 'media crash-')));
+    const dir = join(root, 'out');
+    const movedDir = join(root, 'moved');
+    const tmpA = join(root, 'tmp-a');
+    const tmpB = join(root, 'tmp-b');
+    await Promise.all([fs.mkdir(dir), fs.mkdir(tmpA), fs.mkdir(tmpB)]);
+    t.after(() => rm(root, { recursive: true, force: true }));
+
+    const first = join(dir, 'take.' + ext), second = join(dir, 'take-2.' + ext);
+    const killedBatch = [mediaBuffer(ext, 1), mediaBuffer(ext, 2)];
+    const freshBatch = [mediaBuffer(ext, 3), mediaBuffer(ext, 4)];
+    const killedInputs = [join(root, 'k1'), join(root, 'k2')];
+    const freshInputs = [join(root, 'f1'), join(root, 'f2')];
+    await Promise.all([
+      writeFile(killedInputs[0], killedBatch[0]),
+      writeFile(killedInputs[1], killedBatch[1]),
+      writeFile(freshInputs[0], freshBatch[0]),
+      writeFile(freshInputs[1], freshBatch[1]),
+    ]);
+
+    const doomed = spawn(process.execPath, ['--experimental-strip-types', '--input-type=module',
+      '-e', pauseBeforeSecondRename, first, second, mimeType, ...killedInputs], {
+      env: { ...rawProcessEnv(), TMPDIR: tmpA, TEMP: tmpA, TMP: tmpA },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    const exited = new Promise<void>(resolve => doomed.once('exit', () => resolve()));
+    t.after(() => { if (doomed.exitCode === null && doomed.signalCode === null) doomed.kill('SIGKILL'); });
+    await waitForLine(doomed.stdout, 'READY');
+    doomed.kill('SIGKILL');
+    await exited;
+
+    assert.deepEqual(await readFile(first), killedBatch[0]);
+    await assert.rejects(readFile(second), { code: 'ENOENT' });
+
+    // A fresh process (even after moving the destination directory and with a different TMPDIR)
+    // must immediately save both files byte-for-byte without manual cleanup.
+    await rename(dir, movedDir);
+    const movedFirst = join(movedDir, 'take.' + ext), movedSecond = join(movedDir, 'take-2.' + ext);
+    await promisify(execFile)(process.execPath, ['--experimental-strip-types', '--input-type=module',
+      '-e', competitor, movedFirst, mimeType, ...freshInputs], {
+      env: { ...rawProcessEnv(), TMPDIR: tmpB, TEMP: tmpB, TMP: tmpB },
+    });
+    assert.deepEqual(await readFile(movedFirst), freshBatch[0]);
+    assert.deepEqual(await readFile(movedSecond), freshBatch[1]);
+  });
+}
+
+test('unrelated .opentv-media.lock entries in the destination directory are preserved untouched', async t => {
+  for (const kind of ['file', 'directory'] as const) {
+    const dir = await realpath(await mkdtemp(join(tmpdir(), 'media unrelated-lock-')));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const foreignLock = join(dir, '.opentv-media.lock');
+    if (kind === 'file') {
+      await writeFile(foreignLock, 'keep-me');
+    } else {
+      await fs.mkdir(foreignLock);
+      await writeFile(join(foreignLock, '.t'), 'keep-me');
+    }
+    const target = join(dir, 'take.png');
+    const result = batch(1);
+    await saveLocalMedia(result, target);
+    assert.deepEqual(await readFile(target), result.outputs[0].buffer);
+    assert.deepEqual(await readFile(join(dir, 'take-2.png')), result.outputs[1].buffer);
+    if (kind === 'file') {
+      assert.equal(await readFile(foreignLock, 'utf8'), 'keep-me');
+    } else {
+      assert.equal(await readFile(join(foreignLock, '.t'), 'utf8'), 'keep-me');
+    }
+  }
+});
+
+for (const backend of ['ipc', 'sqlite'] as const) {
+  test(`cross-process ${backend} lock returns EBUSY for a live holder and recovers immediately after SIGKILL`, {
+    skip: backend === 'ipc' && process.platform !== 'linux' && process.platform !== 'win32',
+  }, async t => {
+    const lockDir = await realpath(await mkdtemp(join(tmpdir(), `media lock-${backend}-`)));
+    t.after(() => rm(lockDir, { recursive: true, force: true }));
+    const key = `dir:test:${process.pid}:${backend}:${Date.now()}`;
+
+    const holder = spawn(process.execPath, ['--experimental-strip-types', '--input-type=module',
+      '-e', holdLockChild, key, backend, lockDir], {
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    const exited = new Promise<void>(resolve => holder.once('exit', () => resolve()));
+    t.after(() => { if (holder.exitCode === null && holder.signalCode === null) holder.kill('SIGKILL'); });
+    await waitForLine(holder.stdout, 'LOCKED');
+
+    // Live writer must never be stolen; waiting past deadline fails with EBUSY.
+    await assert.rejects(
+      withCrossProcessMediaLocks([key], performance.now() + 150, async () => {}, { backend, lockDir }),
+      { code: 'EBUSY' },
+    );
+
+    // Abruptly killing the holder releases the OS lock immediately without manual cleanup.
+    holder.kill('SIGKILL');
+    await exited;
+
+    let entered = false;
+    await withCrossProcessMediaLocks([key], performance.now() + 1000, async () => {
+      entered = true;
+    }, { backend, lockDir });
+    assert.equal(entered, true);
   });
 }

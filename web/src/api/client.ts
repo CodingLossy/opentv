@@ -489,13 +489,13 @@ export const api = {
     return unwrap<CanvasDocument>(data, 'canvas');
   },
 
-  async saveCanvas(projectId: string, canvas: CanvasDocument, clientSaveId?: string): Promise<CanvasDocument> {
+  async saveCanvas(projectId: string, canvas: CanvasDocument, clientSaveId?: string, historyRestore?: boolean): Promise<CanvasDocument> {
     const data = await request<unknown>(
       `/projects/${encodeURIComponent(projectId)}/canvases/${encodeURIComponent(canvas.id)}`,
       {
         method: 'PUT',
         signal: AbortSignal.timeout(6000),
-        body: JSON.stringify({ ...canvas, expectedRevision: canvas.revision, clientSaveId, preserveLipsyncConflicts: true }),
+        body: JSON.stringify({ ...canvas, expectedRevision: canvas.revision, clientSaveId, historyRestore, preserveLipsyncConflicts: true }),
       },
     );
     return unwrap<CanvasDocument>(data, 'canvas');

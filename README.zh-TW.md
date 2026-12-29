@@ -36,7 +36,8 @@
 - 🎬 **超過 210 種短劇製作流程，一鍵套用再改編。** 從內建的短劇、動態漫畫、對嘴廣告和 A/B 測試範本開始，幾分鐘就能換演員、畫風、配音和語言。
 - 🌍 **一部短劇，全球發行。** 🎨 創作 → 🗣️ 在地化 → 💰 發行獲利。搭配 **MiniMax H3**、**HappyWan**、**MAGI-2** 和 **Nano Banana 3**，把製作成本降至十分之一。用同一份分鏡製作英、日、韓、西班牙語配音，同步嘴形並匯出 SRT 字幕，就能在 **ReelShort、DramaBox、PineDrama、BUMP、Vigloo、紅果短劇、TikTok 和 Instagram Reels** 同步發行。
 - 💻 **優先在本機執行，不限制同時執行的工作數。** 用一般資料夾保存專案，搭配原生 Electron 桌面應用程式。**自備金鑰（BYOK）就能免登入**使用 `631+` 個模型，也可以登入 **[OpenDesign Go](https://go.open-design.ai/?utm_source=github&utm_medium=referral&utm_campaign=opentv&utm_content=readme_zh_tw)**，統一存取新一代大型語言模型和多模態模型。
-- 🎥 **[OpenTV 已支援 Seedance 2.6，桌面版最高可省 85.7%](https://open-design.ai/pricing/?utm_source=github&utm_medium=referral&utm_campaign=seedance_26_launch&utm_content=readme_opentv_multimodal_zh_tw)**。Pro、Max 和 Ultra 月繳及年繳方案都享有 7 天 Seedance 2.6 半價優惠。以 OpenTV Ultra 年繳方案（首年每月 200 美元）為例，若在優惠期間用完所有多模態點數，製作 720p 影片的成本比官方定價最高可省 85.7%。[網頁版優惠 · 年繳方案最低四折 · Go 搭配 DeepSeek 首月 8 美元](https://open-design.ai/pricing/?utm_source=github&utm_medium=referral&utm_campaign=seedance_26_launch&utm_content=readme_opentv_multimodal_plans_zh_tw)
+- 🎁 **OpenDesign 會員年繳最低 4 折，Go 首月只要 8 美元**<br>
+  一站式使用主流大型語言模型和多模態模型，創作文字、圖片和影片。雲端圖片與影片生成需使用 Go Plus 或更高階方案。[查看方案 →](https://open-design.ai/pricing/?utm_source=github&utm_medium=referral&utm_content=readme_opentv_multimodal_plans_zh_tw)
 
 <a id="workspace"></a>
 
@@ -101,6 +102,8 @@
 [macOS (Apple silicon)](https://releases.open-design.ai/opentv/desktop/stable/latest/OpenTV-mac-arm64.dmg) · [macOS (Intel)](https://releases.open-design.ai/opentv/desktop/stable/latest/OpenTV-mac-x64.dmg) · [Windows (x64)](https://releases.open-design.ai/opentv/desktop/stable/latest/OpenTV-win-x64-setup.exe)
 
 [所有版本、版本說明與備用下載連結](https://github.com/nexu-io/opentv/releases)
+
+0.1.16 之後的版本需要 macOS 13（Ventura）或更新版本。macOS 12 請使用 0.1.16。
 
 若要從原始碼執行，請先安裝 **Node.js `>= 22.19.0`** 及 **FFmpeg / FFprobe**（macOS 可執行 `brew install ffmpeg`）。
 

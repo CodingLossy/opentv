@@ -6,7 +6,7 @@ import { BRAND } from '../shared/brand.ts';
 import { withTraceSampling } from './providers/amr-request.ts';
 import { runServer } from './run-server.ts';
 import { sessionProfile } from './mcp/session.ts';
-import { validateLoopbackMcpEndpoint } from './mcp/endpoint.ts';
+import { createVerificationFailureTracker, parseOptionalLoopbackMcpEndpoint, validateLoopbackMcpEndpoint, verifyHttpMcpEndpoint } from './mcp/endpoint.ts';
 import { apiSession, listenerOrigin, matchesToken, mcpSession, sessionToken } from './local-auth.ts';
 import { GenerationTrace } from './generation-tracking.ts';
 import { waitForProxyOrAbort } from '../shared/desktop-startup.ts';
@@ -384,6 +384,7 @@ export async function createServer(
   let startupMcpReady: Promise<void> = Promise.resolve();
   let failedMcpHosts: string[] = [];
   let newMcpHosts: string[] = [];
+  const verificationFailures = createVerificationFailureTracker();
   const agentRuntime = new AgentRuntime({
     autoDetect,
     projectStore: store,
@@ -1096,7 +1097,7 @@ export async function createServer(
     const canvasId = c.req.param('cid');
     const body = (await c.req.json()) as Partial<
       Pick<CanvasDocument, 'name' | 'nodes' | 'edges' | 'groups' | 'viewport' | 'consistencyLock'>
-    > & { expectedRevision?: string; clientSaveId?: string; preserveLipsyncConflicts?: boolean };
+    > & { expectedRevision?: string; clientSaveId?: string; preserveLipsyncConflicts?: boolean; historyRestore?: boolean };
     const headerRevision = c.req
       .header('if-match')
       ?.trim()
@@ -1111,7 +1112,7 @@ export async function createServer(
         patch: {
           ...(body.name !== undefined ? { name: body.name } : {}),
           ...(body.nodes !== undefined
-            ? { nodes: executor.mergeClientCanvasNodes(existing, body.nodes) }
+            ? { nodes: executor.mergeClientCanvasNodes(existing, body.nodes, body.historyRestore === true) }
             : {}),
           ...(body.edges !== undefined ? { edges: body.edges } : {}),
           ...(body.groups !== undefined ? { groups: body.groups } : {}),
@@ -3209,6 +3210,7 @@ export async function createServer(
       ...mcpHostOptions(),
       endpoint: `${origin.replace(/\/+$/, '')}/mcp`,
     });
+    const failedVerifiedHosts = verificationFailures.apply(statusReport);
     const baseConfig = getClientConfigs(origin, REPO_ROOT, resources, session(), statusReport);
     return c.json({
       ...baseConfig,
@@ -3220,7 +3222,7 @@ export async function createServer(
       autoConnectedHosts: statusReport.autoConnectedHosts,
       dismissedHosts: statusReport.dismissedHosts,
       hostStatuses: statusReport.hosts,
-      failedHosts: failedMcpHosts,
+      failedHosts: [...new Set([...failedMcpHosts, ...failedVerifiedHosts])],
       newHosts: newMcpHosts.splice(0),
       clients: baseConfig.clients.map((client) => ({
         ...client,
@@ -3274,6 +3276,7 @@ export async function createServer(
             },
           }),
     ]), checks => checks.every(check => !check || check.ok));
+    if (httpCheck?.ok) verificationFailures.clearEndpoint(endpoint);
     const ok = (httpCheck ? httpCheck.ok : true) && (stdioCheck ? stdioCheck.ok : true);
     return c.json({ ok, endpoint, http: httpCheck, stdio: stdioCheck, checkedAt: new Date().toISOString() });
   });
@@ -3281,13 +3284,8 @@ export async function createServer(
   api.post('/mcp/setup', async (c) => {
     const origin = mcpToken ? currentBaseUrl : resolveRequestOrigin(c.req.raw, currentBaseUrl);
     const body = (await c.req.json().catch(() => ({}))) as {
-      host?: string;
-      transport?: 'stdio' | 'http';
-      installSkills?: boolean;
-      dryRun?: boolean;
-      force?: boolean;
-      launcherOnly?: boolean;
-      verify?: boolean;
+      host?: string; transport?: 'stdio' | 'http'; endpoint?: string;
+      installSkills?: boolean; dryRun?: boolean; force?: boolean; launcherOnly?: boolean; verify?: boolean;
     };
     if (!body.host || typeof body.host !== 'string') {
       return c.json({ error: 'host is required (e.g. codex, claude, claude-desktop, agy, cursor, opencode, hermes)' }, 400);
@@ -3295,28 +3293,26 @@ export async function createServer(
     if (body.transport !== undefined && body.transport !== 'stdio' && body.transport !== 'http') {
       return c.json({ error: 'Invalid transport; expected "stdio" or "http"' }, 400);
     }
+    const explicitEndpoint = parseOptionalLoopbackMcpEndpoint(body.endpoint);
     await startupMcpReady;
     const host = body.host;
     const setup = async () => {
       const result = await setupMcpHost({
-        ...mcpHostOptions(),
-        host,
-        transport: body.transport ?? 'stdio',
-        studioEndpoint: `${origin.replace(/\/+$/, '')}/mcp`,
-        installSkills: body.installSkills ?? true,
-        dryRun: body.dryRun ?? false,
-        force: body.force ?? false,
-        launcherOnly: body.launcherOnly ?? false,
+        ...mcpHostOptions(), host, transport: body.transport ?? 'stdio',
+        endpoint: explicitEndpoint, studioEndpoint: `${origin.replace(/\/+$/, '')}/mcp`,
+        installSkills: body.installSkills ?? true, dryRun: body.dryRun ?? false,
+        force: body.force ?? false, launcherOnly: body.launcherOnly ?? false,
       });
-      let verification = null;
-      if (body.verify !== false && !result.dryRun) {
-        verification =
-          result.transport === 'http'
-            ? await checkHttpMcpEndpoint(result.endpoint, { session: session() })
-            : await probeStdio(result.transportConfig as any);
-      }
-      if (!result.dryRun && !body.launcherOnly && verification?.ok !== false) {
-        failedMcpHosts = failedMcpHosts.filter(host => host !== result.host);
+      const verification = body.verify !== false && !result.dryRun
+        ? result.transport === 'http'
+          ? await verifyHttpMcpEndpoint(result.endpoint, session())
+          : await probeStdio(result.transportConfig as any)
+        : null;
+      if (!result.dryRun) {
+        verificationFailures.record(result, verification);
+        if (!body.launcherOnly && verification?.ok !== false) {
+          failedMcpHosts = failedMcpHosts.filter(host => host !== result.host);
+        }
       }
       return { setup: result, verification };
     };
@@ -3341,6 +3337,7 @@ export async function createServer(
       force: body.force ?? false,
     });
     failedMcpHosts = failedMcpHosts.filter(host => host !== uninstall.host);
+    verificationFailures.clear(uninstall.host);
     newMcpHosts = newMcpHosts.filter(host => host !== uninstall.host);
     return c.json({ ok: true, uninstall });
   });
@@ -3352,6 +3349,7 @@ export async function createServer(
     await startupMcpReady;
     const result = await cleanupLocalIntegrations();
     failedMcpHosts = result.failedHosts;
+    verificationFailures.clearAll();
     newMcpHosts = [];
     return c.json(result);
   });

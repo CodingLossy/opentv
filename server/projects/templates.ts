@@ -144,7 +144,7 @@ export const BUILTIN_WORKFLOW_TEMPLATES: WorkflowTemplate[] = [
     description:
       '剧本分镜直出国风赛博漫画格（GPT Image 2.5 / Nano Banana 3），联动 MAGI-2 / H3 动效与 TTS 配音合成 16:9 漫剧。',
     category: 'comic-drama',
-    aspectRatio: '16:9',
+    aspectRatio: '16:9', estCost: '~$0.50',
     tags: ['漫剧', '国风赛博', 'Toonflow'],
     builtin: true,
     createdAt: '2026-01-01T00:00:00.000Z',
@@ -269,7 +269,7 @@ export const BUILTIN_WORKFLOW_TEMPLATES: WorkflowTemplate[] = [
     description:
       '主播人像生成动态底片 + TTS 对白音频，双轨接入 veed/lipsync 节点精准对口型后输出成片。',
     category: 'lipsync',
-    aspectRatio: '9:16',
+    aspectRatio: '9:16', estCost: '~$0.11',
     tags: ['数字人', '口型同步', 'Lip-Sync', '播报'],
     builtin: true,
     createdAt: '2026-01-01T00:00:00.000Z',

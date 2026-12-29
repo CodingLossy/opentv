@@ -3146,7 +3146,7 @@ exec sleep 30`);
       );
       const mixedSummary = collector.events.find((e) => e.event === 'workflow_run_finished');
       const failed = collector.events.find(e => e.event === 'generation_finished' && e.properties?.outcome === 'failure');
-      assert.ok(failed?.properties?.generation_id);
+      assert.ok(failed?.properties?.generation_id && failed.properties.failure_reason === 'other');
       assert.partialDeepStrictEqual(mixedSummary?.properties, {
         total_nodes: 2, executed_nodes: 2, succeeded_nodes: 1, failed_nodes: 1, cancelled_nodes: 0,
         outcome: 'failure', error_category: 'runtime', failed_node_type: 'image', failure_stage: 'generate',

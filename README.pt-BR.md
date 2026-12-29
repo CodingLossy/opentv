@@ -36,7 +36,8 @@
 - 🎬 **Mais de 210 fluxos de produção que você pode adaptar com um clique.** Escolha entre mais de 210 modelos de mininovelas, quadrinhos animados, anúncios com sincronização labial e testes A/B. Troque o elenco, o estilo visual, as vozes e os idiomas em minutos.
 - 🌍 **Crie uma mininovela e monetize no mundo todo.** 🎨 Crie → 🗣️ Adapte a cada idioma → 💰 Distribua. Produza por um décimo do custo com **MiniMax H3**, **HappyWan**, **MAGI-2** e **Nano Banana 3**. A partir de um único storyboard, gere versões dubladas em inglês, japonês, coreano e espanhol com sincronização labial e legendas SRT. Monetize ao mesmo tempo no **ReelShort, DramaBox, PineDrama, BUMP, Vigloo, Hongguo, TikTok e Instagram Reels**.
 - 💻 **Arquivos locais e tarefas paralelas sem limite de simultaneidade.** Trabalhe com pastas comuns no computador e com o aplicativo em Electron. **Use suas próprias chaves de API (BYOK) sem precisar fazer login** (`631+` modelos) ou entre com o **[OpenDesign Go](https://go.open-design.ai/?utm_source=github&utm_medium=referral&utm_campaign=opentv&utm_content=readme_pt_br)** para acessar modelos de linguagem de ponta e modelos multimodais em uma só conta.
-- 🎥 **[O Seedance 2.6 chegou ao OpenTV · Até 85,7% de desconto no aplicativo para computador](https://open-design.ai/pricing/?utm_source=github&utm_medium=referral&utm_campaign=seedance_26_launch&utm_content=readme_opentv_multimodal_pt_br)** — Os planos mensais e anuais Pro, Max e Ultra incluem 7 dias de Seedance 2.6 pela metade do preço. No plano anual Ultra do OpenTV (US$ 200 por mês no primeiro ano), usar todos os créditos multimodais durante a promoção pode reduzir o custo de vídeo em 720p em até 85,7% em relação à tarifa oficial. [Ofertas na web · Até 60% de desconto nos planos anuais · DeepSeek com Go por US$ 8 no primeiro mês](https://open-design.ai/pricing/?utm_source=github&utm_medium=referral&utm_campaign=seedance_26_launch&utm_content=readme_opentv_multimodal_plans_pt_br)
+- 🎁 **Economize até 60% nos planos anuais do OpenDesign. Pague apenas US$ 8 no primeiro mês do Go.**<br>
+  Acesse os principais modelos de linguagem e modelos multimodais para criar textos, imagens e vídeos em um só lugar. A geração de imagens e vídeos na nuvem exige o Go Plus ou um plano superior. [Ver planos →](https://open-design.ai/pricing/?utm_source=github&utm_medium=referral&utm_content=readme_opentv_multimodal_plans_pt_br)
 
 <a id="workspace"></a>
 
@@ -101,6 +102,8 @@ O aplicativo inclui um mecanismo local, um seletor de pastas do sistema e detec�
 [macOS (Apple silicon)](https://releases.open-design.ai/opentv/desktop/stable/latest/OpenTV-mac-arm64.dmg) · [macOS (Intel)](https://releases.open-design.ai/opentv/desktop/stable/latest/OpenTV-mac-x64.dmg) · [Windows (x64)](https://releases.open-design.ai/opentv/desktop/stable/latest/OpenTV-win-x64-setup.exe)
 
 [Todas as versões, notas de lançamento e links alternativos para download](https://github.com/nexu-io/opentv/releases)
+
+As versões posteriores à 0.1.16 exigem o macOS 13 (Ventura) ou mais recente. No macOS 12, use a 0.1.16.
 
 Para executar a partir do código-fonte, instale o **Node.js `>= 22.19.0`** e o **FFmpeg / FFprobe** (no macOS, use `brew install ffmpeg`).
 

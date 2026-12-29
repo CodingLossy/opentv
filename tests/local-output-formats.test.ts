@@ -86,8 +86,46 @@ test('valid audio and video files never hold up the images beside them', async (
   }
 });
 
+test('M2TS needs 388 bytes including the prefix before the third sync byte', () => {
+  const stream = transportStream(192);
+  for (let length = 384; length < 388; length++) {
+    assert.equal(isMediaContent(stream.subarray(0, length)), false);
+  }
+  assert.equal(isMediaContent(stream.subarray(0, 388)), true);
+});
+
+test('a partial packet must match the sync byte as soon as it is present', () => {
+  for (const size of [188, 192] as const) {
+    for (const count of [2, 3]) {
+      const stream = transportStream(size);
+      const sync = count * size + size - 188;
+      assert.equal(isMediaContent(stream.subarray(0, sync)), true);
+      assert.equal(isMediaContent(stream.subarray(0, sync + 1)), true);
+      stream[sync] = 0x41;
+      assert.equal(isMediaContent(stream.subarray(0, sync + 1)), false);
+    }
+  }
+});
+
+test('TS and M2TS require valid packet headers, including adaptation field lengths', () => {
+  for (const size of [188, 192] as const) {
+    const stream = transportStream(size).subarray(0, size * 2 + size - 188);
+    const header = 2 * size - 188;
+    stream[header + 1] = 0x01; // Use a non-null PID for adaptation fields.
+    assert.equal(isMediaContent(stream), true);
+    for (const [control, length, valid] of [
+      [0x00, 0, false], [0x20, 182, false], [0x20, 183, true], [0x30, 182, true], [0x30, 183, false],
+    ] as const) {
+      stream.set([control, length], header + 3);
+      assert.equal(isMediaContent(stream), valid);
+    }
+  }
+});
+
 test('error responses are never taken for audio or video', () => {
   for (const page of [...localErrorPages, Buffer.alloc(0), Buffer.from('G'.repeat(150)), Buffer.from('Gateway error'),
+    Buffer.from('G503 Gateway Timeout'.padEnd(188).repeat(2).slice(0, -1) + '\0'),
+    Buffer.from('G503 Gateway Timeout'.padEnd(188).repeat(2).slice(0, -3) + '\ufffd'),
     Buffer.from('MAC address blocked'), Buffer.from('free tier exceeded'), Buffer.from('ID3 tag missing')]) {
     assert.equal(isMediaContent(page), false, page.toString('latin1', 0, 40));
   }

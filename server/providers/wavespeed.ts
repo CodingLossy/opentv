@@ -1,3 +1,4 @@
+import { knownFailure } from './errors.ts';
 import { hash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { ModelDescriptor, ModelModality } from '../../shared/types.ts';
@@ -143,7 +144,7 @@ export async function generateWaveSpeedMedia(opts: {
       return { urls, predictionId: taskId };
     }
     if (['failed', 'cancelled', 'canceled', 'timeout', 'deleted'].includes(String(data?.status))) {
-      throw new Error(`WaveSpeed generation ${data?.status}`);
+      throw knownFailure(new Error(`WaveSpeed generation ${data?.status}`), 'upstream_task_failed');
     }
     opts.signal?.throwIfAborted();
     await delay(opts.modality === 'video' ? 4_000 : 2_000, undefined, { signal: opts.signal });

@@ -1,3 +1,4 @@
+import { knownFailure } from './errors.ts';
 import { runwayUrl } from '../../shared/runway.ts';
 import { readBoundedResponse } from '../projects/prism-templates.ts';
 import { isSyncHost, syncModelRows, syncModels } from './sync-catalog.ts';
@@ -682,7 +683,8 @@ async function arkTaskRequest(opts: Pick<VideoLookup, 'baseUrl' | 'signal' | 'ap
   }) : await readErrorBody(response)) as ArkTask | undefined;
   if (!response.ok || (body && task?.error)) {
     const reason = response.ok ? '' : ` (HTTP ${response.status})`;
-    throw new Error(`Ark video ${body ? 'submission' : 'generation'} failed${reason} ${compatibleErrorDetail(task, opts.apiKey)}`);
+    const error = new Error(`Ark video ${body ? 'submission' : 'generation'} failed${reason} ${compatibleErrorDetail(task, opts.apiKey)}`);
+    throw response.ok ? knownFailure(error, 'upstream_rejected') : error;
   }
   if (!task) throw new Error('Ark returned an empty video task response.');
   return task;
@@ -724,12 +726,12 @@ export async function lookupArkVideo(opts: VideoLookup, id: string, ffmpeg: stri
     if (['failed', 'expired', 'cancelled', 'canceled'].includes(task.status ?? '')) {
       await opts.update('failed');
       if (opts.once) return;
-      const error = new Error(task.error ? `Ark video generation failed ${compatibleErrorDetail(task, opts.apiKey)}`
-        : `Ark video task did not complete (${task.status}).`);
+      const error = knownFailure(new Error(task.error ? `Ark video generation failed ${compatibleErrorDetail(task, opts.apiKey)}`
+        : `Ark video task did not complete (${task.status}).`), 'upstream_task_failed');
       opts.onTerminalError?.(error);
       throw error;
     }
-    if (task.error) throw new Error(`Ark video generation failed ${compatibleErrorDetail(task, opts.apiKey)}`);
+    if (task.error) throw knownFailure(new Error(`Ark video generation failed ${compatibleErrorDetail(task, opts.apiKey)}`), 'upstream_task_failed');
     if (task.status === 'succeeded') {
       await opts.update('succeeded');
       const url = URL.parse(task.content?.video_url ?? '');

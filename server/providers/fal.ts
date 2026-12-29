@@ -1,3 +1,4 @@
+import { knownFailure } from './errors.ts';
 import { hash } from 'node:crypto';
 import timers from 'node:timers/promises';
 import { markRemoteSubmission, UserJobCancellation } from '../job-cancellation.ts';
@@ -237,7 +238,9 @@ export async function generateFalMedia(opts: {
     throw error;
   }
 
-  if (generationError) throw new Error(`fal generation failed: ${JSON.stringify(generationError)}`);
+  if (generationError) {
+    throw knownFailure(new Error(`fal generation failed: ${JSON.stringify(generationError)}`), 'upstream_task_failed');
+  }
   // Once completion is known, stopping the download cannot cancel generation.
   opts.signal?.throwIfAborted();
   const res = await get(responseUrl);

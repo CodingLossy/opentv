@@ -36,6 +36,7 @@ async function* classify(source) {
           retry: [...retry].filter(file => !blocked.has(file)),
           blocked: blocked.size > 0 || data.counts.cancelled > 0,
           passed: [...passed].filter(file => !blocked.has(file)),
+          failed: [...new Set([...retry, ...blocked])].filter(Boolean),
         }));
       }
     }

@@ -1,5 +1,6 @@
 import * as z from 'zod';
 import { workflowLevels, withReferenceDependencies } from '../../shared/canvas-inputs.ts';
+import { compatibleVideoModel } from '../../shared/media-model.ts';
 import { isTemplateMedia, mediaHealthKey, type MediaHealthSource } from '../../shared/media-refs.ts';
 import { isModelAvailable, matchOpenDesignModel } from '../../shared/model-capabilities.ts';
 import { resolveModelAlias } from '../../shared/model-presets.ts';
@@ -228,6 +229,7 @@ export function collectWorkflowConsumedMediaRefs(
       for (const ref of collectConsumedNodeMediaRefs(canvas, node, {
         plannedUpstreamNodeIds: planned,
         entities: options.entities,
+        model: node.type === 'video' ? compatibleVideoModel(options.models, node.data.model, node.data.providerId) : undefined,
         catalog: options.models,
       })) {
         if (templateImageKeys.has(inputHealthKey(ref))) continue;

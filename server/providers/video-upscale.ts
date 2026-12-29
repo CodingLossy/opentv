@@ -1,3 +1,4 @@
+import { knownFailure } from './errors.ts';
 import { lookupVideoJob } from './video-lookup.ts';
 import { setTimeout as delay } from 'node:timers/promises';
 import { videoUpscaleBase, videoUpscaleProtocol, videoUpscaleSpec, type VideoChannelReceipt } from '../../shared/video-upscale.ts';
@@ -105,7 +106,7 @@ export async function lookupUpscale(opts: VideoLookup, id: string, spec: Spec, s
     if ((runway ? ['FAILED', 'CANCELLED'] : ['failed', 'cancelled', 'expired']).includes(status)) {
       await opts.update('failed');
       if (opts.once) return;
-      const error = new Error('Video upscale failed, expired or was cancelled.');
+      const error = knownFailure(new Error('Video upscale failed, expired or was cancelled.'), 'upstream_task_failed');
       opts.onTerminalError?.(error);
       throw error;
     }

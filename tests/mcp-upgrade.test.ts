@@ -70,16 +70,20 @@ test('pre-fingerprint installers can adopt stock entries but preserve edited set
   assert.equal((await inspectMcpHostStatuses(opts)).hosts.cursor.status, 'outdated');
 });
 
-test('ambiguous legacy ports and explicit custom endpoints are preserved without claiming a connection', async t => {
+test('ambiguous legacy ports stay outdated while explicit chosen endpoints remain connected and preserved', async t => {
   const opts = await legacy(t);
   const other = { ...opts, session: { ...session, endpoint: 'http://127.0.0.1:49100/mcp' } };
   assert.deepEqual((await syncInstalledMcpHosts(other)).updatedHosts, []);
+  assert.equal((await inspectMcpHostStatuses(other)).hosts.codex.status, 'outdated');
   const file = path.join(opts.root, samples.cursor);
   await setupMcpHost({ ...other, host: 'cursor', endpoint, transport: 'http' });
   const original = await readFile(file, 'utf8');
+  assert.equal((await inspectMcpHostStatuses(other)).hosts.cursor.status, 'connected');
   assert.equal((await inspectMcpHostStatuses(opts)).hosts.cursor.status, 'outdated');
   await syncInstalledMcpHosts(opts);
   assert.equal(await readFile(file, 'utf8'), original);
+  await writeFile(file, JSON.stringify({ mcpServers: { opentv: { url: 'http://127.0.0.1:49999/mcp' } } }));
+  assert.equal((await inspectMcpHostStatuses(other)).hosts.cursor.status, 'external_conflict');
 });
 
 test('one read-only skill leaves other skills and HTTP migration writable and can be retried', async t => {

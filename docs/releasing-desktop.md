@@ -85,7 +85,7 @@ macOS 验签和测试渠道同步都需要已有的 `APPLE_TEAM_ID`。构建时�
 
 无需冻结 main，也无需升版 PR。选定已通过 main 推送 CI（包括 `OpenTV checks`）的完整提交 SHA。合入发布说明后，以包含该文件的最终提交为准。推送 tag 前核对最终 SHA 与上个同渠道版本之间的全部改动。
 
-正式版必须有 `docs/release-notes/vX.Y.Z.md`，必须包含有效的 `feishu-summary` 和可见正文。测试版可直接使用自动生成的 PR 列表。先用下列命令起草正式版说明，替换示例 SHA，再编辑中英文内容，删除草稿标记 `<!-- release-notes-draft -->` 和起草提示，通过普通 PR 合入。
+正式版必须有 `docs/release-notes/vX.Y.Z.md`，必须包含有效的 `feishu-summary` 和可见正文。测试版可直接使用自动生成的 PR 列表。先用下列命令起草正式版说明，替换示例 SHA，再编辑中英文内容，删除草稿标记 `<!-- release-notes-draft -->` 和起草提示，通过普通 PR 合入。草稿已写明最低 macOS 版本，沿用旧版说明的安装和限制章节时，要把其中的 macOS 12 改成一致。
 
 ```sh
 tag=v0.1.4

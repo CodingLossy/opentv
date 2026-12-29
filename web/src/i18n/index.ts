@@ -76,6 +76,10 @@ const ja = { ...en, extractFrame: extractFrameCopy['ja-JP'], creationFailure: cr
     'runway-video-upscale': '解像度を指定して動画を高画質化', 'openrouter-video-upscale': '倍率を指定して動画を高画質化',
       'sync-lipsync': 'Sync で Lip-Sync' },
   },
+  referenceUploadResult: (count: number, failed: string[]) => {
+    const added = count ? `参照素材を${count}件追加しました。` : '';
+    return failed.length ? `${added}アップロード失敗：${failed.join('、')}` : added;
+  },
   videoReferences: {
     title: '動画と音声のリンク', done: '完了', saved: 'リンクはプロジェクトに保存されます。認証情報を含めないでください。',
     video: '参照動画', audio: '参照音声', add: 'リンクを追加', remove: '削除', earlier: '上へ移動',
@@ -115,7 +119,7 @@ const ja = { ...en, extractFrame: extractFrameCopy['ja-JP'], creationFailure: cr
   scultaSetup: scultaSetup['ja-JP'],
   invalidScultaOutput: (format: string) => `生成された ${format} ファイルの形式が無効なため保存されませんでした。モデリングツールのバージョンを確認して再試行してください。`,
   emptyScultaOutput: (format: string) => `生成された ${format} ファイルが空のため保存されませんでした。モデルを確認して再試行してください。`,
-  plugins: { ...en.plugins, repair: '修復', staleSession: 'HTTP セッションの認証情報またはアドレスが無効です。「修復」を選んでこのアプリに再接続してください。' },
+  plugins: { ...en.plugins, repair: '修復', verifyFailed: '設定は完了しましたが、接続の検証に失敗しました', staleSession: 'HTTP セッションの認証情報またはアドレスが無効です。「修復」を選んでこのアプリに再接続してください。' },
   scriptShots: scriptShots['ja-JP'],
   desktopControls: { projects: '開いているプロジェクト', model: 'モデル名', script: 'モデリングスクリプト' },
   openskydive: openskydiveJa,
@@ -165,6 +169,10 @@ const ko = { ...en, extractFrame: extractFrameCopy['ko-KR'], creationFailure: cr
     'runway-video-upscale': '목표 해상도로 동영상 업스케일링', 'openrouter-video-upscale': '배율을 지정해 동영상 업스케일링',
       'sync-lipsync': 'Sync로 Lip-Sync' },
   },
+  referenceUploadResult: (count: number, failed: string[]) => {
+    const added = count ? `참조 자료 ${count}개를 추가했습니다.` : '';
+    return failed.length ? `${added} 업로드 실패: ${failed.join(', ')}`.trim() : added;
+  },
   videoReferences: {
     title: '동영상 및 오디오 링크', done: '완료', saved: '링크는 프로젝트에 저장됩니다. 인증 정보를 포함하지 마세요.',
     video: '참조 동영상', audio: '참조 오디오', add: '링크 추가', remove: '삭제', earlier: '위로 이동',
@@ -204,7 +212,7 @@ const ko = { ...en, extractFrame: extractFrameCopy['ko-KR'], creationFailure: cr
   scultaSetup: scultaSetup['ko-KR'],
   invalidScultaOutput: (format: string) => `생성된 ${format} 파일 형식이 잘못되어 저장되지 않았습니다. 모델링 도구 버전을 확인하고 다시 시도하세요.`,
   emptyScultaOutput: (format: string) => `생성된 ${format} 파일이 비어 있어 저장되지 않았습니다. 모델을 확인하고 다시 시도하세요.`,
-  plugins: { ...en.plugins, repair: '복구', staleSession: 'HTTP 세션 인증 정보 또는 주소가 유효하지 않습니다. ‘복구’를 선택해 이 앱에 다시 연결하세요.' },
+  plugins: { ...en.plugins, repair: '복구', verifyFailed: '설정은 완료되었지만 연결 확인에 실패했습니다', staleSession: 'HTTP 세션 인증 정보 또는 주소가 유효하지 않습니다. ‘복구’를 선택해 이 앱에 다시 연결하세요.' },
   scriptShots: scriptShots['ko-KR'],
   desktopControls: { projects: '열린 프로젝트', model: '모델 이름', script: '모델링 스크립트' },
   openskydive: openskydiveKo,

@@ -189,7 +189,7 @@ for (const [name, good, bad, expected, stopOnError = false, cancel = 0] of [
     const terminal = await finished.promise;
     // Queued child cancellation restores node status asynchronously. Drain those
     // writes before removing the temporary canvas directory.
-    if (cancel) await Promise.all(executor.canvasWriteQueues.values());
+    if (cancel) await executor.drainCanvasWrites();
     const job = executor.getJob(queued.jobId);
     if (stopOnError) {
       assert.equal(job.status, 'error');

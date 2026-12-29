@@ -5,6 +5,7 @@ import path from 'node:path';
 import { copyFile, lstat, mkdir, mkdtemp, open, realpath, rm, stat as statDirectory, writeFile } from '../projects/project-files.ts';
 import { assertActiveLibrary } from '../projects/library-scope.ts';
 import { renameWithRetry } from '../rename-with-retry.ts';
+import { extractCrossProcessLockKeys, MEDIA_LOCK_TIMEOUT_MS, withCrossProcessMediaLocks } from './local-media-locks.ts';
 import type { MediaGenerationResult } from './store.ts';
 
 type Save = () => Promise<MediaGenerationResult>;
@@ -56,8 +57,12 @@ function filename(file: string) {
   return name;
 }
 
-function inodeKey(file: Stats) {
-  return `inode:${file.dev}:${file.ino}`;
+function dirKey(dir: string, info: Stats) {
+  return info.dev || info.ino ? `dir:${info.dev}:${info.ino}` : `dir-path:${dir}`;
+}
+
+function inodeKey(target: string, file: Stats) {
+  return file.dev || file.ino ? `inode:${file.dev}:${file.ino}` : `file-path:${target}`;
 }
 
 async function resolveTarget(savedPath: string, keys?: Set<string>) {
@@ -74,9 +79,9 @@ async function resolveTarget(savedPath: string, keys?: Set<string>) {
         // Bind mounts can give one directory several distinct real paths.
         const directory = await statDirectory(dir);
         keys.add(dir);
-        keys.add(`dir:${directory.dev}:${directory.ino}`);
+        keys.add(dirKey(dir, directory));
         // Mounting a file directly also aliases it, even with a single link.
-        if (stat?.isFile()) keys.add(inodeKey(stat));
+        if (stat?.isFile()) keys.add(inodeKey(file, stat));
       }
       return file;
     }
@@ -248,7 +253,7 @@ async function publish(outputs: Destination[], reserved: ReadonlySet<string>) {
         if (!previous.isFile()) {
           throw Object.assign(new Error('Expected a file destination.'), { code: previous.isDirectory() ? 'EISDIR' : 'EINVAL' });
         }
-        const identity = inodeKey(previous);
+        const identity = inodeKey(target, previous);
         if (!reserved.has(identity)) throw new Error('The file destination changed during the save.');
         if (identities.has(identity)) throw new Error('Multiple outputs resolve to the same file.');
         identities.add(identity);
@@ -334,6 +339,7 @@ export async function saveLocalMedia(result: MediaGenerationResult, target?: str
     }
 
     const initial = await resolveBatch();
+    const deadline = performance.now() + MEDIA_LOCK_TIMEOUT_MS;
     let nextKeys = initial.keys;
     for (let attempt = 1; ; attempt++) {
       const keys = nextKeys;
@@ -344,15 +350,19 @@ export async function saveLocalMedia(result: MediaGenerationResult, target?: str
       for (const key of keys) writes.set(key, gate.promise);
       try {
         await Promise.all(previous);
-        const refreshed = await resolveBatch();
-        if (initial.destinations.some((file, i) => file.target !== refreshed.destinations[i].target)) {
-          throw new Error('The file destination changed during the save.');
-        }
-        nextKeys = refreshed.keys;
-        if (keys.size === nextKeys.size && [...keys].every(key => nextKeys.has(key))) {
-          await publish(initial.destinations, keys);
-          break;
-        }
+        const published = await withCrossProcessMediaLocks(extractCrossProcessLockKeys(keys), deadline, async () => {
+          const refreshed = await resolveBatch();
+          if (initial.destinations.some((file, i) => file.target !== refreshed.destinations[i].target)) {
+            throw new Error('The file destination changed during the save.');
+          }
+          nextKeys = refreshed.keys;
+          if (keys.size === nextKeys.size && [...keys].every(key => nextKeys.has(key))) {
+            await publish(initial.destinations, keys);
+            return true;
+          }
+          return false;
+        });
+        if (published) break;
         if (attempt >= 8) throw Object.assign(new Error('Media destinations kept changing.'), { code: 'EAGAIN' });
       } finally {
         gate.resolve();

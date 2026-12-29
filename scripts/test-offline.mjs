@@ -138,23 +138,22 @@ function run(group, batch, concurrency, { classify = false, requireSummary = fal
   const result = spawnSync(process.execPath, group === 'node' ? args : [...args, ...batch], { stdio: 'inherit', env });
   if (result.error) throw result.error;
   if (result.signal) throw new Error(group + ' interrupted by ' + result.signal);
-  if (requireSummary) {
-    if (result.status !== 0) return { ok: false, retry: [] };
-    const summary = readBrowserReport(report);
-    const passedFiles = new Set(summary?.passed ?? []);
-    const missing = batch.filter(file => !passedFiles.has(resolve(file)));
-    if (!summary || summary.blocked || summary.retry.length > 0 || missing.length > 0) {
-      console.error(`Incomplete ${group} report (missing successful file summary): ${(missing.length ? missing : batch).join(', ')}`);
-      return { ok: false, retry: [] };
-    }
-    return { ok: true, retry: [] };
+  // Only a first run can continue after a failure, by retrying the failed files.
+  if (!useBrowserReporter || result.status !== 0 && (result.status !== 1 || !classify)) {
+    return { ok: result.status === 0, retry: [] };
   }
-  if (result.status !== 1 || !classify) return { ok: result.status === 0, retry: [] };
   const summary = readBrowserReport(report);
+  // Node reports success for a file that exits early, but it has no summary for that file.
+  const reported = new Set([...summary?.passed ?? [], ...summary?.failed ?? []]);
+  const incomplete = batch.filter(file => !reported.has(resolve(file)));
+  if (incomplete.length) {
+    console.error(`Incomplete ${group} report (missing successful file summary): ${incomplete.join(', ')}`);
+  }
   if (!summary) return { ok: false, retry: [] };
-  const { retry, blocked } = summary;
-  const failed = batch.filter(file => retry.includes(resolve(file)));
-  return { ok: !blocked && failed.length > 0 && failed.length === retry.length, retry: failed };
+  const complete = !summary.blocked && !incomplete.length;
+  if (result.status === 0) return { ok: complete && !summary.retry.length, retry: [] };
+  const failed = batch.filter(file => summary.retry.includes(resolve(file)));
+  return { ok: complete && failed.length > 0 && failed.length === summary.retry.length, retry: failed };
 }
 
 try {

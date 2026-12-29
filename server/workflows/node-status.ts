@@ -14,22 +14,32 @@ function sameMediaSelection(previous: CanvasNodeData, incoming: CanvasNodeData) 
     outputs.every((asset, index) => asset.id === incoming.outputAssets?.[index]?.id);
 }
 
-export function retainOrderState(incoming: CanvasNode, previous: CanvasNodeData, mediaBatches: boolean) {
+export function retainOrderState(incoming: CanvasNode, previous: CanvasNodeData, mediaBatches: boolean, historyRestore = false) {
   const { batchWarning, videoOrderCheck, status, errorMessage, errorCode } = previous;
   const { data } = incoming;
+  const settledMedia = mediaBatches && (incoming.type === 'image' || incoming.type === 'video') &&
+    (status === 'completed' || status === 'error');
+  const history = previous.takeHistory;
+  const sent = data.takeHistory;
+  // Undo can restore a different selection from before recovery appended a take.
+  // Resolve an implicit selection against that snapshot before extending it.
+  const restored = settledMedia && history && sent && sent.length > 0 && history.length > sent.length &&
+    sent.every((take, index) => take.id === history[index].id)
+    ? { takeHistory: history, activeTakeIndex: data.activeTakeIndex ?? sent.length - 1 }
+    : undefined;
   // A lookup in an older renderer can write running, error or completed for the same selection.
-  if (mediaBatches && (incoming.type === 'image' || incoming.type === 'video') &&
-      (status === 'completed' || status === 'error') && sameMediaSelection(previous, data)) {
-    const history = previous.takeHistory;
-    const sent = data.takeHistory;
-    // Undoing a concurrent edit can predate a delivery appended behind the selection.
-    const truncated = history && sent && history.length > sent.length &&
-      sent.every((take, index) => take.id === history[index].id);
+  if (settledMedia && sameMediaSelection(previous, data)) {
+    // Legacy Undo restores the settled order fields. Only protect a cleared
+    // warning when the save carries a lookup update or predates its delivery.
+    const lookup = data.status !== status || data.errorMessage !== errorMessage || data.errorCode !== errorCode || restored;
     return { ...incoming, data: { ...data, status, errorMessage, errorCode, batchWarning, videoOrderCheck,
-      ...(truncated && { takeHistory: history, activeTakeIndex: previous.activeTakeIndex }) } };
+      ...(previous.stale && !data.stale && !historyRestore && lookup && {
+        stale: true, staleReason: previous.staleReason, staleSince: previous.staleSince,
+      }),
+      ...restored } };
   }
-  if (data.batchWarning === batchWarning && data.videoOrderCheck === videoOrderCheck) return incoming;
-  return { ...incoming, data: { ...data, batchWarning, videoOrderCheck } };
+  if (!restored && data.batchWarning === batchWarning && data.videoOrderCheck === videoOrderCheck) return incoming;
+  return { ...incoming, data: { ...data, batchWarning, videoOrderCheck, ...restored } };
 }
 
 export function classifyNodeStatusPatch(extra: Partial<CanvasNodeData>) {

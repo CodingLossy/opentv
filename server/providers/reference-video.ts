@@ -1,3 +1,4 @@
+import { knownFailure } from './errors.ts';
 import { setTimeout as delay } from 'node:timers/promises';
 import { compatibleApiBase, referenceBase, type ReferenceProtocol } from '../../shared/video-references.ts';
 import type { ModelDescriptor } from '../../shared/types.ts';
@@ -107,7 +108,7 @@ export async function lookupReferenceVideo(opts: VideoLookup, protocol: Referenc
     if (['failed', 'cancelled', 'expired'].includes(job.status ?? '')) {
       await opts.update('failed');
       if (opts.once) return;
-      const error = new Error('Reference video generation failed, expired or was cancelled.');
+      const error = knownFailure(new Error('Reference video generation failed, expired or was cancelled.'), 'upstream_task_failed');
       opts.onTerminalError?.(error);
       throw error;
     }

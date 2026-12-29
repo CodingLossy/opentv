@@ -40,7 +40,8 @@
 - 🎬 **210+ Alur Kerja Drama Pendek Sekali Klik yang Siap Di-Remix.** Mulai dari 210+ templat bawaan untuk drama pendek, motion comic, iklan lip-sync, dan pengujian A/B — ganti pemeran, gaya visual, suara, dan bahasa dalam hitungan menit.
 - 🌍 **Buat Satu Drama Pendek, Monetisasi Secara Global:** 🎨 Buat → 🗣️ Lokalisasi → 💰 Distribusikan. Produksi dengan biaya 1/10 menggunakan **MiniMax H3**, **HappyWan**, **MAGI-2**, dan **Nano Banana 3**, lalu ubah satu storyboard utama menjadi sulih suara EN/JA/KO/ES, lip-sync, dan SRT — monetisasi secara bersamaan di **ReelShort, DramaBox, PineDrama, BUMP, Vigloo, Hongguo, TikTok & Instagram Reels**.
 - 💻 **Local-First & Konkurensi Tanpa Batas.** Folder lokal standar + aplikasi desktop Electron native. Jalankan **100% tanpa perlu login dengan BYOK** (`631+` model), atau login dengan **[OpenDesign Go](https://go.open-design.ai/?utm_source=github&utm_medium=referral&utm_campaign=opentv&utm_content=readme_id)** untuk akses terpadu ke LLM terdepan dan model multimodal.
-- 🎥 **[Seedance 2.6 kini tersedia di OpenTV · Hemat hingga 85,7% di desktop](https://open-design.ai/pricing/?utm_source=github&utm_medium=referral&utm_campaign=seedance_26_launch&utm_content=readme_opentv_multimodal_id)** — Paket bulanan dan tahunan Pro, Max, serta Ultra mencakup 7 hari penggunaan Seedance 2.6 dengan setengah harga. Pada paket tahunan Ultra OpenTV ($200/bulan untuk tahun pertama), menggunakan seluruh kredit multimodal Anda selama masa penawaran dapat menurunkan biaya video 720p hingga 85,7% dibandingkan tarif resmi. [Penawaran web · Diskon hingga 60% untuk paket tahunan · DeepSeek dengan Go seharga $8 di bulan pertama](https://open-design.ai/pricing/?utm_source=github&utm_medium=referral&utm_campaign=seedance_26_launch&utm_content=readme_opentv_multimodal_plans_id)
+- 🎁 **Hemat hingga 60% untuk paket tahunan OpenDesign. Nikmati Go hanya dengan US$8 pada bulan pertama.**<br>
+  Akses model bahasa dan model multimodal terkemuka untuk membuat teks, gambar, dan video di satu tempat. Pembuatan gambar dan video di cloud memerlukan paket Go Plus atau lebih tinggi. [Lihat paket →](https://open-design.ai/pricing/?utm_source=github&utm_medium=referral&utm_content=readme_opentv_multimodal_plans_id)
 
 <a id="workspace"></a>
 
@@ -105,6 +106,8 @@ Sudah termasuk mesin lokal bawaan, pemilih folder native, dan deteksi otomatis a
 [macOS (Apple silicon)](https://releases.open-design.ai/opentv/desktop/stable/latest/OpenTV-mac-arm64.dmg) · [macOS (Intel)](https://releases.open-design.ai/opentv/desktop/stable/latest/OpenTV-mac-x64.dmg) · [Windows (x64)](https://releases.open-design.ai/opentv/desktop/stable/latest/OpenTV-win-x64-setup.exe)
 
 [Semua versi, catatan rilis, dan unduhan cadangan](https://github.com/nexu-io/opentv/releases)
+
+Versi setelah 0.1.16 memerlukan macOS 13 (Ventura) atau yang lebih baru. Di macOS 12, gunakan 0.1.16.
 
 Untuk menjalankan dari kode sumber, instal **Node.js `>= 22.19.0`** dan **FFmpeg / FFprobe** (`brew install ffmpeg` di macOS).
 

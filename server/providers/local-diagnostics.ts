@@ -1,3 +1,4 @@
+import { knownFailure } from './errors.ts';
 import type { LocalVideoEngine } from './local-video.ts';
 
 type LocalFailure = 'engine_not_ready' | 'endpoint_unsupported' | 'invalid_request' | 'connection_failed'
@@ -21,7 +22,8 @@ export function localFailure<T extends Error>(error: T, source: LocalFailure, st
 }
 
 export function localResponseError(status: number, message: string, source?: 'input' | 'output') {
-  return localFailure(new Error(message), source ?? (status === 404 || status === 405 ? 'backend_route' : 'backend_response'), status);
+  // local_failure_source describes local HTTP failures. They are not an upstream rejection.
+  return localFailure(knownFailure(new Error(message), 'other'), source ?? (status === 404 || status === 405 ? 'backend_route' : 'backend_response'), status);
 }
 
 export function localFileFailure(source: 'input' | 'output') {

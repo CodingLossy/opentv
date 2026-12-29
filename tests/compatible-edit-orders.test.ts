@@ -36,15 +36,15 @@ async function pendingEdit(t: TestContext, inferred = false, firstReplacementSta
     assert.ok('dispatcher' in init, 'submission, polling and download must use the configured proxy');
     calls.push((init.method ?? 'GET') + ' ' + url.slice(baseUrl.length));
     if (init.method === 'POST') {
-      keys.push(new Headers(init.headers).get('Idempotency-Key'));
+      const submission = keys.push(new Headers(init.headers).get('Idempotency-Key'));
       if (url.endsWith('/edits')) assert.ok(init.body instanceof FormData && init.body.has('video'));
-      if (calls.length === 1) {
+      if (submission === 1) {
         controller.abort();
         return Response.json({ id: 'original', status: 'queued' });
       }
       if (firstReplacementStatus === 'timeout') throw new DOMException('timeout', 'TimeoutError');
-      if (firstReplacementStatus && calls.length === 2) return new Response(null, { status: firstReplacementStatus });
-      if (secondReplacementStatus && calls.length === 3) return new Response(null, { status: secondReplacementStatus });
+      if (firstReplacementStatus && submission === 2) return new Response(null, { status: firstReplacementStatus });
+      if (secondReplacementStatus && submission === 3) return new Response(null, { status: secondReplacementStatus });
       return Response.json({ id: 'replacement', status: 'completed' });
     }
     return url.endsWith('/content') ? new Response(VALID_MP4_BUFFER) : Response.json({ id: url.split('/').at(-1), status: 'completed' });
@@ -57,14 +57,15 @@ async function pendingEdit(t: TestContext, inferred = false, firstReplacementSta
   const { node } = await store.addNode(...ids, { type: 'video', data: { model, providerId, mode, prompt: 'Snow', inputAssets: [source] } });
   if (inferred) delete node.data.mode;
   await store.updateCanvas(...ids, { nodes: [node] });
-  const executor = new WorkflowExecutor(store, createWorkflowProviderAdapter(service));
+  const adapter = createWorkflowProviderAdapter(service);
+  const executor = new WorkflowExecutor(store, adapter);
   await assert.rejects(executor.runNode(...ids, node.id, { signal: controller.signal }), () => controller.signal.aborted);
   assert.deepEqual(calls, ['POST /videos/edits']);
   const current = await store.getProject(project.id);
   const [order] = current.videoOrders!;
   assert.equal(order.status, 'pending');
   assert.equal(order.take.mode, mode);
-  return { executor, store, keys, ids, node, replacement, order, current, calls, service };
+  return { executor, adapter, store, keys, ids, node, replacement, order, current, calls, service };
 }
 
 for (const workflow of [false, true]) {
@@ -230,9 +231,10 @@ test('reviewing a sibling keeps an outstanding edit in the workflow without vali
   assert.deepEqual(calls, ['POST /videos/edits']);
 });
 
-for (const both of [true, false]) {
-  test('executor recovers an edit alongside ' + (both ? 'a second edit' : 'new creation'), async t => {
-    const { store, ids, node, order, executor, calls } = await pendingEdit(t, true);
+for (const first of ['second edit', 'creation', 'recovery']) {
+  const both = first === 'second edit';
+  test('executor recovers an edit alongside ' + (both ? 'a second edit' : `new creation (${first} first)`), async t => {
+    const { store, ids, node, order, executor, adapter, calls } = await pendingEdit(t, true);
     const { node: sibling } = await store.addNode(...ids, { type: 'video', data: {
       providerId, model: 'sun', mode: 'text-to-video', prompt: 'Sky',
     } });
@@ -241,13 +243,29 @@ for (const both of [true, false]) {
       sibling.data.prompt = '';
       await store.addProjectCost(ids[0], 0, { ...order, id: 'second', taskId: 'second', jobId: 'second',
         nodeId: sibling.id, take: { ...order.take, id: 'take-second' } });
+    } else {
+      const finished = Promise.withResolvers<void>();
+      const { generateVideo, recoverVideo } = adapter;
+      adapter.generateVideo = async input => {
+        if (first === 'recovery') await finished.promise;
+        return generateVideo(input).finally(finished.resolve);
+      };
+      adapter.recoverVideo = async (...args) => {
+        if (first === 'creation') await finished.promise;
+        return recoverVideo(...args).finally(finished.resolve);
+      };
     }
     await store.updateCanvas(...ids, { nodes: [node, sibling] });
     calls.length = 0;
     await executor.runWorkflow(...ids, { all: true });
     assert.deepEqual(calls.sort(), ['GET /videos/original', 'GET /videos/original/content', ...(both
       ? ['GET /videos/second', 'GET /videos/second/content'] : ['POST /videos', 'GET /videos/replacement/content'])].sort());
-    assert.deepEqual((await store.getProject(ids[0])).videoOrders?.map(o => o.status), ['saved', 'saved']);
+    const orders = (await store.getProject(ids[0])).videoOrders!;
+    assert.equal(orders[0].id, order.id);
+    assert.deepEqual(orders.map(o => [o.nodeId, o.taskId, o.status]), [
+      [node.id, 'original', 'saved'],
+      [sibling.id, both ? 'second' : 'replacement', 'saved'],
+    ]);
   });
 }
 

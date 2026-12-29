@@ -13,6 +13,8 @@
     "chinese": "## 中文说明",
     "chineseIntro": "<!-- 用一两句中文概括本次更新，并在下面的 feishu-summary 区块写 3–6 条摘要。 -->",
     "features": "### 新功能与改进",
-    "fixes": "#### 问题修复"
+    "fixes": "#### 问题修复",
+    "mac": "### macOS（Apple 芯片与 Intel）",
+    "macRequirement": "需要 macOS 13.0（Ventura）或更高版本。macOS 12 请继续使用已安装的版本，它不会更新到本版。"
   }
 }

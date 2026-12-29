@@ -16,7 +16,7 @@ import { isCompatibleVideoEdit, NodeValidationError, normalizeVideoMode, validat
 import { canonicalizeVideoMode } from '../../shared/model-capabilities.ts';
 import { resolveMediaBinaries, validateMp4Buffer, validateMp4File } from '../media/ffmpeg.ts';
 import { compatibleErrorDetail, compatibleFetch, compatHeaders, generateArkVideo, lookupArkVideo, readCompatibleImage } from './compatible.ts';
-import { MissingProviderCredentialsError, VideoRecoveryAccessError } from './errors.ts';
+import { knownFailure, MissingProviderCredentialsError, VideoRecoveryAccessError } from './errors.ts';
 import { readErrorBody } from './error-body.ts';
 import type { VideoGenerationRequest } from './video-request.ts';
 
@@ -223,8 +223,9 @@ async function videoPayload(opts: Options, ffmpeg: string, signal: AbortSignal) 
 
 const terminalStatuses = new Set(['failed', 'cancelled', 'canceled', 'expired']);
 
-function terminalFailure(job: Job, opts: Pick<Options, 'apiKey' | 'onTerminalError'>): never {
-  const error = new Error(`Compatible video failed. ${compatibleErrorDetail(job, opts.apiKey)}`);
+function terminalFailure(job: Job, opts: Pick<Options, 'apiKey' | 'onTerminalError'>, accepted = true): never {
+  const error = knownFailure(new Error(`Compatible video failed. ${compatibleErrorDetail(job, opts.apiKey)}`),
+    accepted ? 'upstream_task_failed' : 'upstream_rejected');
   opts.onTerminalError?.(error);
   throw error;
 }
@@ -382,7 +383,7 @@ async function submitOpenAIVideo(opts: Options, tasks: VideoSubmissions) {
     });
     const id = job.id;
     if (typeof id !== 'string' || !id.trim() || id === '.' || id === '..') {
-      if (job.error || terminalStatuses.has(job.status ?? '')) terminalFailure(job, opts);
+      if (job.error || terminalStatuses.has(job.status ?? '')) terminalFailure(job, opts, false);
       throw new Error('Missing or invalid video job ID.');
     }
     return id;
@@ -402,7 +403,7 @@ async function lookupOpenAIVideo(opts: VideoLookup, id: string, ffmpeg: string, 
         if (opts.once) return;
         terminalFailure(job, opts);
       }
-      if (job.error) throw new Error(`Compatible video failed. ${compatibleErrorDetail(job, opts.apiKey)}`);
+      if (job.error) throw knownFailure(new Error(`Compatible video failed. ${compatibleErrorDetail(job, opts.apiKey)}`), 'upstream_task_failed');
       if (job.status === 'completed') break;
       if (opts.once) return;
       if (job.status !== 'queued' && job.status !== 'in_progress') throw new Error('Unknown compatible video job status.');

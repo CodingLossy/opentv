@@ -40,7 +40,8 @@
 - 🎬 **เวิร์กโฟลว์ซีรีส์สั้นกว่า 210 แบบ รีมิกซ์ได้ในคลิกเดียว** เริ่มจากเทมเพลตสำเร็จรูปกว่า 210 แบบ ทั้งซีรีส์สั้น, มอชันคอมิก, โฆษณาลิปซิงก์ และเทมเพลต A/B — เปลี่ยนนักแสดง สไตล์ภาพ เสียงพากย์ และภาษาได้ในไม่กี่นาที
 - 🌍 **ทำซีรีส์สั้นเรื่องเดียว สร้างรายได้ทั่วโลก:** 🎨 สร้าง → 🗣️ แปลและพากย์ → 💰 กระจายเผยแพร่ ผลิตด้วยต้นทุน 1/10 ด้วย **MiniMax H3**, **HappyWan**, **MAGI-2** และ **Nano Banana 3** แล้วต่อยอดสตอรีบอร์ดต้นฉบับเดียวเป็นเสียงพากย์ EN/JA/KO/ES, ลิปซิงก์ และ SRT — สร้างรายได้พร้อมกันบน **ReelShort, DramaBox, PineDrama, BUMP, Vigloo, Hongguo, TikTok และ Instagram Reels**
 - 💻 **Local-First และรันพร้อมกันได้ไม่จำกัด** โฟลเดอร์ในเครื่องธรรมดา + แอปเดสก์ท็อป Electron แบบเนทีฟ ใช้งานได้ **โดยไม่ต้องล็อกอิน 100% ด้วย BYOK** (โมเดล `631+` ตัว) หรือล็อกอินด้วย **[OpenDesign Go](https://go.open-design.ai/?utm_source=github&utm_medium=referral&utm_campaign=opentv&utm_content=readme_th)** เพื่อเข้าถึง LLM ระดับแนวหน้าและโมเดล multimodal แบบรวมศูนย์
-- 🎥 **[Seedance 2.6 พร้อมใช้งานบน OpenTV แล้ว · ลดสูงสุด 85.7% บนเดสก์ท็อป](https://open-design.ai/pricing/?utm_source=github&utm_medium=referral&utm_campaign=seedance_26_launch&utm_content=readme_opentv_multimodal_th)** — แผน Pro, Max และ Ultra แบบรายเดือนและรายปีรวม Seedance 2.6 ราคาครึ่งหนึ่งเป็นเวลา 7 วัน สำหรับแผน Ultra รายปีของ OpenTV ($200/เดือนในปีแรก) หากใช้เครดิต multimodal ทั้งหมดในช่วงโปรโมชัน จะลดต้นทุนวิดีโอ 720p ได้สูงสุด 85.7% เมื่อเทียบกับราคาทางการ [โปรโมชันบนเว็บ · ลดสูงสุด 60% สำหรับแผนรายปี · DeepSeek พร้อม Go เพียง $8 ในเดือนแรก](https://open-design.ai/pricing/?utm_source=github&utm_medium=referral&utm_campaign=seedance_26_launch&utm_content=readme_opentv_multimodal_plans_th)
+- 🎁 **ประหยัดสูงสุด 60% สำหรับแพ็กเกจรายปีของ OpenDesign ใช้ Go เดือนแรกเพียง 8 ดอลลาร์สหรัฐ**<br>
+  เข้าถึงโมเดลภาษาและโมเดลมัลติโมดัลชั้นนำเพื่อสร้างข้อความ รูปภาพ และวิดีโอได้ในที่เดียว การสร้างภาพและวิดีโอบนคลาวด์ต้องใช้แพ็กเกจ Go Plus ขึ้นไป [ดูแพ็กเกจ →](https://open-design.ai/pricing/?utm_source=github&utm_medium=referral&utm_content=readme_opentv_multimodal_plans_th)
 
 <a id="workspace"></a>
 
@@ -105,6 +106,8 @@
 [macOS (Apple silicon)](https://releases.open-design.ai/opentv/desktop/stable/latest/OpenTV-mac-arm64.dmg) · [macOS (Intel)](https://releases.open-design.ai/opentv/desktop/stable/latest/OpenTV-mac-x64.dmg) · [Windows (x64)](https://releases.open-design.ai/opentv/desktop/stable/latest/OpenTV-win-x64-setup.exe)
 
 [ทุกเวอร์ชัน บันทึกการออกรุ่น และลิงก์ดาวน์โหลดสำรอง](https://github.com/nexu-io/opentv/releases)
+
+เวอร์ชันหลังจาก 0.1.16 ต้องใช้ macOS 13 (Ventura) ขึ้นไป หากใช้ macOS 12 ให้ใช้เวอร์ชัน 0.1.16
 
 หากต้องการรันจากซอร์สโค้ด ให้ติดตั้ง **Node.js `>= 22.19.0`** และ **FFmpeg / FFprobe** (`brew install ffmpeg` บน macOS)
 

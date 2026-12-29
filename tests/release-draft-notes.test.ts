@@ -98,6 +98,14 @@ test('the generated draft is bilingual, keeps internal changes out of sight and 
   assert.equal(first.content, '**本次更新**\n[查看完整说明](https://github.com/nexu-io/opentv/releases/tag/v0.1.1)');
 });
 
+test('the generated draft states the packaged macOS minimum in both languages', () => {
+  const config = readFileSync(new URL('../desktop/electron-builder.yml', import.meta.url), 'utf8');
+  const minimum = /minimumSystemVersion: "([\d.]+)"/.exec(config)?.[1];
+  assert.ok(minimum);
+  const draft = draftNotes('v0.1.17', [], { from: 'v0.1.16', to: 'main' });
+  for (const part of draft.split('## 中文说明')) assert.ok(part.includes(`macOS ${minimum}`));
+});
+
 test('changes are collected from the compare API between the previous release and the candidate', () => {
   const calls: string[] = [];
   const api: Api = (path, jq) => {

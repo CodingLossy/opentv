@@ -1,3 +1,4 @@
+import { knownFailure } from './errors.ts';
 import { setTimeout as delay } from 'node:timers/promises';
 import { compatibleApiBase } from '../../shared/video-references.ts';
 import { compatibleVideoProtocol, runwayFrameCapabilities } from '../../shared/compatible-provider.ts';
@@ -138,7 +139,7 @@ export async function lookupRunwayVideo(opts: VideoLookup, id: string, ffmpeg: s
     if (job.status === 'FAILED' || job.status === 'CANCELLED') {
       await opts.update('failed');
       if (opts.once) return;
-      const error = new Error('Runway video generation failed or was cancelled.');
+      const error = knownFailure(new Error('Runway video generation failed or was cancelled.'), 'upstream_task_failed');
       opts.onTerminalError?.(error);
       throw error;
     }

@@ -93,7 +93,11 @@ export function restoredVideoPatch(data: CanvasNodeData, order: VideoOrder,
   if (prior && outputAssets?.length === 1) outputAssets = [...prior, ...outputAssets];
   const takeHistory = index < 0 ? [...history, { ...order.take, outputMetadataSource, outputAssets }]
     : outputAssets === existing.outputAssets ? history : history.with(index, { ...existing, outputAssets });
-  if (historyOnly) return { takeHistory, errorCode: data.errorCode, batchWarning: data.batchWarning };
+  if (historyOnly) return {
+    takeHistory, errorCode: data.errorCode, batchWarning: data.batchWarning,
+    // Older canvases implicitly select the last take before the append.
+    ...(index < 0 && history.length > 0 && data.activeTakeIndex === undefined && { activeTakeIndex: history.length - 1 }),
+  };
   const { durationSec, resolution } = order.take;
   return {
     ...(!order.compatible?.protocol.endsWith('-upscale') && durationSec !== undefined ? { durationSec } : {}),

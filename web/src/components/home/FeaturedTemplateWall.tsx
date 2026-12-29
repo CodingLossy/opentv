@@ -172,6 +172,7 @@ export function FeaturedTemplateWall({
         coverImage,
         sample,
         nodeCount: matched.nodeCount ?? (matched.nodes.length || item.nodeCount),
+        estCost: matched.estCost ?? item.estCost,
         creationPrompt: matched.creationPrompt ?? item.creationPrompt,
         durationLabel: matched.durationLabel ?? item.durationLabel,
         episodesLabel: matched.episodesLabel ?? item.episodesLabel,

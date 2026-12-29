@@ -92,6 +92,10 @@ export const en = {
   scultaSetup: scultaSetup['en-US'],
   invalidScultaOutput: (format: string) => `The modeling tool produced an invalid ${format} file. Nothing was saved. Check the tool version and try again.`,
   emptyScultaOutput: (format: string) => `The generated ${format} file is empty. Nothing was saved. Check the model and try again.`,
+  referenceUploadResult: (count: number, failed: string[]) => {
+    const added = count ? `Attached ${count} reference${count === 1 ? '' : 's'}.` : '';
+    return failed.length ? `${added} Could not upload ${failed.join(', ')}`.trim() : added;
+  },
   videoReferences: {
     title: 'Video & audio links', done: 'Done', saved: 'Links are saved with this project. Do not include credentials.',
     video: 'Reference video', audio: 'Reference audio', add: 'Add link', remove: 'Remove', earlier: 'Move up',

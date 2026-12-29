@@ -1,3 +1,4 @@
+import { knownFailure } from './errors.ts';
 import { lookupVideoJob } from './video-lookup.ts';
 import { acceptedVideo, type VideoLookup, isSubmissionRejected, submitVideoOnce, type VideoSubmissions } from './video-submission.ts';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -71,7 +72,7 @@ export async function lookupAgnesVideo(opts: VideoLookup, id: string, ffmpeg: st
     if (['failed', 'cancelled', 'canceled', 'expired'].includes(job.status ?? '')) {
       await opts.update('failed');
       if (opts.once) return;
-      const error = new Error('Agnes video generation failed.');
+      const error = knownFailure(new Error('Agnes video generation failed.'), 'upstream_task_failed');
       opts.onTerminalError?.(error);
       throw error;
     }

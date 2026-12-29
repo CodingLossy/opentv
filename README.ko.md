@@ -40,7 +40,8 @@
 - 🎬 **210+ 원클릭 리믹스 숏드라마 워크플로우.** 210+개 숏드라마, 모션 코믹, 디지털 휴먼 광고, A/B 비교 템플릿 기본 내장. 캐릭터·화풍·성우·다국어 더빙을 몇 분 만에 교체할 수 있습니다.
 - 🌍 **숏드라마 한 편으로 글로벌 수익화:** 🎨 제작 → 🗣️ 다국어 현지화 → 💰 글로벌 배포. **MiniMax H3**, **HappyWan**, **MAGI-2**, **Nano Banana 3**로 1/10 비용에 완성한 하나의 스토리보드에서 한·영·일·스페인어 더빙과 립싱크·자막을 원클릭 생성해 **Vigloo·DramaWave·ReelShort·DramaBox·PineDrama·BUMP·TikTok·Instagram Reels**에 동시 출시합니다.
 - 💻 **로컬 퍼스트 & 무제한 병렬 처리.** 투명한 로컬 폴더 저장 + 네이티브 Electron 데스크톱 앱. **로그인 없는 100% BYOK**(631+ 모델) 또는 **[OpenDesign Go](https://go.open-design.ai/?utm_source=github&utm_medium=referral&utm_campaign=opentv&utm_content=readme_ko)** 통합 구독으로 바로 시작할 수 있습니다.
-- 🎥 **[OpenTV에서 Seedance 2.6 첫 공개 · 데스크톱에서 최대 85.7% 절약](https://open-design.ai/ko/pricing/?utm_source=github&utm_medium=referral&utm_campaign=seedance_26_launch&utm_content=readme_opentv_multimodal_ko)** — 월간·연간 Pro 이상 회원은 7일간 Seedance 2.6 동영상을 반값에 생성할 수 있습니다. OpenTV 데스크톱의 Ultra 연간 요금제(첫해 월 200달러)에서 멀티모달 크레딧을 모두 사용하면 720p 동영상은 공식 요금보다 최대 85.7% 저렴합니다. [웹 혜택 · 연간 결제 시 최대 60% 할인 · DeepSeek을 지원하는 Go 첫 달 8달러](https://open-design.ai/ko/pricing/?utm_source=github&utm_medium=referral&utm_campaign=seedance_26_launch&utm_content=readme_opentv_multimodal_plans_ko)
+- 🎁 **OpenDesign 연간 요금제 최대 60% 할인. Go는 첫 달 단 8달러입니다.**<br>
+  주요 언어 모델과 멀티모달 모델을 한곳에서 활용해 텍스트, 이미지, 동영상을 만들어 보세요. 클라우드에서 이미지와 동영상을 생성하려면 Go Plus 이상 요금제가 필요합니다. [요금제 보기 →](https://open-design.ai/ko/pricing/?utm_source=github&utm_medium=referral&utm_content=readme_opentv_multimodal_plans_ko)
 
 <a id="workspace"></a>
 
@@ -105,6 +106,8 @@
 [macOS (Apple Silicon)](https://releases.open-design.ai/opentv/desktop/stable/latest/OpenTV-mac-arm64.dmg) · [macOS (Intel)](https://releases.open-design.ai/opentv/desktop/stable/latest/OpenTV-mac-x64.dmg) · [Windows (x64)](https://releases.open-design.ai/opentv/desktop/stable/latest/OpenTV-win-x64-setup.exe)
 
 [모든 버전, 릴리스 노트 및 대체 다운로드](https://github.com/nexu-io/opentv/releases)
+
+0.1.16 이후 버전은 macOS 13(Ventura) 이상이 필요합니다. macOS 12에서는 0.1.16 버전을 사용하세요.
 
 소스에서 실행하려면 **Node.js `>= 22.19.0`** 및 **FFmpeg / FFprobe** (macOS: `brew install ffmpeg`)가 필요합니다.
 

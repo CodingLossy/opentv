@@ -535,18 +535,14 @@ export function McpView() {
       const verified = res.verification?.ok;
       const target = res.setup.configFile ?? res.setup.launcherPath;
       const isHandoff = res.setup.registrationMode === 'agent-handoff';
+      const message = verified === false
+        ? `${t.plugins.verifyFailed}: ${res.verification?.error || res.verification?.target || res.setup.endpoint}`
+        : isZh
+          ? isHandoff ? `已准备好启动器，请复制下方配置粘贴到 ${client.name}。` : `已连接到 ${client.name}（写入 ${target}），重启后即可使用。`
+          : isHandoff ? `Launcher ready. Paste the config below into ${client.name}.` : `Connected ${client.name} (${target}). Restart ${client.name} to activate.`;
       setHostInstallStatus((prev) => ({
         ...prev,
-        [statusKey]: {
-          ok: res.setup.ok && verified !== false,
-          message: isZh
-            ? isHandoff
-              ? `已准备好启动器，请复制下方配置粘贴到 ${client.name}。`
-              : `已连接到 ${client.name}（写入 ${target}），重启后即可使用。`
-            : isHandoff
-              ? `Launcher ready. Paste the config below into ${client.name}.`
-              : `Connected ${client.name} (${target}). Restart ${client.name} to activate.`,
-        },
+        [statusKey]: { ok: res.setup.ok && verified !== false, message },
       }));
       await refreshMcpConfig();
     } catch (error) {

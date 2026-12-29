@@ -36,7 +36,8 @@
 - 🎬 **Tek Tıkla Uyarlanabilen 210+ Kısa Dizi İş Akışı.** 210+ hazır kısa dizi, hareketli çizgi roman, dudak senkronlu reklam ve A/B şablonundan başlayın; oyuncuları, görsel stili, sesleri ve dilleri dakikalar içinde değiştirin.
 - 🌍 **Tek Kısa Dizi Üretin, Tüm Dünyada Gelir Elde Edin:** 🎨 Üret → 🗣️ Yerelleştir → 💰 Dağıt. **MiniMax H3**, **HappyWan**, **MAGI-2** ve **Nano Banana 3** ile 1/10 maliyetle üretin; ardından tek bir ana storyboard’dan EN/JA/KO/ES dublaj, dudak senkronu ve SRT çıkarın. **ReelShort, DramaBox, PineDrama, BUMP, Vigloo, Hongguo, TikTok ve Instagram Reels** üzerinde aynı anda gelir elde edin.
 - 💻 **Yerel Öncelikli ve Sınırsız Eşzamanlılık.** Projeleriniz bilgisayarınızda sıradan klasörlerde durur, masaüstü uygulaması Electron ile çalışır. **BYOK (kendi anahtarınızı getirin) ile hiç oturum açmadan** çalıştırın (`631+` model) ya da öncü LLM’lere ve çok modlu modellere tek yerden erişmek için **[OpenDesign Go](https://go.open-design.ai/?utm_source=github&utm_medium=referral&utm_campaign=opentv&utm_content=readme_tr)** ile oturum açın.
-- 🎥 **[Seedance 2.6 OpenTV’de yayında · Masaüstünde %85,7’ye varan indirim](https://open-design.ai/pricing/?utm_source=github&utm_medium=referral&utm_campaign=seedance_26_launch&utm_content=readme_opentv_multimodal_tr)** — Aylık ve yıllık Pro, Max ve Ultra planlarında Seedance 2.6’yı 7 gün boyunca yarı fiyatına kullanabilirsiniz. OpenTV’nin yıllık Ultra planında (ilk yıl ayda 200 $) çok modlu kredilerinizin tamamını kampanya süresince kullanırsanız 720p video maliyeti resmi fiyata göre %85,7’ye varan oranda düşebilir. [Web teklifleri · Yıllık planlarda %60’a varan indirim · Go ile DeepSeek ilk ay 8 $](https://open-design.ai/pricing/?utm_source=github&utm_medium=referral&utm_campaign=seedance_26_launch&utm_content=readme_opentv_multimodal_plans_tr)
+- 🎁 **OpenDesign yıllık planlarında %60’a varan indirim. Go ilk ay yalnızca 8 ABD doları.**<br>
+  Önde gelen dil modellerine ve çok modlu modellere tek yerden erişerek metin, görsel ve video oluşturun. Bulutta görsel ve video üretmek için Go Plus veya üzeri bir plan gerekir. [Planları incele →](https://open-design.ai/pricing/?utm_source=github&utm_medium=referral&utm_content=readme_opentv_multimodal_plans_tr)
 
 <a id="workspace"></a>
 
@@ -101,6 +102,8 @@ Uygulama, yerel motoruyla birlikte gelir, sistemin kendi klasör seçicisini kul
 [macOS (Apple silicon)](https://releases.open-design.ai/opentv/desktop/stable/latest/OpenTV-mac-arm64.dmg) · [macOS (Intel)](https://releases.open-design.ai/opentv/desktop/stable/latest/OpenTV-mac-x64.dmg) · [Windows (x64)](https://releases.open-design.ai/opentv/desktop/stable/latest/OpenTV-win-x64-setup.exe)
 
 [Tüm sürümler, sürüm notları ve yedek indirmeler](https://github.com/nexu-io/opentv/releases)
+
+0.1.16 sonrasındaki sürümler macOS 13 (Ventura) veya üstünü gerektirir. macOS 12 kullanıyorsanız 0.1.16 sürümünü kullanın.
 
 Kaynak koddan çalıştırmak için **Node.js `>= 22.19.0`** ve **FFmpeg / FFprobe** kurun (macOS’ta `brew install ffmpeg`).
 

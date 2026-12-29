@@ -264,6 +264,33 @@ test('offline artifacts distinguish recovered retries from persistent failures a
   assert.deepEqual(report().persistent, []);
 });
 
+for (const sibling of ['none', 'passing', 'crashing']) {
+  for (const withArtifacts of [true, false]) {
+    test(`a browser file that exits early on its first run fails the run (sibling: ${sibling}, artifacts: ${withArtifacts})`, t => {
+      const box = sandbox(t);
+      if (!withArtifacts) Reflect.deleteProperty(box.env, 'OPENTV_TEST_ARTIFACTS');
+      box.fixture('early', '/* launchBrowser */ process.exit(0);');
+      if (sibling === 'passing') box.fixture('sibling', '/* launchBrowser */');
+      if (sibling === 'crashing') box.fixture('sibling', '/* launchBrowser */ if (first) throw new Error("Page crashed!");');
+      const result = box.run();
+      assert.equal(result.status, 1, result.stdout + result.stderr);
+      assert.match(result.stderr, /^Incomplete browser report \(missing successful file summary\): tests\/agents\/early\.test\.ts$/m);
+      assert.equal(box.attempts('early'), 1);
+      if (sibling !== 'none') assert.equal(box.attempts('sibling'), sibling === 'crashing' ? 2 : 1);
+    });
+  }
+}
+
+test('a browser batch with only skipped cases in one file is complete', t => {
+  const box = sandbox(t);
+  box.fixture('healthy', '/* launchBrowser */');
+  writeFileSync(join(box.cwd, 'tests/agents/skipped.test.ts'),
+    `import { test } from 'node:test'; test('launchBrowser', { skip: true }, () => {});`);
+  const result = box.run();
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.doesNotMatch(result.stderr, /Incomplete/);
+});
+
 test('an incomplete browser retry keeps the original failure visible with and without artifacts', t => {
   for (const withArtifacts of [true, false]) {
     const box = sandbox(t);

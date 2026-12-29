@@ -31,7 +31,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { emitEvent } from '../events.ts';
 import { findExecutable, pathCandidates } from '../executables.ts';
 import { validateProviderMediaInput } from '../media/validate-media.ts';
-import { MissingProviderCredentialsError, VideoPendingError, VideoRecoveryAccessError } from './errors.ts';
+import { knownFailure, MissingProviderCredentialsError, VideoPendingError, VideoRecoveryAccessError } from './errors.ts';
 import { REPO_ROOT } from '../paths.ts';
 import type { VideoSpec } from '../../shared/workflow-scope.ts';
 import { canUsePersonalSummary } from '../../shared/workspace-billing.ts';
@@ -2575,7 +2575,7 @@ export class OpenDesignMediaError extends Error { readonly phase: 'submit' | 'po
           : `OpenDesign ${modality} ${phase} HTTP ${status}: ${errText.slice(0, 300)}`;
     super(rejectedImage ? inputImageMessage : message);
     if (rejectedImage) this.code = inputImageCode;
-    this.phase = phase;
+    this.phase = phase; if (unknownState?.isUnknownState) knownFailure(this, 'order_unconfirmed');
     this.policyCategory = policy;
     this.limitCode = limit;
     this.status = status;
@@ -2609,7 +2609,7 @@ export function createOpenDesignTaskFailureError(
   const rawSerialized = JSON.stringify(taskError ?? {});
   const detail = rawMessage || rawSerialized;
   if (isInputImageRejection(rawSerialized)) {
-    return new OpenDesignMediaError(modality, 200, rawSerialized, undefined, undefined, 'poll');
+    return knownFailure(new OpenDesignMediaError(modality, 200, rawSerialized, undefined, undefined, 'poll'), 'upstream_task_failed');
   }
 
   if (
@@ -2617,7 +2617,7 @@ export function createOpenDesignTaskFailureError(
     rawCode === 'insufficient_credits' ||
     /insufficient[_\s]*(balance|credits?)/i.test(rawMessage)
   ) {
-    return new OpenDesignMediaError(modality, 402, rawSerialized);
+    return knownFailure(new OpenDesignMediaError(modality, 402, rawSerialized), 'upstream_task_failed');
   }
   if (
     rawCode === 'tier_limit_exceeded' ||
@@ -2626,15 +2626,15 @@ export function createOpenDesignTaskFailureError(
     rawCode === 'not_entitled' ||
     /tier[_\s]*limit[_\s]*exceeded/i.test(rawMessage)
   ) {
-    return new OpenDesignMediaError(modality, 403, detail);
+    return knownFailure(new OpenDesignMediaError(modality, 403, detail), 'upstream_task_failed');
   }
   if (['unauthorized', 'auth_expired', 'invalid_token', 'token_expired'].includes(rawCode)) {
-    return new OpenDesignMediaError(modality, 401, detail);
+    return knownFailure(new OpenDesignMediaError(modality, 401, detail), 'upstream_task_failed');
   }
   if (['rate_limited', 'rate_limit_exceeded', 'too_many_requests'].includes(rawCode)) {
-    return new OpenDesignMediaError(modality, 429, detail);
+    return knownFailure(new OpenDesignMediaError(modality, 429, detail), 'upstream_task_failed');
   }
-  return new Error(`OpenDesign task ${taskStatus}: ${rawSerialized}${taskRef ?? ''}`);
+  return knownFailure(new Error(`OpenDesign task ${taskStatus}: ${rawSerialized}${taskRef ?? ''}`), 'upstream_task_failed');
 }
 
 function elapsedSeconds(elapsedMs: number): number {
@@ -2729,7 +2729,7 @@ async function pollOpenDesignTask(
       return task;
     }
     if (['failed', 'expired', 'cancelled', 'canceled'].includes(String(task.status))) {
-      currentGeneration()?.taskFailed(task.error?.code ?? task.error);
+      currentGeneration()?.taskFailed(task.error?.code ?? task.error ?? task.status);
       await onFailed?.(videoCost(task));
       // Support can find failed media without collecting a prompt or credentials.
       const id = new URL(taskUrl).pathname.split('/').pop();

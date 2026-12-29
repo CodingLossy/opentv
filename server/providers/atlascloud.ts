@@ -1,3 +1,4 @@
+import { knownFailure } from './errors.ts';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { currentGeneration } from '../generation-tracking.ts';
@@ -14,12 +15,7 @@ import {
   resolveModelAlias,
   validUpscaleSpec,
 } from '../../shared/model-presets.ts';
-import type {
-  CostTier,
-  ModelDescriptor,
-  ModelModality,
-  ModelParamSpec,
-} from '../../shared/types.ts';
+import type { CostTier, ModelDescriptor, ModelModality, ModelParamSpec } from '../../shared/types.ts';
 import { atlasVideoTimeoutMs } from './atlascloud-durations.ts';
 export const ATLASCLOUD_USER_AGENT = 'OpenTV/1.0';
 export const DEFAULT_ATLASCLOUD_BASE_URL = 'https://api.atlascloud.ai';
@@ -910,7 +906,7 @@ async function pollAtlasPrediction(opts: {
     }
     if (status === 'failed' || status === 'error' || status === 'cancelled' || status === 'canceled' || status === 'timeout') {
       const detail = typeof data.error === 'string' ? data.error : JSON.stringify(data.error ?? data.message ?? status);
-      throw new Error(`AtlasCloud ${opts.modality} generation ${status}: ${detail}`);
+      throw knownFailure(new Error(`AtlasCloud ${opts.modality} generation ${status}: ${detail}`), 'upstream_task_failed');
     }
     await opts.onProgress?.(status || 'processing');
   }

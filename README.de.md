@@ -36,7 +36,8 @@
 - 🎬 **Über 210 Kurzdrama-Workflows, mit einem Klick remixbar.** Starte mit mehr als 210 integrierten Vorlagen für Kurzdramen, Motion Comics, Lip-Sync-Werbung und A/B-Tests — und tausche Besetzung, Bildstil, Stimmen und Sprachen in wenigen Minuten aus.
 - 🌍 **Einmal produzieren, weltweit verdienen:** 🎨 Erstellen → 🗣️ Lokalisieren → 💰 Vertreiben. Produziere zu einem Zehntel der Kosten mit **MiniMax H3**, **HappyWan**, **MAGI-2** und **Nano Banana 3**, erzeuge dann aus einem Master-Storyboard EN/JA/KO/ES-Synchronfassungen, Lip-Sync & SRT und verdiene gleichzeitig auf **ReelShort, DramaBox, PineDrama, BUMP, Vigloo, Hongguo, TikTok & Instagram Reels**.
 - 💻 **Local-First & unbegrenzte Parallelität.** Ganz normale lokale Ordner + native Electron-Desktop-App. Arbeite **komplett ohne Anmeldung mit BYOK** (`631+` Modelle) oder melde dich bei **[OpenDesign Go](https://go.open-design.ai/?utm_source=github&utm_medium=referral&utm_campaign=opentv&utm_content=readme_de)** an, um Frontier-LLMs und multimodale Modelle über einen Zugang zu nutzen.
-- 🎥 **[Seedance 2.6 ist jetzt in OpenTV verfügbar · Bis zu 85,7 % Rabatt auf dem Desktop](https://open-design.ai/pricing/?utm_source=github&utm_medium=referral&utm_campaign=seedance_26_launch&utm_content=readme_opentv_multimodal_de)** — Die monatlichen und jährlichen Pläne Pro, Max und Ultra enthalten 7 Tage Seedance 2.6 zum halben Preis. Nutzt du im jährlichen Ultra-Plan von OpenTV (200 $ pro Monat im ersten Jahr) während der Aktion alle multimodalen Credits, kann 720p-Video bis zu 85,7 % günstiger sein als zum offiziellen Tarif. [Web-Angebote · Bis zu 60 % Rabatt auf Jahrespläne · DeepSeek mit Go für 8 $ im ersten Monat](https://open-design.ai/pricing/?utm_source=github&utm_medium=referral&utm_campaign=seedance_26_launch&utm_content=readme_opentv_multimodal_plans_de)
+- 🎁 **Spare bis zu 60 % auf OpenDesign-Jahresabos. Go kostet im ersten Monat nur 8 US-Dollar.**<br>
+  Nutze führende Sprachmodelle und multimodale Modelle für Texte, Bilder und Videos an einem Ort. Für die Bild- und Videogenerierung in der Cloud ist mindestens Go Plus erforderlich. [Tarife ansehen →](https://open-design.ai/pricing/?utm_source=github&utm_medium=referral&utm_content=readme_opentv_multimodal_plans_de)
 
 <a id="workspace"></a>
 
@@ -101,6 +102,8 @@ Mit integrierter lokaler Engine, nativer Ordnerauswahl und automatischer Erkennu
 [macOS (Apple Silicon)](https://releases.open-design.ai/opentv/desktop/stable/latest/OpenTV-mac-arm64.dmg) · [macOS (Intel)](https://releases.open-design.ai/opentv/desktop/stable/latest/OpenTV-mac-x64.dmg) · [Windows (x64)](https://releases.open-design.ai/opentv/desktop/stable/latest/OpenTV-win-x64-setup.exe)
 
 [Alle Versionen, Release Notes und alternative Downloads](https://github.com/nexu-io/opentv/releases)
+
+Versionen nach 0.1.16 erfordern macOS 13 (Ventura) oder neuer. Verwende unter macOS 12 die Version 0.1.16.
 
 Um OpenTV aus dem Quellcode auszuführen, installiere **Node.js `>= 22.19.0`** und **FFmpeg / FFprobe** (`brew install ffmpeg` unter macOS).
 
