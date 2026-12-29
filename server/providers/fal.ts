@@ -1,5 +1,6 @@
 import { hash } from 'node:crypto';
-import { setTimeout as delay } from 'node:timers/promises';
+import timers from 'node:timers/promises';
+import { markRemoteSubmission, UserJobCancellation } from '../job-cancellation.ts';
 import type { ModelDescriptor, ModelModality } from '../../shared/types.ts';
 import { toAtlasMediaInput } from './atlascloud.ts';
 
@@ -123,6 +124,37 @@ function extractFalOutputs(result: any, modality: ModelModality): string[] {
     .slice(0, 8);
 }
 
+function requestSignal(parent: AbortSignal | undefined, ms: number) {
+  const timeout = AbortSignal.timeout(ms);
+  return parent ? AbortSignal.any([parent, timeout]) : timeout;
+}
+
+interface FalSubmission {
+  request_id?: string;
+  status_url?: string;
+  response_url?: string;
+  cancel_url?: string;
+}
+
+async function cancelFalRequest(task: FalSubmission, status: URL, apiKey: string) {
+  if (typeof task.cancel_url !== 'string' || typeof task.request_id !== 'string' || !task.request_id) return;
+  const url = URL.parse(task.cancel_url);
+  if (!url || url.origin !== status.origin || url.username || url.password) return;
+  if (!/^[\w-]+$/.test(task.request_id) || !status.pathname.endsWith(`/requests/${task.request_id}/status`) ||
+      url.pathname !== status.pathname.replace(/\/status$/, '/cancel')) return;
+
+  try {
+    // A 202 only requests cancellation. Even a completed task can race the PUT.
+    // Keep the local stop independent of the provider's response.
+    const response = await fetch(url.href, {
+      method: 'PUT', headers: falHeaders(apiKey), redirect: 'error', signal: AbortSignal.timeout(2_000),
+    });
+    await response.body?.cancel();
+  } catch {
+    // fail-open: cleanup must never replace the original cancellation.
+  }
+}
+
 export async function generateFalMedia(opts: {
   apiKey: string;
   model: string;
@@ -150,21 +182,19 @@ export async function generateFalMedia(opts: {
     payload.image_url = await toAtlasMediaInput(opts.image);
   }
 
+  opts.signal?.throwIfAborted();
+  markRemoteSubmission(opts.signal);
   const submitRes = await fetch(`${queueBase}/${modelId}`, {
     method: 'POST',
     headers,
     body: JSON.stringify(payload),
-    signal: opts.signal ?? AbortSignal.timeout(90_000),
+    signal: requestSignal(opts.signal, 90_000),
   });
   if (!submitRes.ok) {
     const errText = await submitRes.text().catch(() => '');
     throw new Error(`fal submit HTTP ${submitRes.status}: ${errText.slice(0, 300)}`);
   }
-  const submitted = (await submitRes.json()) as {
-    request_id?: string;
-    status_url?: string;
-    response_url?: string;
-  };
+  const submitted = (await submitRes.json()) as FalSubmission;
   if (!submitted.status_url || !submitted.response_url) {
     throw new Error('fal did not return queue status/response URLs');
   }
@@ -175,36 +205,45 @@ export async function generateFalMedia(opts: {
     throw new Error('fal returned untrusted queue URL');
   }
 
+  const get = (url: URL) => fetch(url.href, {
+    headers: falHeaders(opts.apiKey),
+    signal: requestSignal(opts.signal, 30_000),
+  });
   const deadline = Date.now() + (opts.timeoutMs ?? (opts.modality === 'video' ? 300_000 : 180_000));
-  while (Date.now() < deadline) {
-    opts.signal?.throwIfAborted();
-    await delay(2_500, undefined, { signal: opts.signal });
-    const statusRes = await fetch(statusUrl.href, {
-      headers: falHeaders(opts.apiKey),
-      signal: opts.signal ?? AbortSignal.timeout(30_000),
-    });
-    if (!statusRes.ok) {
-      if (statusRes.status >= 500 || statusRes.status === 429) continue;
-      throw new Error(`fal status poll HTTP ${statusRes.status}`);
-    }
-    const statusJson = (await statusRes.json()) as { status?: string; error?: unknown };
-    if (statusJson.status === 'COMPLETED') {
-      if (statusJson.error) {
-        throw new Error(`fal generation failed: ${JSON.stringify(statusJson.error)}`);
+  let generationError: unknown;
+  try {
+    for (;;) {
+      opts.signal?.throwIfAborted();
+      if (Date.now() >= deadline) throw new Error(`fal ${opts.modality} generation timed out`);
+      await timers.setTimeout(2_500, undefined, { signal: opts.signal });
+      const statusRes = await get(statusUrl);
+      if (!statusRes.ok) {
+        if (statusRes.status >= 500 || statusRes.status === 429) continue;
+        throw new Error(`fal status poll HTTP ${statusRes.status}`);
       }
-      const res = await fetch(responseUrl.href, {
-        headers: falHeaders(opts.apiKey),
-        signal: opts.signal ?? AbortSignal.timeout(30_000),
-      });
-      if (!res.ok) throw new Error(`fal result fetch HTTP ${res.status}`);
-      const resultJson = await res.json();
-      const urls = extractFalOutputs(resultJson, opts.modality);
-      if (!urls.length) throw new Error('fal completed without media output');
-      return { urls, requestId: submitted.request_id || 'fal' };
+      const statusJson = (await statusRes.json()) as { status?: string; error?: unknown };
+      if (statusJson.status === 'COMPLETED') {
+        generationError = statusJson.error;
+        break;
+      }
+      if (!['IN_QUEUE', 'IN_PROGRESS'].includes(String(statusJson.status))) {
+        throw new Error(`fal returned unexpected status: ${statusJson.status}`);
+      }
     }
-    if (!['IN_QUEUE', 'IN_PROGRESS'].includes(String(statusJson.status))) {
-      throw new Error(`fal returned unexpected status: ${statusJson.status}`);
+  } catch (error) {
+    if (opts.signal?.reason instanceof UserJobCancellation) {
+      await cancelFalRequest(submitted, statusUrl, opts.apiKey);
     }
+    throw error;
   }
-  throw new Error(`fal ${opts.modality} generation timed out`);
+
+  if (generationError) throw new Error(`fal generation failed: ${JSON.stringify(generationError)}`);
+  // Once completion is known, stopping the download cannot cancel generation.
+  opts.signal?.throwIfAborted();
+  const res = await get(responseUrl);
+  if (!res.ok) throw new Error(`fal result fetch HTTP ${res.status}`);
+  const resultJson = await res.json();
+  const urls = extractFalOutputs(resultJson, opts.modality);
+  if (!urls.length) throw new Error('fal completed without media output');
+  return { urls, requestId: submitted.request_id || 'fal' };
 }
