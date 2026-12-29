@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -40,7 +40,7 @@ async function setup(t: TestContext) {
     assert.equal(result.isError, undefined);
     return result.structuredContent as Pick<CanvasValidationReport, 'valid' | 'issues'>;
   }
-  return { store, ids, node, validate };
+  return { deps, store, project, ids, node, validate };
 }
 
 test('MCP checks missing and valid video sources for implicit and explicit edits', async t => {
@@ -60,6 +60,26 @@ test('MCP checks missing and valid video sources for implicit and explicit edits
   const canvas = await store.updateCanvas(...ids, { nodes: [node] });
   assert.deepEqual(collectWorkflowConsumedMediaRefs(canvas, { models }).map(ref => ref.relativePath), [clip.relativePath]);
   assert.equal((await validate()).valid, true);
+});
+
+test('implicit edits validate the authorized source MP4 even when a corrupt local file shadows it', async t => {
+  const { deps, store, project, ids, node, validate } = await setup(t);
+  const { project: source } = await store.createProject({ name: 'Source' });
+  deps.canAccessProject = id => id === project.id || id === source.id;
+  const clip = await store.saveAssetBuffer(source.id, { kind: 'video', filename: 'clip.mp4', buffer: VALID_MP4_BUFFER });
+  node.data.inputAssets = [{ ...clip, sourceProjectId: source.id }];
+  await store.updateCanvas(...ids, { nodes: [node] });
+  assert.equal((await validate()).valid, true);
+
+  const local = path.join(project.rootDir, clip.relativePath);
+  await mkdir(path.dirname(local), { recursive: true });
+  await writeFile(local, 'corrupt');
+  assert.equal((await validate()).valid, true);
+
+  await rm(path.join(source.rootDir, clip.relativePath));
+  const report = await validate();
+  assert.equal(report.valid, false);
+  assert.deepEqual(report.issues.map(issue => [issue.nodeId, issue.code]), [[node.id, 'media_input_missing']]);
 });
 
 test('MCP resolves edit aliases and mixed modes within the selected provider', async t => {

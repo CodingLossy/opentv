@@ -7,7 +7,7 @@ import { BRAND } from '../../shared/brand.ts';
 import { artifactPrefixes } from '../../scripts/release/manifest.ts';
 import { compareVersions } from '../../shared/desktop-version.ts';
 import { digest } from './feed.mjs';
-import { json, until } from './lifecycle.mjs';
+import { json, readProcessIdentity, until } from './lifecycle.mjs';
 import { run, windowTool } from './window.mjs';
 
 // The installed app owns all upgrade UI, even when the candidate has a different name.
@@ -155,4 +155,18 @@ export async function stagedInstaller(root, local, { name, sha512 }) {
   const path = join(pending, name);
   assert.equal(await digest(path, 'sha512', 'base64'), sha512);
   return path;
+}
+
+// Windows can recycle the previous sidecar's numeric PID for the relaunched
+// sidecar. Require a distinct PID or a newer OS process with fresh metadata.
+export function assertReplacementSidecar(before, current, beforeProcess, options) {
+  assert.ok(Number.isSafeInteger(current.pid) && current.pid > 0, 'Expected a positive replacement sidecar PID');
+  if (current.pid !== before.pid) return;
+  assert.ok(beforeProcess?.startTime, 'Expected a captured previous sidecar identity');
+  if (before.startedAt) assert.ok(current.startedAt && current.startedAt !== before.startedAt, 'Expected a newer replacement startedAt');
+  if (before.instance) assert.ok(current.instance && current.instance !== before.instance, 'Expected a newer replacement instance');
+  const next = readProcessIdentity(current.pid, options);
+  assert.ok(next?.startTime, 'Expected live replacement sidecar identity for PID ' + current.pid);
+  assert.notEqual(next.startTime, beforeProcess.startTime,
+    `Replacement runtime still points at original sidecar PID ${current.pid}`);
 }

@@ -14,8 +14,8 @@ codec=()
 case "$(uname -s)-$(uname -m)" in
   Linux-x86_64) platform=linux-x64 ;;
   Darwin-arm64|Darwin-x86_64)
-    # Electron 43 supports Monterey on both architectures.
-    export MACOSX_DEPLOYMENT_TARGET=12.0
+    # Electron 44 and later require macOS 13 on both architectures.
+    export MACOSX_DEPLOYMENT_TARGET=13.0
     platform=darwin-x64
     if [[ $(uname -m) = arm64 ]]; then platform=darwin-arm64; fi
     codec+=(STATIC_LDFLAGS=-lc++) ;;

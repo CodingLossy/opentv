@@ -2,8 +2,7 @@ import { constants, type Stats } from 'node:fs';
 import { access, chmod, readlink, type FileHandle } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
-import { copyFile, lstat, mkdir, mkdtemp, open, realpath, rm, rmdir, writeFile } from '../projects/project-files.ts';
+import { copyFile, lstat, mkdir, mkdtemp, open, realpath, rm, stat as statDirectory, writeFile } from '../projects/project-files.ts';
 import { assertActiveLibrary } from '../projects/library-scope.ts';
 import { renameWithRetry } from '../rename-with-retry.ts';
 import type { MediaGenerationResult } from './store.ts';
@@ -49,56 +48,6 @@ function guards(file: string, expected?: Stats) {
 
 type Destination = { savedPath: string; buffer: Buffer; target: string };
 
-// mkdir is exclusive across processes. Never steal a slow writer's lock based
-// on age: it could resume in the middle of a write or a restore.
-async function withLocks(paths: string[], work: () => Promise<void>) {
-  const held: string[] = [];
-  const deadline = performance.now() + 15_000;
-  try {
-    for (const lock of [...new Set(paths)].sort()) {
-      for (;;) {
-        try {
-          await mkdir(lock);
-          held.push(lock);
-          break;
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== 'EEXIST' || performance.now() >= deadline) throw error;
-          await delay(25);
-        }
-      }
-    }
-    await work();
-  } finally {
-    await Promise.all(held.map(lock => rmdir(lock).catch(() => {
-      // A cleanup failure must not hide a rollback error or trigger a second save.
-      console.warn('Could not release a local media save lock.');
-    })));
-  }
-}
-
-async function publishLocked(dirs: Set<string>, outputs: Destination[]) {
-  // Lock the actual output directories even when processes use different
-  // temporary directories. Also share an inode lock with collaborators who
-  // can write existing files but cannot create siblings in that directory.
-  const inodeLock = (info: Stats) => path.join(tmpdir(), `.opentv-media-${info.dev}-${info.ino}.lock`);
-  const locks: string[] = [];
-  for (const dir of dirs) {
-    locks.push(inodeLock(await lstat(dir)));
-    try {
-      await access(dir, constants.W_OK);
-      locks.push(path.join(dir, '.opentv-media.lock'));
-    } catch (error) {
-      if (!['EACCES', 'EPERM'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
-    }
-  }
-  // Hard links can expose the same writable file in independent directories.
-  for (const { target } of outputs) {
-    const info = await existing(target);
-    if (info?.isFile() && info.nlink > 1) locks.push(inodeLock(info));
-  }
-  await withLocks(locks, () => publish(outputs));
-}
-
 function filename(file: string) {
   const name = path.basename(file);
   if (!name || name === '.' || name === '..' || file.endsWith('/') || file.endsWith(path.sep)) {
@@ -107,7 +56,11 @@ function filename(file: string) {
   return name;
 }
 
-async function resolveTarget(savedPath: string) {
+function inodeKey(file: Stats) {
+  return `inode:${file.dev}:${file.ino}`;
+}
+
+async function resolveTarget(savedPath: string, keys?: Set<string>) {
   // Let the filesystem traverse links before '..'. Normalizing first can select
   // an entirely different directory or silently drop a trailing separator.
   const links = new Set<string>();
@@ -115,7 +68,18 @@ async function resolveTarget(savedPath: string) {
   for (;;) {
     const dir = await realpath(path.dirname(current));
     const file = path.join(dir, filename(current));
-    if (!(await existing(file))?.isSymbolicLink()) return file;
+    const stat = await existing(file);
+    if (!stat?.isSymbolicLink()) {
+      if (keys) {
+        // Bind mounts can give one directory several distinct real paths.
+        const directory = await statDirectory(dir);
+        keys.add(dir);
+        keys.add(`dir:${directory.dev}:${directory.ino}`);
+        // Mounting a file directly also aliases it, even with a single link.
+        if (stat?.isFile()) keys.add(inodeKey(stat));
+      }
+      return file;
+    }
     if (links.has(file) || links.size >= 40) {
       throw Object.assign(new Error('Too many symbolic links in the destination.'), { code: 'ELOOP' });
     }
@@ -257,7 +221,7 @@ function undoNewFile(file: Destination, next: string, staged: Stats) {
   });
 }
 
-async function publish(outputs: Destination[]) {
+async function publish(outputs: Destination[], reserved: ReadonlySet<string>) {
   const stages = new Map<string, string>();
   const identities = new Set<string>();
   const files = [];
@@ -284,7 +248,8 @@ async function publish(outputs: Destination[]) {
         if (!previous.isFile()) {
           throw Object.assign(new Error('Expected a file destination.'), { code: previous.isDirectory() ? 'EISDIR' : 'EINVAL' });
         }
-        const identity = previous.dev + ':' + previous.ino;
+        const identity = inodeKey(previous);
+        if (!reserved.has(identity)) throw new Error('The file destination changed during the save.');
         if (identities.has(identity)) throw new Error('Multiple outputs resolve to the same file.');
         identities.add(identity);
         await access(target, constants.R_OK | constants.W_OK);
@@ -358,23 +323,41 @@ export async function saveLocalMedia(result: MediaGenerationResult, target?: str
     const first = outputs[0].savedPath;
     filename(first);
     await mkdir(path.dirname(first), { recursive: true });
-    const destinations = await Promise.all(outputs.map(async ({ buffer, savedPath }) =>
-      ({ buffer, savedPath, target: await resolveTarget(savedPath) })));
-    if (new Set(destinations.map(file => file.target)).size !== destinations.length) {
-      throw new Error('Multiple outputs resolve to the same file.');
+    async function resolveBatch() {
+      const keys = new Set<string>();
+      const destinations = await Promise.all(outputs.map(async ({ buffer, savedPath }) =>
+        ({ buffer, savedPath, target: await resolveTarget(savedPath, keys) })));
+      if (new Set(destinations.map(file => file.target)).size !== destinations.length) {
+        throw new Error('Multiple outputs resolve to the same file.');
+      }
+      return { keys, destinations };
     }
-    // A linked file may live on another volume. Reserve all directories before
-    // waiting, so overlapping batches cannot deadlock or interleave.
-    const dirs = new Set(destinations.map(file => path.dirname(file.target)));
-    const previous = Array.from(dirs, dir => writes.get(dir));
-    const gate = Promise.withResolvers<void>();
-    for (const dir of dirs) writes.set(dir, gate.promise);
-    try {
-      await Promise.all(previous);
-      await publishLocked(dirs, destinations);
-    } finally {
-      gate.resolve();
-      for (const dir of dirs) if (writes.get(dir) === gate.promise) writes.delete(dir);
+
+    const initial = await resolveBatch();
+    let nextKeys = initial.keys;
+    for (let attempt = 1; ; attempt++) {
+      const keys = nextKeys;
+      // Join every queue together. Never wait for a new key while holding
+      // the old set: another batch may already be waiting for us.
+      const previous = Array.from(keys, key => writes.get(key));
+      const gate = Promise.withResolvers<void>();
+      for (const key of keys) writes.set(key, gate.promise);
+      try {
+        await Promise.all(previous);
+        const refreshed = await resolveBatch();
+        if (initial.destinations.some((file, i) => file.target !== refreshed.destinations[i].target)) {
+          throw new Error('The file destination changed during the save.');
+        }
+        nextKeys = refreshed.keys;
+        if (keys.size === nextKeys.size && [...keys].every(key => nextKeys.has(key))) {
+          await publish(initial.destinations, keys);
+          break;
+        }
+        if (attempt >= 8) throw Object.assign(new Error('Media destinations kept changing.'), { code: 'EAGAIN' });
+      } finally {
+        gate.resolve();
+        for (const key of keys) if (writes.get(key) === gate.promise) writes.delete(key);
+      }
     }
     await cleanup?.();
     return { ...result, outputs };

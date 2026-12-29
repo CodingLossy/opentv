@@ -4,6 +4,7 @@ import { createReadStream } from 'node:fs';
 import { readFile, readdir, rename, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { DEFAULT_OPENTV_PORT } from '../../shared/ports.ts';
+import { tableEntries } from './leveldb-table.ts';
 
 // Electron has no API to list localStorage origins. On a first upgrade or after a downgrade,
 // look for loopback port hints in Chromium's Local Storage keys. Never open
@@ -21,19 +22,27 @@ async function legacyPorts(profile: string, preferred: number) {
   const modified = new Map<string, number>();
   const configured = String(preferred);
   if (preferred > 0 && preferred <= 65535) modified.set(configured, 0);
+  const scan = (data: string) => {
+    const hints = /(?:META:|_)http:\/\/127\.0\.0\.1:([1-9]\d{0,4})(?:\x00|[\x0a-\x14]\x08([\x80-\xff]{7}[\x01-\x7f]))/g;
+    for (const [, port, time] of data.matchAll(hints)) {
+      if (Number(port) > 65535) continue;
+      let stamp = 0;
+      if (time) for (let i = time.length - 1; i >= 0; i--) stamp = stamp * 128 + (time.charCodeAt(i) & 127);
+      modified.set(port, Math.max(stamp, modified.get(port) ?? 0));
+    }
+  };
   for (const file of files.filter(f => /^\d+\.(log|ldb)$/.test(f))) {
     let tail = '';
     try {
       for await (const chunk of createReadStream(path.join(dir, file), { encoding: 'latin1' })) {
         const data = tail + chunk;
-        const hints = /(?:META:|_)http:\/\/127\.0\.0\.1:([1-9]\d{0,4})(?:\x00|[\x0a-\x14]\x08([\x80-\xff]{7}[\x01-\x7f]))/g;
-        for (const [, port, time] of data.matchAll(hints)) {
-          if (Number(port) > 65535) continue;
-          let stamp = 0;
-          if (time) for (let i = time.length - 1; i >= 0; i--) stamp = stamp * 128 + (time.charCodeAt(i) & 127);
-          modified.set(port, Math.max(stamp, modified.get(port) ?? 0));
-        }
+        scan(data);
         tail = data.slice(-48);
+      }
+      if (file.endsWith('.log')) continue;
+      // Restore the length-prefixed form that the log uses, so one pattern reads both.
+      for (const [key, value] of tableEntries(await readFile(path.join(dir, file)))) {
+        scan(key.toString('latin1') + String.fromCharCode(value.length) + value.toString('latin1', 0, 24));
       }
     } catch {
       // fail-open: a locked or retired file must not discard other hints or block startup.

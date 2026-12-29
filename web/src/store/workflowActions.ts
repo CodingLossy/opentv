@@ -243,7 +243,8 @@ export async function runNode(
     requestedNode?.type === 'video' && (isOpenDesignVideo || hasOtherActiveVideo)
       ? 'queued'
       : 'running';
-  if (onTarget()) get().updateNode(
+  // Only the server knows whether a recovery owns the selection or just appends history.
+  if (!recoveringMedia && onTarget()) get().updateNode(
     nodeId,
     {
       status: optimisticStatus,
@@ -261,7 +262,7 @@ export async function runNode(
     if (res.canvas) {
       applyRemoteCanvas(activeProjectId, activeCanvasId, res.canvas);
       const result = res.canvas.nodes.find(node => node.id === nodeId);
-      if (onTarget() && targetNode && result && res.job?.status === 'completed' &&
+      if (!recoveringMedia && onTarget() && targetNode && result && res.job?.status === 'completed' &&
           unchangedOutput(targetNode.data, result.data)) {
         get().pushToast(locale === 'zh-CN' ? '已重新生成，内容无变化' : 'Regenerated. The content is unchanged.', 'info');
       }
@@ -281,7 +282,7 @@ export async function runNode(
     const errorCode = classifyNodeError(err);
     const limitCode = errorCode ?? (err instanceof ApiError && err.status === 409 ? 'CANVAS_REVISION_CONFLICT' : undefined);
     const limit = limitCode ? mediaLimitMessage(limitCode, locale === 'zh-CN') : undefined;
-    const canUpdate = onTarget() && !hasUnsavedChanges(canvasKey(activeProjectId, activeCanvasId));
+    const canUpdate = !recoveringMedia && onTarget() && !hasUnsavedChanges(canvasKey(activeProjectId, activeCanvasId));
     if (err instanceof JobCancelledError) {
       if (canUpdate) {
         const latestNode = get().canvases[canvasKey(activeProjectId, activeCanvasId)]?.nodes.find((n) => n.id === nodeId) ?? targetNode;
@@ -356,6 +357,8 @@ export async function runNode(
       set({ sessionExpired: true });
     }
     get().pushToast(msg, 'error', linkBilling(err));
+  } finally {
+    if (recoveringMedia) refreshRemoteCanvas(activeProjectId, activeCanvasId);
   }
 }
 
@@ -669,6 +672,7 @@ export async function recoverVideoOrder(
   } catch (err) {
     get().pushToast(err instanceof Error ? err.message : copy.recoveryError, 'error');
   } finally {
+    if (order.batch && get().health?.mediaBatches) ctx.refreshRemoteCanvas(project.id, order.canvasId);
     void get().refreshProjects();
   }
 }

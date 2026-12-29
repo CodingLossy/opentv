@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "namespace": "opentv-skills",
-  "catalogVersion": "4396a1f7c07567fc",
-  "generatedAt": "2026-12-26T17:52:39.916Z",
+  "catalogVersion": "eeee6d450fa4ac85",
+  "generatedAt": "2026-12-28T19:18:34.557Z",
   "hostedBaseUrl": "https://releases.open-design.ai/open-tv/skills",
   "categories": [
     {
@@ -1279,6 +1279,81 @@
           "sha256": "0732ac1ca1d008860dff3a9f4a7dd8c0d00d0476e1c9c9838e77cbed84be5743",
           "mediaType": "image/webp",
           "objectKey": "objects/0732ac1ca1d008860dff3a9f4a7dd8c0d00d0476e1c9c9838e77cbed84be5743"
+        }
+      ],
+      "coverImage": "assets/cover.webp"
+    },
+    {
+      "id": "turkish-drama-adaptation",
+      "resourceSlug": "turkish-drama-adaptation",
+      "slashCommand": "/turkish-adaptation",
+      "version": "1.0.0",
+      "category": "short-drama",
+      "mediaType": "text",
+      "executionBoundary": "plan-only",
+      "triggersGenerationCost": false,
+      "estimatedCostHint": "$0.00 (纯文本改编分镜)",
+      "titleZh": "土耳其语短剧改编",
+      "titleEn": "Turkish Short-Drama Adaptation",
+      "summaryZh": "把短剧剧本改编为自然的土耳其语口语对白，确定 sen/siz 与称呼，并让台词和字幕符合镜头时长。",
+      "summaryEn": "Adapt short-drama scripts into spoken Turkish with a clear sen/siz choice, the right form of address, and lines and subtitles that fit the shot.",
+      "applicableScenariosZh": [
+        "把英文或中文短剧剧本改编为土耳其语对白",
+        "用 sen 与 siz 的切换表现人物关系的变化"
+      ],
+      "applicableScenariosEn": [
+        "Adapt an English or Chinese short-drama script into Turkish dialogue",
+        "Show a change in a relationship through a switch between sen and siz"
+      ],
+      "requiredInputsZh": [
+        "一段剧本或场景大纲，注明人物关系和必须保留的结局"
+      ],
+      "requiredInputsEn": [
+        "A script or scene premise with the character relationships and the ending to keep"
+      ],
+      "expectedDeliverablesZh": [
+        "称谓关系表、附释义和音节数的逐句土耳其语改编、带时间码的分镜字幕表，以及一句备选的称谓切换台词"
+      ],
+      "expectedDeliverablesEn": [
+        "Register map, line-by-line Turkish adaptation with glosses and syllable counts, timed shot and subtitle table, and one alternate switch line"
+      ],
+      "starterPromptZh": "请把下面这场 15 秒短剧改编为自然的土耳其语竖屏分镜，标明每个人物用 sen 还是 siz，并核对音节数和字幕长度。",
+      "starterPromptEn": "Adapt this 15-second vertical drama into spoken Turkish. Mark who says sen and who says siz, and check syllable counts and subtitle length.",
+      "mcpTools": [],
+      "recommendedModels": [
+        "deepseek-ai/deepseek-v4.1-flash",
+        "xiaomi/mimo-v2.6-pro"
+      ],
+      "aspectRatios": [
+        "9:16"
+      ],
+      "tags": [
+        "土耳其语短剧",
+        "称谓",
+        "口型同步",
+        "Turkish",
+        "Localization"
+      ],
+      "author": {
+        "name": "binqo0",
+        "official": false
+      },
+      "featured": false,
+      "entryFile": "SKILL.md",
+      "files": [
+        {
+          "path": "SKILL.md",
+          "bytes": 5415,
+          "sha256": "2783646b9134e814742a89325ab632a1182ba6a822fe4b3eeb9f346f6f9285fb",
+          "mediaType": "text/markdown; charset=utf-8",
+          "objectKey": "objects/2783646b9134e814742a89325ab632a1182ba6a822fe4b3eeb9f346f6f9285fb"
+        },
+        {
+          "path": "assets/cover.webp",
+          "bytes": 32082,
+          "sha256": "7da2432476849a53606fe4f2c5747b18e1b30c6392dedcb22a822a030c793fdc",
+          "mediaType": "image/webp",
+          "objectKey": "objects/7da2432476849a53606fe4f2c5747b18e1b30c6392dedcb22a822a030c793fdc"
         }
       ],
       "coverImage": "assets/cover.webp"

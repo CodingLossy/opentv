@@ -333,7 +333,7 @@ export async function createServer(
 
   const tracker = new OpenTvTracker({
     configFilePath: providers.configPath, configDir: path.dirname(providers.configPath),
-    getUserId: getCachedAccountUserId, ...options.tracking,
+    getUserId: getCachedAccountUserId, networkReady: options.initialProxy, ...options.tracking,
   });
   const readPublicOrigin = () => process.env.OPENTV_PUBLIC_ORIGIN?.trim().replace(/\/+$/, '');
   const isDirectLoopback = (req: Request) => !['x-forwarded-for', 'x-forwarded-host', 'forwarded'].some((h) => req.headers.has(h));
@@ -659,7 +659,7 @@ export async function createServer(
     ? Promise.race([providers.getCanvasDraftScope(), delay(400, undefined, { ref: false })]).catch(() => undefined)
     : undefined;
 
-  api.get('/projects', c => projectListResponse(c, store, clientProject));
+  api.get('/projects', c => projectListResponse(c, store, clientProject, startupDraftScope(c)));
 
   api.post('/projects', c => store.withProjectCreation(async () => {
     const body = (await c.req.json().catch(() => ({}))) as {

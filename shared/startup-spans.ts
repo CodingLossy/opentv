@@ -3,7 +3,7 @@
 export const sidecarStages = [
   'modules', 'environment', 'create', 'listen', 'runtime_state', 'ready', 'compile_cache',
   'policy', 'integrations', 'maintenance', 'document', 'html_read', 'preferences',
-  'asset', 'file_check', 'file_stat', 'health', 'loop_lag', 'startup_failed',
+  'asset', 'file_check', 'file_stat', 'health', 'loop_lag', 'startup_failed', 'proxy_wait',
 ] as const;
 type Stage = typeof sidecarStages[number] | 'main_setup' | 'electron_ready' | 'sidecar_spawn' |
   'sidecar_ready' | 'window_created' | 'window_revealed' | 'navigation' | 'first_frame' | 'frame_unavailable';

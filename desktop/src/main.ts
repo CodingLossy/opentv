@@ -70,7 +70,7 @@ app.setPath('sessionData', profile);
 app.setPath('crashDumps', crashDumps);
 if (existsSync(logs)) app.setPath('logs', logs);
 
-// Electron 43 takes the macOS Keychain service and Linux password store name
+// Electron takes the macOS Keychain service and Linux password store name
 // from app.name during PostCreateMainMessageLoop, before ready.
 if (platform !== 'win32') app.setName(profileName);
 if (platform === 'win32' && app.isPackaged) app.setAppUserModelId(isolated ? 'io.opentv.desktop.candidate' : 'io.opentv.desktop');

@@ -1,4 +1,5 @@
 import { getOpenDesignBearer, videoAccountHash, type GetAccountStatusOptions } from '../providers/opendesign.ts';
+import { batchHistory } from './batch-history.ts';
 import { digest } from './media-guard.ts';
 import { MediaNodeBusyError } from '../providers/errors.ts';
 import { NodeValidationError } from '../../shared/node-validation.ts';
@@ -24,6 +25,7 @@ type Snapshot = Owner & {
   prior: AssetRef[];
   saved: number;
   blocked?: boolean;
+  restartOnly?: boolean;
   charged?: boolean;
   pending?: { taskId?: string; firstSubmittedAt?: number };
   video?: VideoOrder;
@@ -45,28 +47,42 @@ function imageSnapshot(project: ProjectMetadata, canvasId: string, node: CanvasN
   const { items, total } = batch;
   const charged = items.some(chargedImage);
   const pending = items.filter(unresolved);
-  if (total < 2 && !charged && !(automatic && pending.length) &&
+  if (!image.blocked && !image.historyOnly && total < 2 && !charged && !(automatic && pending.length) &&
       !(items[0]?.status === 'failed' && otherProvider(node))) return;
   const saved = items.filter(i => i.status === 'saved').length;
   if (!pending.length && saved === total) return;
   return {
     ...batch, retire, charged, records: items, saved, pending: pending[0], prior: [],
-    blocked: pending.length > 1 || items.length !== total || items.some((item, i) =>
+    restartOnly: image.blocked,
+    blocked: (image.blocked && pending.length > 0) || pending.length > 1 || items.length !== total || items.some((item, i) =>
       item.index !== i || (item.status === 'saved' ? i >= saved : !['failed', 'unknown', 'submitted', 'unsubmitted'].includes(item.status)) ||
       (pending.length && i === saved && item !== pending[0])),
   };
 }
 
-function videoSnapshot(project: ProjectMetadata, canvasId: string, node: CanvasNode, automatic = false): Snapshot | undefined {
+export function previousVideoAttempt(project: ProjectMetadata, canvasId: string, node: CanvasNode) {
+  const last = project.videoOrders?.findLast(o => o.canvasId === canvasId && o.nodeId === node.id);
+  if (last?.batch?.index === 0 && last.status === 'failed' && !last.actualCostUsd &&
+      batchHistory(node, [], last.batch.firstSubmittedAt, last.jobId) !== 'current') return;
+  return last;
+}
+
+function videoSnapshot(project: ProjectMetadata, canvasId: string, node: CanvasNode, automatic = false,
+  recovering?: VideoOrder): Snapshot | undefined {
   const orders = project.videoOrders?.filter(o => o.canvasId === canvasId && o.nodeId === node.id);
   const last = orders?.at(-1);
   const batch = last?.batch;
   if (!orders || !last || last.supersededBy || last.compatible || !batch || !batch.inputFingerprint || !Number.isInteger(batch.total) ||
       batch.total < 1 || batch.total > 4) return;
   const charged = last.status === 'failed' && !!last.actualCostUsd;
-  if (batch.total === 1 && !charged && !(last.status === 'failed' && !batch.replaces && otherProvider(node)) &&
-      !(automatic && (last.status === 'pending' || last.status === 'succeeded' || batch.awaitingDelivery))) return;
   const records = orders.filter(o => o.batch?.id === batch.id && !o.supersededBy);
+  // A final delivery can restore removed takes. An intermediate delivery can fill an empty selection.
+  const empty = !node.data.outputAssets?.length && !node.data.takeHistory?.length;
+  const restoring = recovering?.id === last.id && last.taskId && (batch.index + 1 === batch.total || empty);
+  const saved = records.filter(o => o.status === 'saved' && (!restoring || node.data.takeHistory?.some(t => t.id === o.take.id)));
+  const history = charged ? 'current' : batchHistory(node, saved.map(o => o.take.id), batch.firstSubmittedAt, last.jobId, last.take.id);
+  if (history === 'current' && batch.total === 1 && !charged && !(last.status === 'failed' && !batch.replaces && otherProvider(node)) &&
+      !(automatic && (last.status === 'pending' || last.status === 'succeeded' || batch.awaitingDelivery))) return;
   const prior: AssetRef[] = [];
   let blocked = false;
   const open = deliveryOrder(project, canvasId, node.id, true);
@@ -91,19 +107,22 @@ function videoSnapshot(project: ProjectMetadata, canvasId: string, node: CanvasN
       else blocked = true;
     }
   }
-  if (!open && !blocked && prior.length === batch.total) return;
+  if (!open && !blocked && (prior.length === batch.total || history === 'replaced')) return;
   return {
     ...last, ...batch, charged, records, prior, saved: prior.length, video: last,
-    blocked: blocked || !!open && open !== last,
+    restartOnly: history !== 'current', blocked: blocked || !!open && (open !== last || history !== 'current'),
     pending: open && { taskId: open.taskId, firstSubmittedAt: open.batch?.firstSubmittedAt },
   };
 }
 
-export function videoRecoveryAssets(project: ProjectMetadata, order: VideoOrder, node: CanvasNode) {
+export function videoRecovery(project: ProjectMetadata, order: VideoOrder, node: CanvasNode, enabled: boolean) {
   const batch = order.batch;
-  if (!batch || batch.index === 0 || batch.index + 1 !== batch.total || order.supersededBy) return;
-  const snapshot = videoSnapshot(project, order.canvasId, node);
-  if (snapshot?.video?.id === order.id && !snapshot.blocked && snapshot.saved === batch.index) return snapshot.prior;
+  if (!enabled || !batch || order.supersededBy) return { historyOnly: !!order.supersededBy };
+  const snapshot = videoSnapshot(project, order.canvasId, node, false, order);
+  if (snapshot && (snapshot.video?.id !== order.id || snapshot.blocked)) return { historyOnly: true };
+  if (!batch.index || batch.index + 1 !== batch.total) return { historyOnly: false };
+  if (!snapshot || snapshot.saved < batch.index) return { historyOnly: true };
+  return { historyOnly: false, prior: snapshot.prior.slice(0, batch.index) };
 }
 
 function snapshotFor(project: ProjectMetadata, canvasId: string, node: CanvasNode, automatic = false) {
@@ -139,6 +158,8 @@ export async function mediaRetry(store: ProjectStore, projectId: string, canvasI
   if (!snapshot.blocked && sameOwner(snapshot, await owner())) {
     if (snapshot.charged && !pending) state = 'charged';
     else if (pending?.taskId) state = 'lookup';
+    // Neither an undone take nor an interrupted replacement is a safe starting point for a fill.
+    else if (snapshot.restartOnly) state = !pending && key && !same ? 'changed' : 'check';
     else if (pending && age >= VIDEO_REPLAY_WINDOW_MS) state = 'expired';
     else if (pending && age >= 0 && same && (!video || video.batch?.requestBody)) state = 'retry';
     else if (!pending && key) state = same ? 'partial' : 'changed';

@@ -5,11 +5,14 @@ import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
-import { detach, installMacBundle, json, readRuntime, installationDirectory, until, verifyInstalledWindow } from './lifecycle.mjs';
+import {
+  assertProcessExited, captureProcessIdentity, detach, installMacBundle, installationDirectory,
+  json, readRuntime, until, verifyInstalledWindow,
+} from './lifecycle.mjs';
 import { fileURLToPath } from 'node:url';
 import { launchPackaged } from './launch.mjs';
 import security from '../scripts/security.cjs';
-import { alive, launchOptions, version } from './fixture.mjs';
+import { launchOptions, version } from './fixture.mjs';
 import { windowTool } from './window.mjs';
 
 export const desktop = fileURLToPath(new URL('../', import.meta.url));
@@ -103,8 +106,12 @@ async function smoke(installer) {
       await check?.(runtime, seed.project, page.request);
       if (overwriteRunning) {
         const { pid } = await readRuntime(env.OPENTV_RUNTIME_PATH, origin);
+        const previous = captureProcessIdentity(pid);
         await install(true);
-        await until(() => assert.ok(!alive(pid) && child.exitCode !== null));
+        await until(() => {
+          assertProcessExited(previous);
+          assert.ok(child.exitCode !== null);
+        });
       }
     } finally {
       await close();

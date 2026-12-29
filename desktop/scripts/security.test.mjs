@@ -159,6 +159,7 @@ test('verify macOS plist and Windows PE integrity against the actual ASAR header
   );
   resource.outputResource(exe);
   await writeFile(binary, Buffer.from(exe.generate()));
+  await writeFile(join(dir, 'OpenTV_wer.dll'), 'helper');
   await security.checkIntegrity(mac, true);
   await savePlistFile(plist, { ...metadata, NSCameraUsageDescription: 'unused' });
   await assert.rejects(security.checkIntegrity(mac, true), /NSCameraUsageDescription/);

@@ -1,0 +1,141 @@
+{
+  "id": "tpl-shadow-fare-9x16",
+  "name": "影子车票 · 9:16 都市奇幻短剧",
+  "description": "末班车进站，快递员的狼影换了主人。修改首帧里的 CAST A、CAST B 和 SET 即可换角换景。后两张关键帧都以首帧为参考，三个 5 秒镜头按顺序剪成竖屏短剧。",
+  "category": "short-drama",
+  "kind": "short-drama",
+  "workflowMode": "canvas",
+  "aspectRatio": "9:16",
+  "durationLabel": "15s",
+  "estCost": "~$0.28",
+  "author": "YichengQiao",
+  "models": ["Nano Banana 3", "MiniMax H3"],
+  "posterGradient": "linear-gradient(145deg, #12676b 0%, #101c29 52%, #8f2e1c 100%)",
+  "posterAccent": "#ffca78",
+  "posterTag": "都市奇幻",
+  "tags": ["短剧", "都市奇幻", "双人同框"],
+  "i18n": {
+    "en-US": {
+      "name": "Shadow Fare · 9:16 Urban Fantasy Pilot",
+      "description": "As the last train arrives, a courier’s wolf shadow changes hands. Edit CAST A, CAST B and SET in frame 1 to recast the scene. Both later frames use that same reference. Three five-second shots cut together in portrait.",
+      "posterTag": "URBAN FANTASY",
+      "tags": ["short-drama", "urban fantasy", "two-shot"]
+    }
+  },
+  "createdAt": "2026-12-20T13:44:00.000Z",
+  "nodes": [
+    {
+      "id": "frame-1",
+      "type": "image",
+      "position": { "x": 80, "y": 80 },
+      "data": {
+        "label": "01 双人首帧 · Cast & set",
+        "nodeType": "image",
+        "status": "idle",
+        "model": "google/nano-banana-3/text-to-image",
+        "mode": "text-to-image",
+        "aspectRatio": "9:16",
+        "prompt": "Vertical live-action film still. One wide two-shot, both faces visible in profile.\nCAST A (left): adult courier with a blunt black bob, vermilion raincoat and cream canvas satchel.\nCAST B (right): silver-haired conductor in a dark indigo uniform.\nSET: empty midnight subway platform, ivory tiled wall, wet floor.\nCold teal overhead light and a shaft of amber light across the wall. B holds a closed brass pocket watch on a chain at waist level. High on the wall behind A alone, a single oversized wolf-head shadow with pointed ears. Surface texture shows through the shadow. No physical animal, extra people or lettering."
+      }
+    },
+    {
+      "id": "frame-2",
+      "type": "image",
+      "position": { "x": 570, "y": 760 },
+      "data": {
+        "label": "02 怀表 · Watch",
+        "nodeType": "image",
+        "status": "idle",
+        "model": "google/nano-banana-3/edit",
+        "mode": "image-to-image",
+        "aspectRatio": "9:16",
+        "prompt": "Reframe the reference as a tight vertical two-shot. Keep the same faces, hair, clothes, location and teal light. The left and right profiles frame the same brass watch, now open and hanging from the right character’s hand at eye level. Both look down at its glowing amber dial. The small patch of wall between them is bare. No wolf, additional people or text."
+      }
+    },
+    {
+      "id": "frame-3",
+      "type": "image",
+      "position": { "x": 570, "y": 1440 },
+      "data": {
+        "label": "03 换主 · New host",
+        "nodeType": "image",
+        "status": "idle",
+        "model": "google/nano-banana-3/edit",
+        "mode": "image-to-image",
+        "aspectRatio": "9:16",
+        "prompt": "Return to the reference wide shot with the same faces, clothes, setting and teal and amber lighting. The left character turns to leave in the left foreground. The right character holds the same watch, now shut, and looks up. Move the single wolf-head shadow from the left wall to the wall directly above the right character. The left wall is clear. Keep the shadow flat against the wall. No physical wolf, extra people or text."
+      }
+    },
+    {
+      "id": "clip-1",
+      "type": "video",
+      "position": { "x": 1080, "y": 80 },
+      "data": {
+        "label": "01 狼影 · The shadow",
+        "nodeType": "video",
+        "status": "idle",
+        "model": "minimax/h3-developer/image-to-video",
+        "mode": "image-to-video",
+        "aspectRatio": "9:16",
+        "resolution": "720p",
+        "durationSec": 5,
+        "prompt": "Locked two-shot. Both people stand still as the wolf shadow behind the left character slowly raises its muzzle on its own. The right character lifts the brass watch by its chain. Keep the wolf entirely on the wall. No dialogue or cuts."
+      }
+    },
+    {
+      "id": "clip-2",
+      "type": "video",
+      "position": { "x": 1080, "y": 760 },
+      "data": {
+        "label": "02 收影 · The toll",
+        "nodeType": "video",
+        "status": "idle",
+        "model": "minimax/h3-developer/image-to-video",
+        "mode": "image-to-video",
+        "aspectRatio": "9:16",
+        "resolution": "720p",
+        "durationSec": 5,
+        "prompt": "Hold both profiles at the edges of frame. A thin black shadow slides in from the left across the glowing watch dial. The lid snaps shut and the amber glow goes out. Hold on the closed watch for a beat. No dialogue or cuts."
+      }
+    },
+    {
+      "id": "clip-3",
+      "type": "video",
+      "position": { "x": 1080, "y": 1440 },
+      "data": {
+        "label": "03 回望 · The reveal",
+        "nodeType": "video",
+        "status": "idle",
+        "model": "minimax/h3-developer/image-to-video",
+        "mode": "image-to-video",
+        "aspectRatio": "9:16",
+        "resolution": "720p",
+        "durationSec": 5,
+        "prompt": "The left character walks out past the camera. Shift focus to the person on the right. The wolf shadow above them raises its muzzle exactly as before. Hold the last second on their startled face beneath the shadow. No physical animal, dialogue or cuts."
+      }
+    },
+    {
+      "id": "cut",
+      "type": "editor",
+      "position": { "x": 1600, "y": 760 },
+      "data": {
+        "label": "影子车票 · Shadow Fare",
+        "nodeType": "editor",
+        "status": "idle",
+        "aspectRatio": "9:16",
+        "resolution": "720p",
+        "fps": 24
+      }
+    }
+  ],
+  "edges": [
+    { "id": "ref-2", "source": "frame-1", "sourceHandle": "out_image", "target": "frame-2", "targetHandle": "ref_image" },
+    { "id": "ref-3", "source": "frame-1", "sourceHandle": "out_image", "target": "frame-3", "targetHandle": "ref_image" },
+    { "id": "start-1", "source": "frame-1", "sourceHandle": "out_image", "target": "clip-1", "targetHandle": "first_frame" },
+    { "id": "start-2", "source": "frame-2", "sourceHandle": "out_image", "target": "clip-2", "targetHandle": "first_frame" },
+    { "id": "start-3", "source": "frame-3", "sourceHandle": "out_image", "target": "clip-3", "targetHandle": "first_frame" },
+    { "id": "cut-1", "source": "clip-1", "sourceHandle": "out_video", "target": "cut", "targetHandle": "video" },
+    { "id": "cut-2", "source": "clip-2", "sourceHandle": "out_video", "target": "cut", "targetHandle": "video" },
+    { "id": "cut-3", "source": "clip-3", "sourceHandle": "out_video", "target": "cut", "targetHandle": "video" }
+  ]
+}

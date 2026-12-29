@@ -1,5 +1,5 @@
 import type { TemplateInput } from '@shared/canvas-groups';
-import { normalizeProjectList, type ProjectListResponse } from '@shared/project-list';
+import { normalizeProjectList } from '@shared/project-list';
 import type { CreateSessionInput, UpdateAgentSessionPatch } from '@shared/agent-session-utils';
 import type { Locale } from '../i18n/locale';
 import type { StitchOptions } from './stitch-options';
@@ -350,8 +350,8 @@ export const api = {
     return request<HealthResponse>('/health');
   },
 
-  async listProjects() {
-    return normalizeProjectList(await request<ProjectListResponse>('/projects'));
+  async listProjects(includeDraftScope = false) {
+    return normalizeProjectList(await request('/projects', includeDraftScope ? { headers: draftScopeHeaders, cache: 'no-store' } : undefined));
   },
 
   async createProject(input: {

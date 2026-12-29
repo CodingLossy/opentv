@@ -1944,13 +1944,13 @@ function createAppStore(
     const request = ++projectsRequest;
     set({ projectsLoaded: false });
     try {
-      const { projects, issues } = await api.listProjects();
+      const { projects, issues, draftScope } = await api.listProjects(needsDraftScope(get()));
       if (request !== projectsRequest) return;
       const fetchedIds = new Set(projects.map(project => project.id));
       // Keep new local projects across failed reads, but retire previously listed entries.
       const localOnly = get().projects.filter(p => !listedIds.has(p.id) && !fetchedIds.has(p.id));
       listedIds = fetchedIds;
-      set({ projects: [...localOnly, ...projects], projectsLoaded: true, projectListNotice: issues.length ? issues : null });
+      set({ projects: [...localOnly, ...projects], projectsLoaded: true, projectListNotice: issues.length ? issues : null, ...(draftScope && { startupDraftScope: draftScope }) });
     } catch {
       if (request === projectsRequest) set({ projectsLoaded: true, projectListNotice: 'failed' });
     }
