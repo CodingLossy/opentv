@@ -23,6 +23,8 @@ import path from 'node:path';
 import { requireProjectsLocation } from './location.ts';
 import { inLibrary, projectFiles } from './project-files.ts';
 import type { ProjectAccess } from './source-access.ts';
+import { isCanonicalProjectId, ProjectNotFoundError, sanitizeId } from './project-id.ts';
+export { isCanonicalProjectId, sanitizeId };
 export { writeJsonAtomic } from './project-files.ts';
 import { buildAssetUrl, isExternalAssetUrl, isSubtitlePath } from '../../shared/asset-urls.ts';
 import { canvasPortMode, withStoryIdea } from '../../shared/canvas-ports.ts';
@@ -232,19 +234,6 @@ export function defaultSubdirForAsset(
 export async function readJsonFile<T>(filePath: string): Promise<T> {
   const raw = await readFile(filePath, 'utf8');
   return JSON.parse(raw) as T;
-}
-
-export function sanitizeId(raw: string): string {
-  const cleaned = raw.trim().replace(/[^a-zA-Z0-9_-]/g, '-');
-  if (!cleaned || cleaned.includes('..')) {
-    throw new Error(`Invalid identifier: ${raw}`);
-  }
-  return cleaned;
-}
-
-// Check untrusted IDs before authorization. resolveProjectRoot normalizes aliases with sanitizeId.
-export function isCanonicalProjectId(id: unknown): id is string {
-  return typeof id === 'string' && !!id.trim() && sanitizeId(id) === id;
 }
 
 export function sanitizeFilename(raw: string): string {
@@ -490,7 +479,7 @@ export class ProjectStore {
 
   async resolveProjectRoot(projectId: string): Promise<string> {
     const allowed = this.readAccess.getStore();
-    if (allowed && !allowed(projectId)) throw new Error(`Project not found: ${projectId}`);
+    if (allowed && !allowed(projectId)) throw new ProjectNotFoundError(projectId);
     const id = sanitizeId(projectId);
     this.library.assertCurrent();
     const managedPath = path.join(this.projectsRoot, id);
@@ -502,7 +491,7 @@ export class ProjectStore {
     if (record && existsSync(path.join(record.rootDir, 'project.json'))) {
       return record.rootDir;
     }
-    throw new Error(`Project not found: ${projectId}`);
+    throw new ProjectNotFoundError(projectId);
   }
 
   private metadata = new FileCache<ProjectMetadata>(512);

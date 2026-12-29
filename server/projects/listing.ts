@@ -40,12 +40,15 @@ export async function readRegistry(
 
 export async function projectListResponse(
   c: Context, store: ProjectStore, clientProject: (project: ProjectMetadata) => unknown,
+  draftScope?: Promise<string | undefined>,
 ) {
   const warnings = new Set<string>();
   const issues: ProjectListIssue[] = [];
   try {
     const projects = await store.listProjects(message => warnings.add(message), issue => issues.push(issue));
-    return c.json({ projects: projects.map(clientProject), warnings: warnings.size ? [...warnings] : undefined, issues });
+    return c.json({
+      projects: projects.map(clientProject), warnings: warnings.size ? [...warnings] : undefined, issues, draftScope: await draftScope,
+    });
   } catch (error) {
     if (error instanceof LibraryError) throw error;
     return c.json({ error: 'Could not load projects' }, 500);

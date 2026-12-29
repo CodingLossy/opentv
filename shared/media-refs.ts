@@ -23,6 +23,10 @@ export interface MediaInputDiagnostic {
 
 export type MediaHealthMap = Readonly<Record<string, MediaInputDiagnostic>>;
 
+// Web clients supply a path-keyed report. Server-side preflight can also
+// resolve a diagnostic using the full reference, including its owner.
+export type MediaHealthSource = MediaHealthMap | ((ref: ConsumedMediaRef) => MediaInputDiagnostic | undefined);
+
 export interface ConsumedMediaRef {
   sourceProjectId?: string;
   kind: MediaInputKind;

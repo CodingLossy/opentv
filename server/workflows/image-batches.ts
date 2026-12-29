@@ -4,9 +4,10 @@ import { randomUUID } from 'node:crypto';
 import { statSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { batchHistory } from './batch-history.ts';
 import { digest, lockGuard, Reservations } from './media-guard.ts';
 import type { ImageExpand } from '../../shared/image-expand.ts';
-import type { AssetRef, CanvasDocument, CanvasNode } from '../../shared/types.ts';
+import type { AssetRef, CanvasDocument, CanvasNode, NodeTake } from '../../shared/types.ts';
 import type { ExecutionReceipt } from './execution-guard.ts';
 import type { ProviderGatewayLike } from './executor.ts';
 import type { NodeModelValidationContext } from './execution-provider.ts';
@@ -20,6 +21,7 @@ type Attempt = {
   uploaded?: string[];
   firstSubmittedAt?: number;
   taskId?: string;
+  chargeReported?: true;
 };
 type Item = Attempt & { index: number; previous: Attempt[]; outputs?: Pick<AssetRef, 'id' | 'relativePath'>[] };
 type Batch = Scope & {
@@ -88,11 +90,10 @@ function saved(batch: Batch) {
   return batch.items.every(item => item.status === 'saved');
 }
 
-// A paid failure stays submitted on disk. A different process (or eviction) must
-// check the original task again before it can offer a new, billable generation.
-const charged = new Map<string, string>();
+// Keep the submitted receipt for older readers. Without the marker an accepted
+// task is unresolved, so it can only be looked up under the original task ID.
 export function chargedImage(item: Attempt) {
-  return item.status === 'submitted' && !!item.taskId && charged.get(item.key) === item.taskId;
+  return (item.status === 'submitted' || item.status === 'failed') && !!item.taskId && item.chargeReported === true;
 }
 
 export function unresolved(item: Item) {
@@ -111,15 +112,21 @@ export function reconcile(file: string, node: CanvasNode, locked = false) {
       if (locked) save(file, last);
     }
   }
+  const history = saved(last) || last.items.some(chargedImage) ? 'current' : batchHistory(node,
+    last.items.filter(item => item.status === 'saved').map(item => 'take-' + item.key),
+    last.items.findLast(item => item.firstSubmittedAt)?.firstSubmittedAt, last.jobId);
+  const pending = last.items.find(unresolved);
+  if (history === 'replaced' && !pending) return;
+  const blocked = history !== 'current' && !(pending?.status === 'submitted' && pending.taskId);
+  const historyOnly = !blocked && history !== 'current' && !!node.data.takeHistory?.length;
   // Reconciliation can change the in-memory batch. Retire only the exact original row, if still current.
   const retire = (job: string) => withLedger(file, db => {
     if (last.items.some(unresolved)) throw unknownImageOrder();
     db.exec(schema + 'retired (digest TEXT PRIMARY KEY, job TEXT)');
     const insert = db.prepare(`INSERT OR IGNORE INTO retired SELECT ?, ? WHERE ? = (${rowsSql} LIMIT 1)`);
-    if (!insert.run(digest(raw), job, raw).changes) return;
-    for (const item of last.items) charged.delete(item.key);
+    insert.run(digest(raw), job, raw);
   });
-  return { batch: last, retire };
+  return { batch: last, retire, blocked, historyOnly };
 }
 
 function markSaved(batch: Batch, item: Item, assets: AssetRef[]) {
@@ -210,6 +217,7 @@ export class ImageBatch {
   private readonly batch: Batch;
   private receiptPending = false;
   readonly start: number;
+  readonly historyOnly: boolean;
   readonly prior: AssetRef[] = [];
   private current?: Item;
 
@@ -218,8 +226,11 @@ export class ImageBatch {
     if (!Number.isInteger(total) || total < 1 || total > 4) throw new Error('Invalid image count.');
     this.file = file;
     this.node = node;
-    const last = reconcile(file, node, true)?.batch;
+    const previous = reconcile(file, node, true);
+    const last = previous?.batch;
     const pending = last?.items.find(unresolved);
+    if ((previous?.blocked && !restart) || (restart && pending)) throw unknownImageOrder();
+    this.historyOnly = !!previous?.historyOnly;
     const lookup = pending?.status === 'submitted';
     if ((lookup ? last?.id : undefined) !== expected?.id) throw new Error('Image order changed. Check the latest result.');
     if (!lookup && !inputFingerprint) throw new Error('Cannot verify the image inputs.');
@@ -232,7 +243,6 @@ export class ImageBatch {
         throw new Error('Check the previous image order. It may have been charged. Run again with these changed inputs to place a new order.');
       }
     }
-    if (restart && pending) throw unknownImageOrder();
     const next = !restart && (lookup || same) ? last?.items.find(i => i.status !== 'saved') : undefined;
     if (operation && !lookup && readImageBatches(file).some(b =>
       (!next || b.id !== last?.id) && (b.operation === operation || b.operations?.includes(operation)))) {
@@ -265,6 +275,12 @@ export class ImageBatch {
     this.start = 0;
     this.batch = { id, jobId, operation, operations: operation ? [operation] : [], total, inputFingerprint, accountHash: '', model: '',
       items: Array.from({ length: total }, (_, i) => fresh(id, i)) };
+  }
+
+  recoveredTake(existing: CanvasNode, take: NodeTake) {
+    const { takeHistory = [], activeTakeIndex, errorCode, batchWarning } = existing.data;
+    return { errorCode, batchWarning, takeHistory: [...takeHistory, take],
+      activeTakeIndex: activeTakeIndex ?? takeHistory.length - 1 };
   }
 
   /** Recovery reads the submitted geometry here, because the draft may have changed since. */
@@ -357,8 +373,7 @@ export class ImageBatch {
       },
       failed: (cost?: number) => {
         if (cost && item.taskId) {
-          if (charged.size >= 1024) charged.delete(charged.keys().next().value!);
-          charged.set(item.key, item.taskId);
+          persist({ chargeReported: true });
           return;
         }
         if (cost || (replay && !item.taskId)) throw unknownImageOrder();

@@ -1,12 +1,23 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { ffmpegMedia, type StitchOptions } from '../server/media/ffmpeg.ts';
 import { WorkflowExecutor } from '../server/workflows/executor.ts';
+import { computeEstimatedCostUsd } from '../shared/model-presets.ts';
 import { createServer } from './fixtures/server.ts';
 import { VALID_MP4_BUFFER, VALID_PNG_BUFFER, VALID_WAV_BUFFER } from './fixtures/media.ts';
+
+test('Shadow Fare displays the estimated cost of its generation nodes', async () => {
+  const file = new URL('../templates/workflows/tpl-shadow-fare-9x16/template.json', import.meta.url);
+  const template = JSON.parse(await readFile(file, 'utf8'));
+  let cost = 0;
+  for (const { data } of template.nodes) {
+    if (data.model) cost += computeEstimatedCostUsd(data.model, data);
+  }
+  assert.equal(template.estCost, `~$${cost.toFixed(2)}`);
+});
 
 for (const template of ['tpl-page-light', 'tpl-borrowed-moon']) {
   const ad = template === 'tpl-page-light';

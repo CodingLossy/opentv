@@ -19,7 +19,7 @@ import { atlasUpscalerForNode, findCuratedModel, resolveModelAlias, validUpscale
 import {
   collectCanvasMediaRefs, getOrderedIncomingEntries, isWorkflowSource,
   isLocalRelativeMediaPath, mediaBaseName, mediaHealthKey,
-  type ConsumedMediaRef, type MediaHealthMap, type MediaInputDiagnostic, type MediaInputInvalidReason, type MediaInputKind,
+  type ConsumedMediaRef, type MediaHealthMap, type MediaHealthSource, type MediaInputDiagnostic, type MediaInputInvalidReason, type MediaInputKind,
 } from './media-refs.ts';
 import type { AssetRef, AssetRole, CanvasDocument, CanvasNode, CanvasNodeData, ModelDescriptor, NodeType, StoryEntity } from './types.ts';
 
@@ -1224,7 +1224,7 @@ interface NodeValidationOptions {
   entities?: readonly StoryEntity[];
   models?: readonly ModelDescriptor[];
   completeCatalog?: boolean;
-  mediaHealth?: MediaHealthMap;
+  mediaHealth?: MediaHealthSource;
 }
 
 export function validateCanvasNodeMediaHealth(
@@ -1245,7 +1245,7 @@ export function validateCanvasNodeMediaHealth(
 
   const invalid: MediaInputDiagnostic[] = [];
   for (const ref of consumed) {
-    const diag = health[mediaHealthKey(ref.kind, ref.relativePath)];
+    const diag = typeof health === 'function' ? health(ref) : health[mediaHealthKey(ref.kind, ref.relativePath)];
     if (diag) {
       invalid.push({
         ...diag,
@@ -1444,7 +1444,7 @@ export function* workflowInputIssues(
   locale: NodeValidationLocale = 'zh-CN',
   entities?: readonly StoryEntity[],
   models?: readonly ModelDescriptor[],
-  mediaHealth?: MediaHealthMap,
+  mediaHealth?: MediaHealthSource,
   recovering?: ReadonlyMap<string, string>,
 ) {
   if (!canvas) return;

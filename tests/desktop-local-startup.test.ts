@@ -257,6 +257,100 @@ test('a home project created during account startup can edit and back up immedia
   account.resolve();
 });
 
+test('home restores only the local account draft and creates a canvas before PAC', async t => {
+  const fixture = await localStartup(t);
+  if (!fixture) return;
+  const { server, browser, dir, amr, accounts } = fixture;
+  await writeFile(join(dir, 'config.json'), JSON.stringify({ openDesignWorkspaceByUser: { author: 'team' } }));
+  await mkdir(amr, { recursive: true });
+  const saveProfile = (profiles: object) => writeFile(join(amr, 'config.json'), JSON.stringify({ profiles }));
+  const { url } = await server.listen(0, '127.0.0.1');
+  const page = await browser.newPage();
+  page.setDefaultTimeout(12_000);
+  await page.setRequestInterception(true);
+  page.on('request', req => new URL(req.url()).origin !== url ? req.abort() : req.continue());
+  async function openHome(expected: string) {
+    await page.goto(url, { waitUntil: 'domcontentloaded' });
+    const input = await page.waitForSelector('[data-testid="home-composer-input"][data-draft-ready="true"]');
+    assert.equal(await input!.evaluate(el => (el as HTMLTextAreaElement).value), expected);
+    return input!;
+  }
+  await (await openHome('')).type('signed-out draft');
+  await openHome('signed-out draft');
+  await saveProfile({ prod: { controlKey: 'fixture', user: { id: 'author' } } });
+  await (await openHome('')).type('signed-in draft');
+  await openHome('signed-in draft');
+  await saveProfile({});
+  await openHome('signed-out draft');
+  await page.locator('[data-testid="new-canvas-card"]').click();
+  await page.waitForSelector('.otv-workspace:not([inert]) .react-flow');
+  assert.equal(accounts(), 0);
+});
+
+for (const optOut of [false, true]) {
+  test(`projects created before PAC ${optOut ? 'send nothing after a telemetry opt-out' : 'hold telemetry until the proxy is known'}`, async t => {
+    const dir = await mkdtemp(join(tmpdir(), 'studio-telemetry-'));
+    const configPath = join(dir, 'config.json');
+    const gate = Promise.withResolvers<void>();
+    const sent: string[] = [];
+    const server = await createServer({
+      projectsDir: join(dir, 'projects'), configPath, templatesPath: join(dir, 'templates.json'),
+      initialProxy: gate.promise, enableWatcher: false, writeRuntimeState: false, prismCatalog: { env: 'off' },
+      tracking: {
+        spmA: 99, endpoint: 'http://127.0.0.1:9', environment: 'test', batchSize: 1, forceAllowInTests: true,
+        fetch: async (_url, init) => { sent.push(String(init?.body)); return Response.json({ ok: true }); },
+      },
+    });
+    t.after(async () => { gate.resolve(); await server.close(); });
+    const post = (route: string, body: object) => server.app.request('/api' + route, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+    assert.equal((await post('/projects', { name: 'Before PAC' })).status, 201);
+    assert.equal((await post('/projects/link', { rootDir: join(dir, 'linked') })).status, 201);
+    let answered = false;
+    const account = Promise.resolve(server.app.request('/api/account/status')).then(() => { answered = true; });
+    await new Promise(resolve => setTimeout(resolve, 200));
+    assert.equal(answered, false);
+    assert.equal(sent.length, 0);
+    if (optOut) await writeFile(configPath, JSON.stringify({ settings: { telemetryEnabled: false } }));
+    gate.resolve();
+    await account;
+    if (optOut) {
+      await server.tracker.flush(500);
+      assert.equal(sent.length, 0);
+    } else await t.waitFor(() => assert.ok(sent.some(body => body.includes('work_created'))), { timeout: 5000 });
+  });
+}
+
+test('a restored Home draft submitted before PAC opens one project for the resolved account', async t => {
+  const fixture = await localStartup(t);
+  if (!fixture) return;
+  const { server, browser, dir, amr, gate } = fixture;
+  await writeFile(join(dir, 'config.json'), JSON.stringify({ openDesignWorkspaceByUser: { author: 'team' } }));
+  await mkdir(amr, { recursive: true });
+  const profile = { controlKey: 'fixture', user: { id: 'author' } };
+  await writeFile(join(amr, 'config.json'), JSON.stringify({ profiles: { prod: profile } }));
+  server.providers.getAccountStatus = async () => ({
+    signedIn: true, mode: 'opendesign', userId: 'author', workspaceId: 'team',
+    connectorInstalled: false, checkedAt: new Date().toISOString(),
+  });
+  const { url } = await server.listen(0, '127.0.0.1');
+  const page = await browser.newPage();
+  page.setDefaultTimeout(12_000);
+  await page.setRequestInterception(true);
+  page.on('request', req => new URL(req.url()).origin !== url ? req.abort() : req.continue());
+  await page.goto(url, { waitUntil: 'domcontentloaded' });
+  const input = await page.waitForSelector('[data-testid="home-composer-input"][data-draft-ready="true"]');
+  await input!.type('Early prompt');
+  const before = (await server.store.listProjects()).length;
+  await page.locator('[data-testid="home-composer-launch"]').click();
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.equal((await server.store.listProjects()).length, before);
+  gate.resolve();
+  await page.waitForSelector('.otv-workspace .react-flow');
+  assert.equal((await server.store.listProjects()).length, before + 1);
+});
+
 test('quick account resolution never flashes a read-only message for an implicit workspace', async t => {
   const fixture = await editableProject(t, true);
   if (!fixture) return;

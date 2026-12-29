@@ -72,6 +72,7 @@ mac:
     CFBundleLocalizations: *uiLanguages
   icon: build/icon.icns
   category: public.app-category.video
+  minimumSystemVersion: "13.0"
   hardenedRuntime: true
   entitlements: build/entitlements.mac.plist
   entitlementsInherit: build/entitlements.mac.plist

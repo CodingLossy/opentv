@@ -64,7 +64,9 @@ during dependency installation, with a retry on the first platform link.
 
 The local server starts with shell and fixed system proxy settings while
 Electron resolves the active API host's HTTP and HTTPS routes, including
-PAC. IPC readiness, the local UI, settings and project list do not wait.
+PAC. IPC readiness, the local UI, settings, project list, home draft and
+project creation or linking do not wait. `proxy_wait` in the startup timing log records
+how long the answer took.
 When Chromium has not answered yet, remote API work and signed configuration
 refresh wait for a routing decision. The two-second lookup deadline starts
 after Electron is ready. An incomplete first lookup retries immediately
@@ -266,10 +268,9 @@ On x86-64, install `patch` for the [FFmpeg vertical scaling fix](https://github.
 The build script verifies the patched file and ships the patch with the sources.
 Set MEDIA_JOBS for compiler parallelism (default 4). Build macOS with
 Xcode command-line tools and pkg-config. Both Mac builds set
-`MACOSX_DEPLOYMENT_TARGET=12.0` for all media dependencies, ffmpeg and
-ffprobe. [Electron's platform changes](https://www.electronjs.org/docs/latest/breaking-changes/)
-put the minimum at macOS 12 starting with Electron 38 and raise it to
-macOS 13 in Electron 44. This project pins Electron 43. Verify both binaries
+`MACOSX_DEPLOYMENT_TARGET=13.0` for all media dependencies, ffmpeg and
+ffprobe. [Electron 44 dropped macOS 12](https://www.electronjs.org/docs/latest/breaking-changes/#removed-macos-12-support),
+so the app requires macOS 13 (Ventura) or later. Verify both binaries
 with `xcrun vtool -show-build` on each Mac architecture before distribution.
 
 On Windows use MSYS2 UCRT64,
@@ -374,7 +375,7 @@ These are initial safety ceilings for heterogeneous runners. Review job
 logs and explain any intentional increase alongside the corresponding change.
 
 Before attestation and upload, `node desktop/scripts/check-package.mjs`
-checks every DMG (236 MB), updater ZIP (230 MB), NSIS installer (204 MB),
+checks every DMG (236 MB), updater ZIP (230 MB), NSIS installer (212 MB),
 AppImage (243 MB) and the packaged ASAR (1.85 MB). These decimal limits
 include one bundled resolver (see Video links above), about 5% over the previous 0.1.3-test.3 downloads and
 about 11% for the ASAR. The AppImage and ASAR references were built on
@@ -383,6 +384,11 @@ with `scripts/package-resources.json` from the same build. Review changes
 to shared resources separately from expected platform differences in media,
 Vela and H3. To refresh after review, serialize the result of
 `inventory('release/linux-unpacked/resources')` from the same script.
+
+Electron 45.8.2 raised the unsigned NSIS installer to 205,507,579 bytes, from
+197,211,064 for the signed 0.1.14 installer. Electron's own Windows archive grew
+by 6,924,265 bytes, mainly `resources.pak` and the main executable, so the NSIS
+limit is 212 MB. That keeps about 3% of headroom, as before.
 
 Only an external development API uses HTTP readiness checks. The bundled
 sidecar announces its bound origin over IPC. A single supervisor starts
@@ -487,7 +493,14 @@ even if previously skipped.
 Run `npm --prefix desktop run test:updates` for offline simulations.
 The candidate builds never publish. For future release testing, retain the
 matching installers, block maps, signed Mac ZIPs and latest*.yml metadata.
-Combine both Mac ZIP entries in one latest-mac.yml before distribution.
+The release script combines both Mac ZIP entries in one latest-mac.yml and
+sets `minimumSystemVersion: 22.0.0`, the Darwin version of macOS 13. Installed
+apps on macOS 12 (Darwin 21) then skip the update and keep their version.
+A mandatory minimum bypasses that skip, and its dialog always links to the
+latest installer. Before releasing a version that needs macOS 13, clear any
+inherited `min_version` and the remote `minAppVersion`. While that version is
+the latest, set neither: any macOS 12 app below the minimum would be told to
+install a DMG it cannot open.
 Validate an upgrade from an older installed version on each OS with a
 controlled feed before enabling public distribution.
 
@@ -593,7 +606,7 @@ Without notarization, Gatekeeper may reject the download. The workflow
 logs the `spctl` assessment without failing the build. With notarization,
 the app must pass `xcrun stapler validate` and Gatekeeper must report
 `Notarized Developer ID`. Signed builds also verify the packaged binaries'
-architecture and check that FFmpeg and ffprobe target macOS 12.0.
+architecture and check that FFmpeg and ffprobe target macOS 13.0.
 Check Gatekeeper on a fresh Mac
 and test the actual downloaded DMG and extracted ZIP on both chips.
 

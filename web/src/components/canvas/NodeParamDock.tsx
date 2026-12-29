@@ -1445,16 +1445,21 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
     );
   };
 
-  const handleUploadToNode = async (files: FileList | null) => {
-    if (!files || files.length === 0 || !activeProjectId) return;
+  const handleUploadToNode = async (input: HTMLInputElement) => {
+    const files = Array.from(input.files ?? []);
+    input.value = '';
+    if (files.length === 0 || !activeProjectId) return;
     try {
       const uploaded = [];
-      for (const f of Array.from(files)) {
+      for (const f of files) {
         const asset = await uploadAsset(activeProjectId, f, { role: 'reference' });
         uploaded.push(videoReferenceAsset(asset, activeVideoMode));
       }
-      const prevInputs = node.data.inputAssets ?? [];
-      updateNode(node.id, { inputAssets: [...prevInputs, ...uploaded] });
+      const state = useAppStore.getState();
+      if (state.activeProjectId !== activeProjectId || state.activeCanvasId !== activeCanvasId) return;
+      const latestNode = state.getActiveCanvas()?.nodes.find((n) => n.id === node.id);
+      if (!latestNode) return;
+      updateNode(node.id, { inputAssets: [...(latestNode.data.inputAssets ?? []), ...uploaded] });
       pushToast(isZh ? `已添加 ${uploaded.length} 个参考素材` : `Attached ${uploaded.length} asset(s)`, 'success');
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Upload failed', 'error');
@@ -2458,13 +2463,8 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
     >
       {embedded && <LazyStyle id="dock-semantics" css={dockSemanticsCss} />}
       <div className={cn('otv-param-dock otv-param-dock-slim', isVisualNode && 'otv-visual-dock', sync && 'otv-sync-dock')} data-catalog-state={nodeModelCheck.catalogState}>
-        <input
-          ref={uploadRef}
-          type="file"
-          multiple
-          accept="image/*,video/*,audio/*"
-          style={{ display: 'none' }}
-          onChange={(e) => void handleUploadToNode(e.target.files)}
+        <input ref={uploadRef} type="file" multiple accept="image/*,video/*,audio/*"
+          style={{ display: 'none' }} onChange={(e) => void handleUploadToNode(e.currentTarget)}
         />
 
         {isVisualNode && !sync && (

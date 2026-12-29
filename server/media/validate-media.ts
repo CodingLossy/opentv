@@ -1,4 +1,5 @@
 import { mediaInputError } from './asset-access.ts';
+import { resolveInputAsset, unresolvedInputReason, type ProjectAccess } from '../projects/source-access.ts';
 import { canvasHealthInputs } from '../projects/asset-paths.ts';
 import { FileCache } from '../file-cache.ts';
 import { spawnManaged as spawn, stopChild } from '../child-processes.ts';
@@ -8,15 +9,9 @@ import { hasLocalMpegHeader, hasValidMpegTsHeader, truncatedProgramPacket } from
 import { completeOggPage, truncatedOggStreams } from './ogg-pages.ts';
 import path from 'node:path';
 import {
-  collectCanvasMediaRefs,
-  formatMediaInputDiagnostics,
-  NodeValidationError,
-  type ConsumedMediaRef,
-  type MediaHealthMap,
-  type MediaInputDiagnostic,
-  type MediaInputInvalidReason,
-  type MediaInputKind,
-  type NodeValidationLocale,
+  collectCanvasMediaRefs, formatMediaInputDiagnostics, NodeValidationError,
+  type ConsumedMediaRef, type MediaHealthMap, type MediaInputDiagnostic,
+  type MediaInputInvalidReason, type MediaInputKind, type NodeValidationLocale,
 } from '../../shared/node-validation.ts';
 import type { CanvasDocument, ProjectMetadata } from '../../shared/types.ts';
 import type { ProjectStore } from '../projects/store.ts';
@@ -1000,6 +995,7 @@ export async function inspectCanvasMediaHealth(
   options: {
     signal?: AbortSignal;
     assets?: readonly ConsumedMediaRef[];
+    canAccessProject?: ProjectAccess;
     cachedTemplateVideos?: Set<string>;
   } = {},
 ): Promise<MediaHealthMap> {
@@ -1010,12 +1006,16 @@ export async function inspectCanvasMediaHealth(
   await runWithConcurrency(inputs, VALIDATION_CONCURRENCY, async ({ key, ref, template }) => {
     const cachePath = template?.cachePath;
     const { kind, relativePath } = ref;
+    const owner = (options.canAccessProject && ref.sourceProjectId) || project.id;
     const name = ref.label || path.basename(relativePath);
     let absPath: string;
     try {
-      absPath = await store.resolveAssetAbsolutePath(project.id, cachePath ?? ref.relativePath);
-    } catch {
-      if (key) health[key] = { kind, relativePath, name, reason: 'unreadable' };
+      absPath = options.canAccessProject
+        ? await resolveInputAsset(store, owner, cachePath ?? relativePath, options.canAccessProject)
+        : await store.resolveAssetAbsolutePath(project.id, cachePath ?? relativePath);
+    } catch (error) {
+      const reason = unresolvedInputReason(error, owner !== project.id ? owner : undefined);
+      if (key) health[key] = { kind, relativePath, name, reason };
       return;
     }
     const { ok, reason = 'corrupt', ...details } = await validateMediaFile(absPath, kind, {

@@ -1297,10 +1297,29 @@ describe('OPEND-7219 explicit BYOK provider availability & routing', () => {
         const el = document.querySelector<HTMLElement>(`[data-id="${nid}"]`);
         el?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
       }, nodeId);
-      await page.waitForSelector('[data-testid="dock-run-btn"]', { visible: true });
-      await page.waitForFunction(
-        () => document.querySelector('.otv-param-dock')?.getAttribute('data-catalog-state') === 'ready',
+      await page.waitForSelector(
+        `[data-node-id="${nodeId}"] .otv-param-dock[data-catalog-state="ready"] [data-testid="dock-run-btn"]`,
+        { visible: true },
       );
+    };
+
+    const runAtlas = async (expected: string, reached: () => boolean) => {
+      // Canvas auto-fit can move the dock between Puppeteer's hit test and mouse dispatch.
+      const clicked = await page.evaluate(() => {
+        const button = document.querySelector<HTMLButtonElement>(
+          '[data-node-id="node-tv36-atlas"] [data-testid="dock-run-btn"]:enabled',
+        );
+        if (!button?.checkVisibility()) return false;
+        button.click();
+        return true;
+      });
+      assert.ok(clicked, `Go AtlasCloud: expected a visible, enabled Run button before ${expected}`);
+      try {
+        await page.waitForFunction(reached);
+      } catch (error) {
+        if (!(error instanceof Error && error.name === 'TimeoutError')) throw error;
+        assert.fail(`Go AtlasCloud: timed out waiting for ${expected} (AtlasCloud requests: ${atlasImageHits}, OpenDesign requests: ${odMediaGenerateHits})`);
+      }
     };
 
     // 1. Go workspace, AtlasCloud enabled & keyless: MUST explicitly mention AtlasCloud API Key + keep Configure Key button.
@@ -1346,8 +1365,7 @@ describe('OPEND-7219 explicit BYOK provider availability & routing', () => {
     await openCanvasAndSelect('node-tv36-atlas');
     assert.equal(await page.$('[data-testid="dock-model-unavailable-banner"]'), null);
     assert.equal(await page.$eval('[data-testid="dock-run-btn"]', (el) => (el as HTMLButtonElement).disabled), false);
-    await page.locator('[data-testid="dock-run-btn"]').click();
-    await page.waitForFunction(() => {
+    await runAtlas('invalid key rejection (401)', () => {
       const nodeEl = document.querySelector('[data-id="node-tv36-atlas"]');
       const alertText = nodeEl?.querySelector('[role="alert"]')?.textContent ?? '';
       return Boolean(
@@ -1373,8 +1391,9 @@ describe('OPEND-7219 explicit BYOK provider availability & routing', () => {
       apiKey: validAtlasKey,
     });
     await openCanvasAndSelect('node-tv36-atlas');
-    await page.locator('[data-testid="dock-run-btn"]').click();
-    await page.waitForFunction(() => Boolean(document.querySelector('[data-id="node-tv36-atlas"] img')));
+    await runAtlas('generated image with valid key (200)', () =>
+      Boolean(document.querySelector('[data-id="node-tv36-atlas"] img')),
+    );
     assert.equal(atlasImageHits, 2);
     assert.equal(odMediaGenerateHits, 0);
     const after200Node = (await studio.store.getCanvas(project.id, canvas.id)).nodes.find((n) => n.id === 'node-tv36-atlas')!;

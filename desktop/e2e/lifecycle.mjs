@@ -114,3 +114,98 @@ export function checkMacUser(home, run = spawnSync) {
   if (result.error) throw result.error;
   assert.equal(result.status, 1, 'Expected no running OpenTV process');
 }
+
+const windowsProcessQuery = pid => [
+  "$ErrorActionPreference = 'Stop'",
+  `try { $p = [System.Diagnostics.Process]::GetProcessById(${pid}) } catch [System.ArgumentException] { exit 0 }`,
+  '$accessDenied = $false',
+  'try { $start = $p.get_StartTime().ToFileTimeUtc().ToString() } catch [System.InvalidOperationException] { exit 0 } catch [System.ComponentModel.Win32Exception] { $e = if ($_.Exception -is [System.ComponentModel.Win32Exception]) { $_.Exception } else { $_.Exception.InnerException }; if ($e.NativeErrorCode -eq 5) { $start = $null; $accessDenied = $true } else { throw } }',
+  'try { if ($p.HasExited) { exit 0 } } catch {}',
+  'try { $name = $p.ProcessName } catch [System.InvalidOperationException] { exit 0 } catch { $name = $null }',
+  'try { $path = $p.MainModule.FileName } catch { $path = $null }',
+  '[pscustomobject]@{ pid = $p.Id; startTime = $start; accessDenied = $accessDenied; name = $name; path = $path } | ConvertTo-Json -Compress',
+].join('; ');
+
+export function readProcessIdentity(pid, { platform = process.platform, run = spawnSync } = {}) {
+  assert.ok(Number.isSafeInteger(pid) && pid > 0, 'Expected a positive process ID');
+  if (platform === 'win32') {
+    const result = run('pwsh', ['-NoProfile', '-NonInteractive', '-Command', windowsProcessQuery(pid)], {
+      encoding: 'utf8',
+      timeout: 10_000,
+      windowsHide: true,
+    });
+    if (result.error) throw result.error;
+    if (result.status !== 0) {
+      throw new Error('Process lookup failed: ' + (result.stderr?.trim() || 'exit ' + result.status));
+    }
+    const raw = result.stdout?.trim() ?? '';
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    assert.ok(parsed && typeof parsed === 'object' && parsed.pid === pid, 'Unexpected process lookup payload for PID ' + pid);
+    const accessDenied = parsed.accessDenied === true;
+    assert.ok(
+      (typeof parsed.startTime === 'string' && /^\d+$/.test(parsed.startTime))
+      || (parsed.startTime === null && accessDenied),
+      'Unexpected process start time for PID ' + pid,
+    );
+    return {
+      pid,
+      startTime: parsed.startTime,
+      ...(accessDenied ? { accessDenied: true } : {}),
+      name: typeof parsed.name === 'string' && parsed.name ? parsed.name : null,
+      path: typeof parsed.path === 'string' && parsed.path ? parsed.path : null,
+    };
+  }
+  const result = run('env', ['LC_ALL=C', 'ps', '-o', 'lstart=,comm=', '-p', String(pid)], {
+    encoding: 'utf8',
+    timeout: 10_000,
+  });
+  if (result.error) throw result.error;
+  const raw = result.stdout?.trim() ?? '';
+  if (result.status === 1 && !raw && !result.stderr?.trim()) return null;
+  if (result.status !== 0) {
+    throw new Error('Process lookup failed: ' + (result.stderr?.trim() || 'exit ' + result.status));
+  }
+  if (!raw) return null;
+  const match = /^([A-Z][a-z]{2}\s+[A-Z][a-z]{2}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}\s+\d{4})(?:\s+(.+))?$/.exec(raw);
+  assert.ok(match, 'Unexpected process lookup output for PID ' + pid);
+  return {
+    pid,
+    startTime: match[1].replace(/\s+/g, ' '),
+    name: match[2]?.trim() || null,
+    path: null,
+  };
+}
+
+export function captureProcessIdentity(pid, options) {
+  const identity = readProcessIdentity(pid, options);
+  assert.ok(identity && identity.startTime, 'Expected live process identity for PID ' + pid);
+  return identity;
+}
+
+// Verify the specific OS process instance has exited so PID reuse on Windows
+// cannot trigger a false timeout while a genuinely stuck process still fails.
+export function assertProcessExited(identity, options = {}) {
+  assert.ok(identity && Number.isSafeInteger(identity.pid) && identity.pid > 0 && identity.startTime,
+    'Expected a captured process identity');
+  const probe = options.probe ?? (id => process.kill(id, 0));
+  try {
+    probe(identity.pid);
+  } catch (error) {
+    if (error?.code === 'ESRCH') return null;
+    if (error?.code !== 'EPERM') throw error;
+  }
+  const current = readProcessIdentity(identity.pid, options);
+  if (!current) return null;
+  if (current.startTime !== null) {
+    if (current.startTime !== identity.startTime) return current;
+  } else if (current.accessDenied) {
+    return current;
+  } else {
+    assert.fail(`Could not read creation time for PID ${identity.pid}`);
+  }
+  assert.fail(
+    `Previous process PID ${identity.pid} is still alive`
+    + ` (name=${current.name ?? identity.name ?? 'unknown'}, startTime=${current.startTime})`,
+  );
+}

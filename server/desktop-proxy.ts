@@ -92,7 +92,7 @@ export function installDesktopNetwork(parent: NodeJS.Process) {
 }
 
 export function deferDesktopNetwork(app: Hono, initialProxy?: Promise<void>, shutdown?: () => AbortSignal) {
-  // Keep static files, local Studio reads and readiness independent of PAC.
+  // Keep static files, local Studio reads, project creation and readiness independent of PAC.
   // Queue every other API (including CLI-backed routes) before it can cache
   // a network failure or spawn a child with the wrong proxy environment.
   if (initialProxy) {
@@ -104,7 +104,8 @@ export function deferDesktopNetwork(app: Hono, initialProxy?: Promise<void>, shu
         const read = (c.req.method === 'GET' || c.req.method === 'HEAD') &&
           c.req.query('waitForProxy') !== '1' && (localStartupRead(route) ||
             (route === '/runtime-config' && c.req.query('wake') !== '1'));
-        if (!read) {
+        const create = c.req.method === 'POST' && (route === '/projects' || route === '/projects/link');
+        if (!read && !create) {
           const { signal } = c.req.raw;
           const closing = shutdown?.();
           await waitForProxyOrAbort(initialProxy, closing ? AbortSignal.any([signal, closing]) : signal);

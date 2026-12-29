@@ -139,6 +139,8 @@ export async function assemble(source: string, output: string, { tag, prerelease
     files: [x64.primary, arm64.primary],
     path: x64.primary.url,
     sha512: x64.primary.sha512,
+    // electron-updater compares this with os.release() before downloading. Darwin 22 is macOS 13.
+    minimumSystemVersion: '22.0.0',
     releaseDate: x64.releaseDate,
   };
   mkdirSync(output);

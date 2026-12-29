@@ -587,3 +587,209 @@ test('desktop smoke launches suppress both reporters across subprocess and nativ
     collector.reset();
   }
 });
+
+test('upgrade checks track process identity across Windows PID reuse while still failing on a stuck process', async t => {
+  const { assertProcessExited, captureProcessIdentity, readProcessIdentity, until } = await import('./lifecycle.mjs');
+  const esrch = Object.assign(new Error('ESRCH'), { code: 'ESRCH' });
+  const eperm = Object.assign(new Error('EPERM'), { code: 'EPERM' });
+  const einval = Object.assign(new Error('EINVAL'), { code: 'EINVAL' });
+  const winRun = (stdout, status = 0, stderr = '') => (file, args) => {
+    assert.equal(file, 'pwsh');
+    assert.match(args.at(-1), /GetProcessById\(4321\)/);
+    assert.match(args.at(-1), /get_StartTime\(\).*Win32Exception.*NativeErrorCode -eq 5/);
+    return { status, stdout, stderr };
+  };
+
+  const original = captureProcessIdentity(4321, {
+    platform: 'win32',
+    run: winRun('{"pid":4321,"startTime":"134429805702907085","name":"OpenTV","path":"C:\\\\OpenTV\\\\OpenTV.exe"}\r\n'),
+  });
+  assert.deepEqual(original, {
+    pid: 4321, startTime: '134429805702907085', name: 'OpenTV', path: 'C:\\OpenTV\\OpenTV.exe',
+  });
+  for (const bad of [0, -1, '4321']) {
+    assert.throws(() => readProcessIdentity(bad, { platform: 'win32', run: winRun('') }));
+  }
+  assert.throws(() => captureProcessIdentity(4321, { platform: 'win32', run: winRun('') }), /live process identity/);
+  assert.throws(() => captureProcessIdentity(4321, {
+    platform: 'win32', run: winRun('{"pid":4321,"startTime":null,"accessDenied":true,"name":"System","path":null}'),
+  }), /live process identity/);
+  assert.throws(() => readProcessIdentity(4321, {
+    platform: 'win32', run: winRun('{"pid":4321,"startTime":null,"accessDenied":false,"name":"OpenTV","path":null}'),
+  }), /start time/);
+  assert.throws(() => readProcessIdentity(4321, {
+    platform: 'win32', run: winRun('{"pid":4321,"startTime":null,"name":"OpenTV","path":null}'),
+  }), /start time/);
+  assert.throws(() => readProcessIdentity(4321, { platform: 'win32', run: winRun('not-json') }));
+  assert.throws(() => readProcessIdentity(4321, {
+    platform: 'win32', run: winRun('{"pid":9999,"startTime":"134429805702907085","name":"OpenTV","path":null}'),
+  }));
+  assert.throws(() => readProcessIdentity(4321, { platform: 'win32', run: winRun('', 1, 'lookup failed') }), /lookup failed/);
+
+  // Fast path: ESRCH skips process lookup entirely.
+  let lookups = 0;
+  assert.equal(assertProcessExited(original, {
+    platform: 'win32',
+    probe: () => { throw esrch; },
+    run: () => { lookups++; return { status: 0, stdout: '', stderr: '' }; },
+  }), null);
+  assert.equal(lookups, 0);
+
+  // Unexpected probe or lookup errors (including missing startTime without access denial) fail closed and retry.
+  assert.throws(() => assertProcessExited(original, { platform: 'win32', probe: () => { throw einval; } }), /EINVAL/);
+  assert.throws(() => assertProcessExited(original, {
+    platform: 'win32', probe: () => {}, run: winRun('', 1, 'pwsh failed'),
+  }), /pwsh failed/);
+  assert.throws(() => assertProcessExited(original, {
+    platform: 'win32',
+    probe: () => {},
+    run: winRun('{"pid":4321,"startTime":null,"accessDenied":false,"name":"OpenTV","path":null}'),
+  }), /start time/);
+  let retryAttempts = 0;
+  const retriedExit = await until(() => assertProcessExited(original, {
+    platform: 'win32',
+    probe: () => {},
+    run: () => {
+      retryAttempts++;
+      return retryAttempts === 1
+        ? { status: 1, stdout: '', stderr: 'transient lookup error' }
+        : { status: 0, stdout: '', stderr: '' };
+    },
+  }), 5_000);
+  assert.equal(retriedExit, null);
+  assert.equal(retryAttempts, 2);
+
+  // Same startTime means the original process is genuinely still alive.
+  assert.throws(() => assertProcessExited(original, {
+    platform: 'win32',
+    probe: () => {},
+    run: winRun('{"pid":4321,"startTime":"134429805702907085","name":"OpenTV","path":"C:\\\\OpenTV\\\\OpenTV.exe"}'),
+  }), /PID 4321 is still alive.*OpenTV.*134429805702907085/);
+
+  // Exited between probe and lookup.
+  assert.equal(assertProcessExited(original, {
+    platform: 'win32', probe: () => {}, run: winRun(''),
+  }), null);
+
+  // Windows PID reuse by a new OpenTV.exe process or a protected SYSTEM process.
+  const reusedOpenTv = assertProcessExited(original, {
+    platform: 'win32',
+    probe: () => {},
+    run: winRun('{"pid":4321,"startTime":"134429809999999999","name":"OpenTV","path":"C:\\\\OpenTV\\\\OpenTV.exe"}'),
+  });
+  assert.equal(reusedOpenTv?.startTime, '134429809999999999');
+  const reusedSystem = assertProcessExited(original, {
+    platform: 'win32',
+    probe: () => { throw eperm; },
+    run: winRun('{"pid":4321,"startTime":null,"accessDenied":true,"name":"System","path":null}'),
+  });
+  assert.deepEqual(reusedSystem, { pid: 4321, startTime: null, accessDenied: true, name: 'System', path: null });
+
+  // POSIX (macOS / Linux) lstart parsing, single-digit dates and names with spaces.
+  const posixRun = (stdout, status = 0, stderr = '') => (file, args) => {
+    assert.equal(file, 'env');
+    assert.deepEqual(args, ['LC_ALL=C', 'ps', '-o', 'lstart=,comm=', '-p', '4321']);
+    return { status, stdout, stderr };
+  };
+  const macOriginal = captureProcessIdentity(4321, {
+    platform: 'darwin', run: posixRun('Mon Dec  8 08:16:27 2026 OpenDesign TV\n'),
+  });
+  assert.deepEqual(macOriginal, { pid: 4321, startTime: 'Mon Dec 8 08:16:27 2026', name: 'OpenDesign TV', path: null });
+  assert.equal(readProcessIdentity(4321, { platform: 'darwin', run: posixRun('', 1, '') }), null);
+  assert.throws(() => readProcessIdentity(4321, { platform: 'darwin', run: posixRun('', 2, 'bad flag') }), /bad flag/);
+  assert.throws(() => assertProcessExited(macOriginal, {
+    platform: 'darwin', probe: () => {}, run: posixRun('Mon Dec  8 08:16:27 2026 OpenDesign TV\n'),
+  }), /PID 4321 is still alive/);
+  assert.equal(assertProcessExited(macOriginal, {
+    platform: 'darwin', probe: () => {}, run: posixRun('Mon Dec  8 08:17:01 2026 OpenTV\n'),
+  })?.startTime, 'Mon Dec 8 08:17:01 2026');
+
+  // Exercise the real OS process query (falling back to Windows PowerShell if pwsh is absent locally).
+  const realRun = (file, args, options) => {
+    const result = spawnSync(file, args, options);
+    if (process.platform === 'win32' && file === 'pwsh' && result.error?.code === 'ENOENT') {
+      return spawnSync('powershell', args, options);
+    }
+    return result;
+  };
+  const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+  t.after(() => { if (child.exitCode === null) child.kill(); });
+  const live = captureProcessIdentity(child.pid, { run: realRun });
+  assert.equal(live.pid, child.pid);
+  assert.ok(live.startTime);
+  assert.throws(() => assertProcessExited(live, { run: realRun }), /still alive/);
+  const exited = once(child, 'exit');
+  child.kill();
+  await exited;
+  const afterExit = assertProcessExited(live, { run: realRun });
+  assert.ok(
+    afterExit === null
+    || afterExit.accessDenied === true
+    || (afterExit.startTime !== null && afterExit.startTime !== live.startTime),
+  );
+  const self = captureProcessIdentity(process.pid, { run: realRun });
+  assert.equal(assertProcessExited({ ...self, startTime: '1' }, { run: realRun })?.startTime, self.startTime);
+});
+
+test('replacement sidecar check accepts recycled PIDs only with a newer OS process and fresh runtime metadata', async () => {
+  const { assertReplacementSidecar } = await import('./upgrade-driver.mjs');
+  const before = { pid: 4321, startedAt: '2026-12-28T08:16:27.000Z', instance: 'old-instance' };
+  const beforeProcess = { pid: 4321, startTime: '134429805702907085', name: 'OpenTV', path: 'C:\\OpenTV\\OpenTV.exe' };
+  let lookups = 0;
+  const runWith = stdout => () => {
+    lookups++;
+    return { status: 0, stdout, stderr: '' };
+  };
+
+  // Distinct PID needs no OS process lookup.
+  assertReplacementSidecar(before, { ...before, pid: 5555 }, beforeProcess, { platform: 'win32', run: runWith('') });
+  assert.equal(lookups, 0);
+
+  // Recycled PID with fresh runtime metadata and newer OS startTime passes.
+  assertReplacementSidecar(
+    before,
+    { pid: 4321, startedAt: '2026-12-28T08:17:10.000Z', instance: 'new-instance' },
+    beforeProcess,
+    { platform: 'win32', run: runWith('{"pid":4321,"startTime":"134429809999999999","name":"OpenTV","path":"C:\\\\OpenTV\\\\OpenTV.exe"}') },
+  );
+  assert.equal(lookups, 1);
+
+  // Older baseline without instance still passes when startedAt and OS startTime changed.
+  assertReplacementSidecar(
+    { pid: 4321, startedAt: '2026-12-28T08:16:27.000Z' },
+    { pid: 4321, startedAt: '2026-12-28T08:17:10.000Z' },
+    beforeProcess,
+    { platform: 'win32', run: runWith('{"pid":4321,"startTime":"134429809999999999","name":"OpenTV","path":null}') },
+  );
+
+  // Reject stale OS startTime, stale runtime metadata or missing/protected lookup on recycled PID.
+  const freshRuntime = { pid: 4321, startedAt: '2026-12-28T08:17:10.000Z', instance: 'new-instance' };
+  assert.throws(() => assertReplacementSidecar(before, freshRuntime, beforeProcess, {
+    platform: 'win32', run: runWith('{"pid":4321,"startTime":"134429805702907085","name":"OpenTV","path":null}'),
+  }), /original sidecar/);
+  assert.throws(() => assertReplacementSidecar(before, { ...freshRuntime, startedAt: before.startedAt }, beforeProcess, {
+    platform: 'win32', run: runWith('{"pid":4321,"startTime":"134429809999999999","name":"OpenTV","path":null}'),
+  }));
+  assert.throws(() => assertReplacementSidecar(before, { ...freshRuntime, startedAt: undefined }, beforeProcess, {
+    platform: 'win32', run: runWith('{"pid":4321,"startTime":"134429809999999999","name":"OpenTV","path":null}'),
+  }));
+  assert.throws(() => assertReplacementSidecar(before, { ...freshRuntime, instance: before.instance }, beforeProcess, {
+    platform: 'win32', run: runWith('{"pid":4321,"startTime":"134429809999999999","name":"OpenTV","path":null}'),
+  }));
+  assert.throws(() => assertReplacementSidecar(before, freshRuntime, beforeProcess, {
+    platform: 'win32', run: runWith(''),
+  }), /replacement sidecar/);
+  assert.throws(() => assertReplacementSidecar(before, freshRuntime, beforeProcess, {
+    platform: 'win32', run: runWith('{"pid":4321,"startTime":null,"accessDenied":true,"name":"System","path":null}'),
+  }), /replacement sidecar/);
+});
+
+test('upgrade and overwrite-running drivers verify previous process exit by identity before installer relaunch', async () => {
+  const upgrade = await readFile(new URL('./upgrade.mjs', import.meta.url), 'utf8');
+  assert.match(upgrade, /captureProcessIdentity\(current\.pid\)/);
+  assert.match(upgrade, /await app\.close\(\);\s*app = undefined;[\s\S]*assertProcessExited\(beforeProcess\)[\s\S]*installedVersion\(\), feed\.version/);
+  assert.match(upgrade, /assertReplacementSidecar\(before, current, beforeProcess\)/);
+  assert.doesNotMatch(upgrade, /!alive\((?:before|updated)\.pid\)/);
+  const install = await readFile(new URL('./install.mjs', import.meta.url), 'utf8');
+  assert.match(install, /captureProcessIdentity\(pid\)[\s\S]*await install\(true\)[\s\S]*assertProcessExited\(/);
+});

@@ -31,7 +31,7 @@ function appManifest(resources) {
   return entry;
 }
 
-// Electron 43 has separate asmv3:windowsSettings blocks for DPI and window
+// Electron has separate asmv3:windowsSettings blocks for DPI and window
 // filtering. Preserve the rest of the manifest and refuse unexpected drift.
 async function enableLongPaths(binary) {
   const { NtExecutable, NtExecutableResource } = require('resedit');

@@ -5,10 +5,31 @@ export const transientExecutionKeys = new Set([
   'stale', 'staleReason', 'staleSince',
 ]);
 
-export function retainOrderState(incoming: CanvasNode, previous: CanvasNodeData) {
-  const { batchWarning, videoOrderCheck } = previous;
-  if (incoming.data.batchWarning === batchWarning && incoming.data.videoOrderCheck === videoOrderCheck) return incoming;
-  return { ...incoming, data: { ...incoming.data, batchWarning, videoOrderCheck } };
+function sameMediaSelection(previous: CanvasNodeData, incoming: CanvasNodeData) {
+  const selected = previous.takeHistory?.at(previous.activeTakeIndex ?? -1);
+  const outputs = previous.outputAssets ?? [];
+  return selected && previous.lastJobId === incoming.lastJobId &&
+    selected.id === incoming.takeHistory?.at(incoming.activeTakeIndex ?? -1)?.id &&
+    outputs.length === (incoming.outputAssets?.length ?? 0) &&
+    outputs.every((asset, index) => asset.id === incoming.outputAssets?.[index]?.id);
+}
+
+export function retainOrderState(incoming: CanvasNode, previous: CanvasNodeData, mediaBatches: boolean) {
+  const { batchWarning, videoOrderCheck, status, errorMessage, errorCode } = previous;
+  const { data } = incoming;
+  // A lookup in an older renderer can write running, error or completed for the same selection.
+  if (mediaBatches && (incoming.type === 'image' || incoming.type === 'video') &&
+      (status === 'completed' || status === 'error') && sameMediaSelection(previous, data)) {
+    const history = previous.takeHistory;
+    const sent = data.takeHistory;
+    // Undoing a concurrent edit can predate a delivery appended behind the selection.
+    const truncated = history && sent && history.length > sent.length &&
+      sent.every((take, index) => take.id === history[index].id);
+    return { ...incoming, data: { ...data, status, errorMessage, errorCode, batchWarning, videoOrderCheck,
+      ...(truncated && { takeHistory: history, activeTakeIndex: previous.activeTakeIndex }) } };
+  }
+  if (data.batchWarning === batchWarning && data.videoOrderCheck === videoOrderCheck) return incoming;
+  return { ...incoming, data: { ...data, batchWarning, videoOrderCheck } };
 }
 
 export function classifyNodeStatusPatch(extra: Partial<CanvasNodeData>) {

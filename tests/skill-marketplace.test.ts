@@ -959,6 +959,8 @@ describe('OpenDesign TV Skill Marketplace MVP Tests', () => {
       await page.waitForSelector('[data-testid="skills-grid"]', { timeout: 10_000 });
       const cardCount = await page.$$eval('[data-testid^="skill-card-"]', (els) => els.length);
       assert.ok(cardCount >= 16, `Expected >= 16 skill cards, rendered ${cardCount}`);
+      // Covers far below the fold stay lazy, so request them all before checking.
+      await page.$$eval('[data-testid^="skill-cover-"] img', (els) => els.forEach((el) => { (el as HTMLImageElement).loading = 'eager'; }));
       await page.waitForFunction(
         () => {
           const imgs = Array.from(document.querySelectorAll('[data-testid^="skill-cover-"] img'));

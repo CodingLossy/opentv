@@ -9,7 +9,9 @@ export function runServer(startServer: typeof import('./index.ts').startServer, 
   const startupLog = sidecarStartupLog(process);
   const prepared = startupLog?.begin('environment');
   const desktop = prepareDesktopEnvironment(env);
+  const proxyWaited = startupLog?.begin('proxy_wait');
   const initialProxy = installDesktopNetwork(process);
+  if (proxyWaited) void initialProxy?.then(proxyWaited);
   monitorDesktopFaults();
   const embedded = env.OPENTV_HOST === 'dsh' && !desktop;
   // A DSH panel does not own the desktop's discovery file or installed hosts.

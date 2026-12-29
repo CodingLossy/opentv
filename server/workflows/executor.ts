@@ -665,7 +665,7 @@ export class WorkflowExecutor {
     return incomingNodes.map((incoming) => {
       const prev = existingById.get(incoming.id);
       if (!prev) return incoming;
-      incoming = retainOrderState(incoming, prev.data);
+      incoming = retainOrderState(incoming, prev.data, this.store.mediaBatches);
       if (prev.data.rejectedImage) incoming = { ...incoming, data: { ...incoming.data, rejectedImage: prev.data.rejectedImage } };
       const incomingClaimsActive =
         incoming.data.status === 'running' || incoming.data.status === 'queued';
@@ -1827,7 +1827,7 @@ export class WorkflowExecutor {
     const projectId = project.id;
     const receipt = new ExecutionReceipt(project.rootDir, canvasId, nodeId);
     const currentOrder = outstandingVideoOrder(project, canvasId, nodeId)?.id === order.id;
-    const { loadVideoResult, saveVideoOutputs, restoredVideoPatch, deliveredVideoTake, recordVideoOrder, videoRecoveryAssets } = await import('./media-batches.ts');
+    const { loadVideoResult, saveVideoOutputs, restoredVideoPatch, deliveredVideoTake, recordVideoOrder, videoRecovery } = await import('./media-batches.ts');
     const { buffer, attached, failureMessage } = await loadVideoResult(this.store, projectId, order,
       this.providers.recoverVideo.bind(this.providers), this.jobs.get(order.jobId ?? order.id)?.videoTask, !!workflow?.manual, signal, workflow?.locale);
     if (!buffer && order.status === 'failed' && currentOrder) return { ...await restoreOrderFailure(this.store, project, order,
@@ -1844,12 +1844,11 @@ export class WorkflowExecutor {
     if (index < 0 || (attached && !order.supersededBy)) {
       const { outputAssets, outputMetadataSource } = attached ?? await saveVideoOutputs(this.store, projectId, canvasId, nodeId, order.take,
         [{ buffer: buffer!, mimeType: 'video/mp4' }]);
-      const prior = this.store.mediaBatches && order.batch
-        ? videoRecoveryAssets(project, order, node) : undefined;
+      const recovery = videoRecovery(project, order, node, this.store.mediaBatches);
       canvas = await this.setNodeStatus(projectId, canvasId, nodeId,
-        order.supersededBy ? existing => existing.data.status ?? 'idle' : 'completed',
-        existing => restoredVideoPatch(existing.data, order, outputAssets, outputMetadataSource, prior), undefined, revision);
-      if (!order.supersededBy) canvas = (await this.propagateDownstreamStale(projectId, canvas, nodeId, '上游视频已更新', revision)).canvas;
+        recovery.historyOnly ? existing => existing.data.status ?? 'idle' : 'completed',
+        existing => restoredVideoPatch(existing.data, order, outputAssets, outputMetadataSource, recovery), undefined, revision);
+      if (!recovery.historyOnly) canvas = (await this.propagateDownstreamStale(projectId, canvas, nodeId, '上游视频已更新', revision)).canvas;
       emitEvent({ type: 'canvas:updated', projectId, canvasId, payload: { canvas } });
     }
     const saved = deliveredVideoTake(canvas, order, this.store.mediaBatches);
@@ -2247,8 +2246,9 @@ export class WorkflowExecutor {
         claimed = true;
       }
       const initialVisualStatus: NodeStatus = deferVideoRunning ? 'queued' : 'running';
-      if (!preRegisteredOwned || targetNode.data.videoOrderCheck || initialVisualStatus !== currentNodeVisualStatus ||
-          options.frameReview || effectiveNode.data.adaptFrameReview) {
+      // A history lookup must never own the selection, even if the process dies before the take is saved.
+      if (!batch?.historyOnly && (!preRegisteredOwned || targetNode.data.videoOrderCheck || initialVisualStatus !== currentNodeVisualStatus ||
+          options.frameReview || effectiveNode.data.adaptFrameReview)) {
         canvas = await this.setNodeStatus(project.id, canvas.id, nodeId, initialVisualStatus, {
           lastJobId: jobId, videoOrderCheck: undefined,
           errorMessage: undefined,
@@ -2263,7 +2263,7 @@ export class WorkflowExecutor {
       checkCancellation();
 
       const currentNode = canvas.nodes.find((n) => n.id === nodeId)!;
-
+      const ownerJobId = batch?.historyOnly ? currentNode.data.lastJobId : jobId;
       const updatePatch: Partial<CanvasNode['data']> = {};
       const saveBatchTake = async (fields: Pick<NodeTake, 'originalMissing' | 'costUsd' | 'outputAssets' | 'aspectRatio' | 'durationSec' | 'mode' | 'outputMetadataSource'>) => {
         const take: NodeTake = videoOrder ? { ...videoOrder.take, ...fields } : {
@@ -2273,11 +2273,11 @@ export class WorkflowExecutor {
           ...fields,
         };
         const total = (job.totalCostUsd ?? 0) + (take.costUsd ?? 0);
-        canvas = await this.setNodeStatus(project.id, canvas.id, nodeId, 'running',
-          existing => intermediateTake(existing, take, total), jobId, revision, runId);
+        canvas = await this.setNodeStatus(project.id, canvas.id, nodeId, batch?.historyOnly ? existing => existing.data.status : 'running',
+          existing => batch?.historyOnly ? batch.recoveredTake(existing, take) : intermediateTake(existing, take, total), ownerJobId, revision, runId);
         if (videoOrder && this.store.mediaBatches) deliveredVideoTake(canvas, videoOrder);
         succeededCount++;
-        pendingStale = true;
+        pendingStale = !batch?.historyOnly;
         // Video orders already contribute to the project total through their receipts.
         if (!videoOrder) {
           savedBatchTake = true;
@@ -2461,7 +2461,7 @@ export class WorkflowExecutor {
         }
         await checkCurrent();
 
-        const savedRefs: AssetRef[] = batch?.prior.slice() ?? [];
+        const savedRefs: AssetRef[] = batch?.historyOnly ? [] : batch?.prior.slice() ?? [];
         let totalImageCost = 0;
         let hasProviderCost = false;
         let anyResultOutputs = savedRefs.length;
@@ -2590,7 +2590,7 @@ export class WorkflowExecutor {
         const batchCount = supersededOrder ? 1 : Math.max(1, Math.min(4, Math.round(effectiveNode.data.batchCount ?? 1)));
         const fill = verified?.fill;
         const batch = media?.videoBatchRun(
-            choice ? undefined : project.videoOrders?.findLast(o => o.canvasId === canvas.id && o.nodeId === nodeId), batchCount,
+            choice ? undefined : media.previousVideoAttempt(project, canvas.id, currentNode), batchCount,
             reviewInputs ? reviewFingerprint(reviewInputs) : randomUUID(), supersededOrder?.id, fill?.video);
         const savedRefs: AssetRef[] = fill?.prior.slice() ?? [];
         let totalVideoCost = 0;
@@ -3080,8 +3080,8 @@ export class WorkflowExecutor {
         project.id,
         canvas.id,
         nodeId,
-        'completed',
-        existing => ({
+        batch?.historyOnly ? existing => existing.data.status : 'completed',
+        existing => batch?.historyOnly ? batch.recoveredTake(existing, take) : ({
           ...updatePatch,
           ...appendTake(existing),
           rejectedImage: undefined,
@@ -3092,13 +3092,13 @@ export class WorkflowExecutor {
           staleReason: undefined,
           staleSince: undefined,
         }),
-        jobId, revision, runId,
+        ownerJobId, revision, runId,
       );
       if (videoOrder && this.store.mediaBatches) deliveredVideoTake(canvas, videoOrder);
       batch?.committed(canvas);
       if (!batch && !videoOrder) await verified?.retire?.(canvas, jobId, take.id);
       succeededCount++;
-      canvas = await markOutputChanged(canvas);
+      if (!batch?.historyOnly) canvas = await markOutputChanged(canvas);
       if (videoOrder) {
         const metadata = videoOrder.batch;
         if (metadata) {
@@ -3187,7 +3187,7 @@ export class WorkflowExecutor {
         : requestedCount > 1 && possibleCharge ? requestedCount : 0;
       // A digest match can reject a reimport before a new job owns the node.
       const refreshImage = imageRejection && !isCancelled && !recovering && imageInputs;
-      if ((started || refreshImage) && !(error instanceof CanvasRevisionConflictError) && !(error instanceof MediaNodeBusyError)) {
+      if (!batch?.historyOnly && (started || refreshImage) && !(error instanceof CanvasRevisionConflictError) && !(error instanceof MediaNodeBusyError)) {
         const failed = await this.setNodeStatus(
           project.id,
           canvas.id,

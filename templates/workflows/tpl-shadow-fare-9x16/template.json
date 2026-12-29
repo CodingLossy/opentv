@@ -7,6 +7,7 @@
   "workflowMode": "canvas",
   "aspectRatio": "9:16",
   "durationLabel": "15s",
+  "estCost": "~$0.28",
   "author": "YichengQiao",
   "models": ["Nano Banana 3", "MiniMax H3"],
   "posterGradient": "linear-gradient(145deg, #12676b 0%, #101c29 52%, #8f2e1c 100%)",

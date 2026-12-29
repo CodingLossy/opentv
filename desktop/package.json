@@ -14,7 +14,7 @@
     "npm": ">=11.10.0"
   },
   "scripts": {
-    "test:updates": "node --experimental-strip-types --test scripts/updates.test.mjs scripts/cursorOverlay.test.mjs scripts/recovery.test.mjs",
+    "test:updates": "node --experimental-strip-types --test scripts/updates.test.mjs scripts/cursorOverlay.test.mjs scripts/recovery.test.mjs scripts/electron-upgrade.test.mjs",
     "test:tools": "node --experimental-strip-types --test scripts/tools.test.mjs scripts/sculta.test.mjs scripts/build.test.mjs scripts/sign-windows.test.mjs scripts/security.test.mjs e2e/feed.test.mjs e2e/lifecycle.test.mjs e2e/window.test.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "dev": "npm run build && electron .",
@@ -34,7 +34,7 @@
   "devDependencies": {
     "@electron/fuses": "1.8.0",
     "@playwright/test": "1.66.0",
-    "electron": "43.9.2",
+    "electron": "45.8.2",
     "electron-builder": "26.18.1",
     "esbuild": "0.28.2",
     "playwright": "1.66.0",

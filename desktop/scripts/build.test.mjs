@@ -288,6 +288,9 @@ test('Mac DMG and updater preserve both installed paths and the pre-launch MCP c
   assert.ok(info.NSMicrophoneUsageDescription.startsWith(BRAND.displayName));
   assert.ok(info.NSScreenCaptureUsageDescription.startsWith(BRAND.displayName));
   assert.equal(info.CFBundleExecutable, 'OpenTV');
+  assert.equal(info.LSMinimumSystemVersion, '13.0');
+  const media = await readFile(new URL('./media.sh', import.meta.url), 'utf8');
+  assert.equal(media.match(/export MACOSX_DEPLOYMENT_TARGET=([\d.]+)/)?.[1], info.LSMinimumSystemVersion);
   assert.deepEqual(info.CFBundleLocalizations, ['en', 'zh_CN', 'ja', 'ko']);
   assert.deepEqual(info.CFBundleURLTypes.flatMap(type => type.CFBundleURLSchemes), ['opendesign-tv']);
   assert.deepEqual(info.CFBundleDocumentTypes.flatMap(type => type.CFBundleTypeExtensions),

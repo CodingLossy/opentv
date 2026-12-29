@@ -3434,7 +3434,7 @@ export const OPENTV_MCP_TOOLS: McpToolDefinition[] = [
     },
   },
   ...createAdaptMcpTools({ validateExternalMediaPath, videoExtensions: VIDEO_EXTENSIONS }),
-  ...createInteractiveMcpTools(), ...createValidateCanvasMcpTools(),
+  ...createInteractiveMcpTools(), ...createValidateCanvasMcpTools(workflowAccess),
 ];
 
 const TOOL_CATEGORY_BY_NAME: Record<string, McpToolCategory> = {

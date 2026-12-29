@@ -84,7 +84,8 @@ export async function saveVideoOutputs(
 }
 
 export function restoredVideoPatch(data: CanvasNodeData, order: VideoOrder,
-  outputAssets: NodeTake['outputAssets'], outputMetadataSource: NodeTake['outputMetadataSource'], prior?: AssetRef[]): Partial<CanvasNodeData> {
+  outputAssets: NodeTake['outputAssets'], outputMetadataSource: NodeTake['outputMetadataSource'],
+  { prior, historyOnly }: { prior?: AssetRef[]; historyOnly: boolean }): Partial<CanvasNodeData> {
   const history = data.takeHistory ?? [];
   const index = history.findIndex(take => take.id === order.take.id);
   const existing = history[index];
@@ -92,7 +93,7 @@ export function restoredVideoPatch(data: CanvasNodeData, order: VideoOrder,
   if (prior && outputAssets?.length === 1) outputAssets = [...prior, ...outputAssets];
   const takeHistory = index < 0 ? [...history, { ...order.take, outputMetadataSource, outputAssets }]
     : outputAssets === existing.outputAssets ? history : history.with(index, { ...existing, outputAssets });
-  if (order.supersededBy) return { takeHistory, errorCode: data.errorCode, batchWarning: data.batchWarning };
+  if (historyOnly) return { takeHistory, errorCode: data.errorCode, batchWarning: data.batchWarning };
   const { durationSec, resolution } = order.take;
   return {
     ...(!order.compatible?.protocol.endsWith('-upscale') && durationSec !== undefined ? { durationSec } : {}),
