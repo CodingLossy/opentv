@@ -48,7 +48,7 @@ async function loadMedia(service: ProviderService, providers: ProviderConfig[], 
   return service.mediaCatalog(requests, undefined, account);
 }
 
-export async function normalizeCanvasMedia(service: ProviderService, nodes: CanvasNode[]) {
+export async function normalizeCanvasMedia(service: ProviderService, nodes: CanvasNode[], options: { requireMatch?: boolean } = {}) {
   const legacy = nodes.filter(({ type, data }) => ['image', 'video', 'audio'].includes(type) &&
     typeof data.model === 'string' && data.model.includes('/') && !findCuratedModel(data.model) &&
     (!data.providerId || data.model.startsWith(`${data.providerId}/`)));
@@ -61,7 +61,9 @@ export async function normalizeCanvasMedia(service: ProviderService, nodes: Canv
   const select = await service.mediaCatalog(prefixed.map(item => item.request));
   for (const { type, data, request } of prefixed) {
     const match = select(type, request);
-    if (!match.conflict) Object.assign(data, { providerId: match.providerId, model: match.model });
+    // Preflight must not reinterpret an unresolved provider/ID as a bare alias.
+    if (match.conflict || (options.requireMatch && !match.entry)) continue;
+    Object.assign(data, { providerId: match.providerId, model: match.model });
   }
 }
 

@@ -1,5 +1,6 @@
 import * as z from 'zod';
 import { workflowLevels, withReferenceDependencies } from '../../shared/canvas-inputs.ts';
+import { matchMedia } from '../../shared/media-model.ts';
 import { isTemplateMedia, mediaHealthKey } from '../../shared/media-refs.ts';
 import { isModelAvailable, matchOpenDesignModel } from '../../shared/model-capabilities.ts';
 import { resolveModelAlias } from '../../shared/model-presets.ts';
@@ -185,15 +186,35 @@ function matchCatalogModel(
   const byModality = models.filter(
     (entry) => entry.modality === modality && (!providerId || entry.providerId === providerId),
   );
-  const direct = byModality.find(
-    (entry) =>
-      entry.id === trimmed ||
-      entry.id === resolved ||
-      entry.aliases?.includes(trimmed) ||
-      entry.aliases?.includes(resolved),
-  );
-  if (direct) return direct;
-  return matchOpenDesignModel(trimmed, resolved, modality, byModality);
+  // Catalog presence does not require a unique dispatch route.
+  const exact = (id: string) => {
+    const matches = byModality.filter(m => m.id === id);
+    return matches.find(isModelAvailable) ?? matches[0];
+  };
+  const literal = exact(trimmed);
+  if (literal) return literal;
+  if (modality !== 'text') {
+    const compatible = (id: string) => models.some(m => m.providerId === id && m.providerKind === 'openai-compatible');
+    const channel = trimmed.includes('/') ? trimmed.split('/', 1)[0] : undefined;
+    const prefix = channel && compatible(channel) ? channel : undefined;
+    // Explicit compatible routes use the provider's own IDs and aliases, even for preset names.
+    if (prefix || (providerId && compatible(providerId))) {
+      return matchMedia(models, modality, { model: trimmed, providerId, prefix }).entry;
+    }
+  }
+
+  // Prefer IDs over aliases. Ambiguous matches must not fall through to a fuzzy account match.
+  const names = [...new Set([trimmed, resolved])];
+  const preset = resolved !== trimmed ? exact(resolved) : undefined;
+  if (preset) return preset;
+  const lookup = names.find(name => {
+    const lower = name.toLowerCase();
+    return byModality.some(m => m.aliases?.some(alias => alias.toLowerCase() === lower));
+  });
+  if (lookup) return matchMedia(byModality, modality, { model: lookup, providerId }).entry;
+
+  const account = byModality.filter(m => m.providerKind === 'opendesign-account');
+  return matchOpenDesignModel(trimmed, resolved, modality, account);
 }
 
 export function collectWorkflowConsumedMediaRefs(
@@ -425,7 +446,7 @@ export function createValidateCanvasMcpTools(): McpToolDefinition[] {
         const projectId = String(args.projectId);
         const project = await deps.projectStore.getProject(projectId);
         const canvas = await deps.projectStore.getCanvas(projectId, args.canvasId);
-        await normalizeCanvasMedia(deps.providers, canvas.nodes);
+        await normalizeCanvasMedia(deps.providers, canvas.nodes, { requireMatch: true });
         if (deps.state) {
           deps.state.currentProjectId = canvas.projectId;
           deps.state.currentCanvasId = canvas.id;
