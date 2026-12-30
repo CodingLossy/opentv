@@ -98,6 +98,7 @@ export class CanvasRevisionConflictError extends Error {
 
 export interface CanvasWriteOptions {
   expectedRevision?: string;
+  historyRestore?: boolean;
   preserveLipsyncConflicts?: boolean;
   /** Runs synchronously after canvas replacement, before updating project metadata. */
   onCanvasCommit?: (canvas: CanvasDocument) => void;

@@ -21,6 +21,7 @@ export function extFromMime(mimeType: string | undefined, fallbackExt: string): 
   if (lower.includes('webp')) return '.webp';
   if (lower.includes('mp4')) return '.mp4';
   if (lower.includes('webm')) return '.webm';
+  if (lower.includes('quicktime')) return '.mov';
   if (lower.includes('mpeg') || lower.includes('mp3')) return '.mp3';
   if (lower.includes('wav')) return '.wav';
   if (lower.includes('ogg')) return '.ogg';
@@ -122,6 +123,11 @@ export async function recordVideoOrder(store: ProjectStore, projectId: string, o
         !['EBUSY', 'ELOCKED', 'EIO', 'EMFILE', 'EPERM'].includes(error?.code)) throw error;
     return save();
   });
+  if (order.fal) {
+    const persisted = project.videoOrders?.find(item => item.id === order.id);
+    if (!persisted?.fal || persisted.status !== order.status) throw new MediaNodeBusyError();
+    order.fal = persisted.fal;
+  }
   if (order.batch && (order.supersededBy || (order.batch.replaces && order.taskId))) {
     const receipt = new ExecutionReceipt(project.rootDir, order.canvasId, order.nodeId);
     await finishInterruptedBatch(project, receipt, order.canvasId, order.nodeId);

@@ -1,9 +1,11 @@
+import { settleFalOrder } from './fal-order.ts';
 import { expiredVideoSubmission } from '../../shared/video-order-inputs.ts';
 import { FailedVideoOrderReplayError } from '../providers/errors.ts';
-import type { ProjectMetadata, VideoOrder } from '../../shared/types.ts';
+import type { CanvasDocument, CanvasNode, ProjectMetadata, VideoOrder } from '../../shared/types.ts';
 
 // The project lock covers the provisional order, task ID and first settlement.
 export function settleVideoOrder(project: ProjectMetadata, order: VideoOrder, deltaUsd: number, conflictMessage: string) {
+  if (order.compatible?.protocol === 'fal-video') return settleFalOrder(project, order);
   const orders = (project.videoOrders ??= []);
   let index = orders.findIndex(o => order.taskId && o.taskId === order.taskId && o.accountHash === order.accountHash
     && o.workspaceId === order.workspaceId);
@@ -42,6 +44,32 @@ export function settleVideoOrder(project: ProjectMetadata, order: VideoOrder, de
   return deltaUsd;
 }
 
+// Undo may predate an attached Fal result. Keep the snapshot's selection,
+// but do not discard later takes owned by this node's durable orders.
+export function retainFalTakes(project: ProjectMetadata, existing: CanvasDocument, incoming: CanvasNode[]) {
+  const owners = new Map<string, string>();
+  for (const order of project.videoOrders ?? []) {
+    if (order.fal?.projectId === project.id && order.compatible?.protocol === 'fal-video' &&
+        order.canvasId === existing.id && order.take?.id === 'take-' + order.id &&
+        (order.status === 'saved' || order.status === 'succeeded')) {
+      owners.set(order.take.id, order.nodeId);
+    }
+  }
+  if (!owners.size) return incoming;
+  const histories = new Map(existing.nodes.filter(n => n.type === 'video').map(n => [n.id, n.data.takeHistory]));
+  return incoming.map(node => {
+    const sent = node.data.takeHistory;
+    const history = histories.get(node.id);
+    // A clear or a different history is not a selection change.
+    if (node.type !== 'video' || !sent?.length || !history || sent.length >= history.length ||
+        !sent.every((take, index) => take.id === history[index].id)) return node;
+    const retained = history.slice(sent.length).filter(take => owners.get(take.id) === node.id);
+    if (!retained.length) return node;
+    return { ...node, data: { ...node.data, takeHistory: [...sent, ...retained],
+      activeTakeIndex: node.data.activeTakeIndex ?? sent.length - 1 } };
+  });
+}
+
 export function visibleVideoOrder(order: VideoOrder) {
   return !(order.batch && !order.taskId && order.status === 'failed');
 }
@@ -62,6 +90,10 @@ export function studioProject(project: ProjectMetadata, mediaBatches: boolean) {
         const waitTimedOut = expiredVideoSubmission(order) ? 'needs_reconciliation' as const : order.waitTimedOut;
         return {
           id, jobId, taskId, workspaceId, canvasId, nodeId, status, waitTimedOut, actualCostUsd, inputKey, supersededBy,
+          ...(order.fal && { fal: {
+            version: order.fal.version, confirmationVersion: order.fal.confirmationVersion,
+            needsReview: order.fal.needsReview, delivery: order.fal.delivery,
+          } }),
           ...(mediaBatches && !compatible && order.batch?.inputFingerprint && Number.isInteger(order.batch.total) &&
             order.batch.total >= 2 && order.batch.total <= 4 && { multiOutput: true }),
           take: { modelId: take?.modelId, ...(compatible?.protocol === 'openai-videos' && take?.mode === 'video-to-video' && { mode: take.mode }) },

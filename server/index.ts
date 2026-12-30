@@ -142,7 +142,7 @@ import {
   type UserDataScope,
 } from './projects/store.ts';
 import { applyProjectUpdate, type ProjectPatchObject } from './projects/project-update.ts';
-import { nodeRunRequest, registerMediaRetry } from './workflows/node-run-request.ts';
+import { nodeRunRequest, registerMediaRetry, registerFalRelease } from './workflows/node-run-request.ts';
 import { studioProject } from './projects/video-order.ts';
 import { loadGraphModels, normalizeCanvasMedia } from './projects/account-models.ts';
 import { ProjectSchemaError } from './projects/schema.ts';
@@ -1118,7 +1118,7 @@ export async function createServer(
         },
         meta: undefined,
       }),
-      { expectedRevision, preserveLipsyncConflicts: body.preserveLipsyncConflicts === true },
+      { expectedRevision, historyRestore: body.historyRestore === true, preserveLipsyncConflicts: body.preserveLipsyncConflicts === true },
     );
     emitEvent({
       type: 'canvas:updated',
@@ -1557,8 +1557,7 @@ export async function createServer(
   });
 
   api.post('/projects/:id/video-orders/:orderId/recover', async c => {
-    const result = await executor.recoverVideoOrder(c.req.param('id'), c.req.param('orderId'), id => canReadProject(c, id));
-    return assetResponse(c, result);
+    return assetResponse(c, await executor.recoverVideoOrder(c.req.param('id'), c.req.param('orderId'), id => canReadProject(c, id)));
   });
 
   async function checkRun(c: Context, projectId: string, canvasId: string, scope: ReturnType<typeof parseWorkflowScope>, revision: unknown) {
@@ -1591,6 +1590,7 @@ export async function createServer(
     return c.json(review);
   });
 
+  registerFalRelease(api, store, canReadProject);
   if (store.mediaBatches) registerMediaRetry(api, store, providers, canReadProject);
 
   api.on('POST', [...nodeRunPaths], async (c) => {
@@ -1598,7 +1598,7 @@ export async function createServer(
     const canvasId = c.req.param('cid');
     const nodeId = c.req.param('nid');
     const { idempotencyKey, locale, expectedRevision, expectedVideoSpecs, confirmation, confirmedVideoOrderId,
-      mediaChoice, overrides } = await nodeRunRequest(c, store.mediaBatches);
+      confirmedVideoOrderVersion, mediaChoice, overrides } = await nodeRunRequest(c, store.mediaBatches);
     let checked: ReturnType<typeof confirmRun> | undefined;
     if (confirmation !== undefined) {
       if (Object.keys(overrides).length) throw new NodeValidationError('Review overrides separately.');
@@ -1616,7 +1616,7 @@ export async function createServer(
         jobId, idempotencyKey, expectedRevision,
         referenceReviews: checked?.referenceReviews, upscales: checked?.upscales, expectedVideoSpecs: expectedVideoSpecs as ExpectedVideoSpecs | undefined,
         mediaChoice, reviewedChoice: checked?.overrides.get(nodeId),
-        confirmedVideoOrderId: typeof confirmedVideoOrderId === 'string' ? confirmedVideoOrderId : undefined,
+        confirmedVideoOrderVersion, confirmedVideoOrderId: typeof confirmedVideoOrderId === 'string' ? confirmedVideoOrderId : undefined,
         overrides: Object.keys(overrides).length > 0 ? overrides : undefined,
         signal,
         tracking: { ctx, caller: 'ui', runScope: 'single_node' },

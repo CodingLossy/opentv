@@ -16,7 +16,8 @@ export async function finishInterruptedBatch(project: ProjectMetadata, receipt: 
   const pending = jobId ?? await receipt.pendingJob();
   if (!pending) return;
   const orders = project.videoOrders?.filter(o => o.canvasId === canvasId && o.nodeId === nodeId && (o.jobId ?? o.id) === pending);
-  if (!orders?.length || !orders.every(o => o.supersededBy || (o.batch && (o.status === 'saved' || o.status === 'failed')))) return;
+  if (!orders?.length || !orders.every(o => o.supersededBy ||
+    ((o.batch || (o.fal && o.taskId)) && (o.status === 'saved' || o.status === 'failed')))) return;
   const consumed = orders.find(o => o.supersededBy || o.status === 'saved');
   await receipt.finishRecovered(pending, consumed?.completionDigest);
 }

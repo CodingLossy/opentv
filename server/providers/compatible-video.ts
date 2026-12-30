@@ -430,7 +430,7 @@ export async function recoverCompatibleVideo(
   const model = take.modelId;
   const direct = provider?.kind === 'runway' && provider.id === runwayProviderId && provider.baseUrl === runwayUrl &&
     compatible?.protocol === 'runway-video-upscale';
-  if (!compatible || !provider?.enabled || provider.id !== compatible.providerId || (!direct && provider.kind !== 'openai-compatible') || !provider.baseUrl || !provider.apiKey?.trim() ||
+  if (!compatible || compatible.protocol === 'fal-video' || !provider?.enabled || provider.id !== compatible.providerId || (!direct && provider.kind !== 'openai-compatible') || !provider.baseUrl || !provider.apiKey?.trim() ||
       !model || provider.id !== take.providerId || compatibleVideoProtocol(provider.id, provider.baseUrl, model,
         referenceProtocol(compatible.protocol)
           ? provider.customModels?.find(m => m.id === model && m.compatible?.source === 'manual')?.compatible?.declared?.protocol

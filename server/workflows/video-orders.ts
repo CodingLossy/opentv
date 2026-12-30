@@ -17,7 +17,7 @@ export function deliveryOrder(project: ProjectMetadata, canvasId: string, nodeId
 // Workflow runs cannot confirm a replacement edit. Recover it before validating the new draft.
 export function restoreOnlyVideoOrder(project: ProjectMetadata, canvas: CanvasDocument, node: CanvasNode, batches = false) {
   const order = node.type === 'video' ? deliveryOrder(project, canvas.id, node.id, batches) : undefined;
-  return order && ((batches && order.batch) || isVideoEditOrder(order) || !videoOrderInputsChanged(order, project, canvas, node)) ? order : undefined;
+  return order && (order.fal || (batches && order.batch) || isVideoEditOrder(order) || !videoOrderInputsChanged(order, project, canvas, node)) ? order : undefined;
 }
 
 // Keep the existing manual recovery requirement for settled guarded downloads.

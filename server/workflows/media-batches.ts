@@ -9,6 +9,8 @@ export {
   ImageBatch, ImageReservations, accountImage, checkImageOwner, imageLedger, imageState, implicitAccount,
   reserveImage, settleImageReceipt,
 } from './image-batches.ts';
+export * from './fal-orders.ts';
+export * from './fal-recovery.ts';
 export * from './video-batch.ts';
 export * from './video-output.ts';
 export * from './video-reservation.ts';
@@ -22,7 +24,7 @@ export function checkWorkflow(project: ProjectMetadata, canvas: CanvasDocument, 
 export async function reserveWorkflow(store: ProjectStore, project: ProjectMetadata, canvas: CanvasDocument,
   nodes: CanvasNode[], videos: WorkflowReservations, images?: ImageReservations) {
   if (nodes.some(n => n.type === 'video')) {
-    await store.claimVideoNodes(project.id, current => videos.claim(current, canvas.id, nodes));
+    await store.claimVideoNodes(project.id, current => videos.claim(current, canvas.id, nodes, project));
   }
   images?.claim(project.rootDir, canvas, nodes);
   const latest = await store.getCanvas(project.id, canvas.id);

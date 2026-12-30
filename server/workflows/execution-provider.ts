@@ -88,6 +88,7 @@ export interface VideoEditInputs {
 }
 
 export interface WorkflowVideoInput {
+  falSession?: import('../providers/fal-video.ts').FalSession;
   videoReview?: import('../../shared/video-upscale.ts').VideoUpscaleReview;
   outscale?: number;
   syncBinding?: string;
@@ -182,6 +183,9 @@ export interface GenerationGateway {
   ): Promise<void | ReadonlyMap<string, ModelDescriptor>>;
   resolveNodeModelBinding?(input: NodeModelBindingInput): Promise<NodeModelBindingResult>;
 
+  falProviderIds?(): Promise<string[]>;
+  recoverFalVideo?(order: VideoOrder, update: import('../providers/fal-video.ts').FalSession['update'],
+    signal?: AbortSignal): Promise<GeneratedMediaOutput[] | undefined>;
   recoverVideo?(order: VideoOrder, update: VideoOrderUpdate, signal?: AbortSignal): Promise<Buffer | undefined>;
   implicitVideoModel?(node: CanvasNode, canvas: CanvasDocument, planned?: ReadonlySet<string>): Promise<ModelDescriptor | undefined>;
   usesCompatibleVideo?(node: CanvasNode): Promise<boolean>;

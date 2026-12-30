@@ -23,7 +23,8 @@ import {
   findCurrentModelForNode,
   resolveNodeModeSwitchPatch,
 } from '@/components/canvas/nodeModeSelection';
-import { pendingOrderNotice, videoOrders } from '@/i18n/video-orders';
+import { falOrderNotice, pendingOrderNotice, videoOrders } from '@/i18n/video-orders';
+import { useI18n } from '@/store/useI18n';
 import { canvasKey, useAppStore } from '@/store/useAppStore';
 import { formatMediaTime } from '@/utils/mediaPlayback';
 import {
@@ -124,13 +125,14 @@ export const VideoNode: React.FC<NodeProps> = ({ id, data, selected }) => {
   const isZh = locale === 'zh-CN';
 
   const order = useAppStore(s => s.getActiveProject()?.videoOrders?.findLast(o =>
-    o.canvasId === s.activeCanvasId && o.nodeId === id && !('multiOutput' in o) && (o.waitTimedOut || isVideoEditOrder(o)) &&
+    o.canvasId === s.activeCanvasId && o.nodeId === id && !('multiOutput' in o) && !o.fal && (o.waitTimedOut || isVideoEditOrder(o)) &&
     (o.status === 'pending' || o.status === 'succeeded')));
   // An unconfirmed order for other settings: nothing was submitted for the current ones.
   const switchedOrder = useAppStore(s => {
     const project = s.getActiveProject();
     if (!project || !s.activeCanvasId) return undefined;
     const open = outstandingVideoOrder(project, s.activeCanvasId, id);
+    if (open?.fal) return open;
     if (open?.status !== 'pending' || 'multiOutput' in open) return undefined;
     const canvas = s.canvases[canvasKey(project.id, s.activeCanvasId)];
     const node = canvas?.nodes.find(n => n.id === id);
@@ -150,6 +152,9 @@ export const VideoNode: React.FC<NodeProps> = ({ id, data, selected }) => {
   );
   const [checking, setChecking] = useState(false);
   const copy = videoOrders[locale];
+  const fal = switchedOrder?.fal;
+  const falCopy = useI18n().falOrder;
+  const releaseFalOrder = useAppStore(s => s.releaseFalOrder);
   const editOrder = isVideoEditOrder(switchedOrder);
   const take = activeVisualTake(nodeData);
   const output = nodeData.outputAssets?.[0];
@@ -305,9 +310,10 @@ export const VideoNode: React.FC<NodeProps> = ({ id, data, selected }) => {
       {switchedOrder && nodeData.status !== 'running' && nodeData.status !== 'queued' ? (
         <div role="status" className="nodrag" data-testid="video-order-switched"
           style={{ padding: 'var(--od-space-12)', overflowWrap: 'anywhere', fontSize: 'var(--od-text-sm)' }}>
-          <div>{(editOrder ? copy.switchedEdit : copy.switchedPending)(switchedOrder.taskId)}</div>
+          <div>{fal ? falOrderNotice(falCopy, switchedOrder)
+            : (editOrder ? copy.switchedEdit : copy.switchedPending)(switchedOrder.taskId)}</div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--od-space-8)', marginTop: 'var(--od-space-8)' }}>
-            <Button type="button" size="sm" variant="secondary" disabled={checking}
+            {(!fal || switchedOrder.taskId) && <Button type="button" size="sm" variant="secondary" disabled={checking}
               data-testid="check-original-video-order"
               onClick={async e => {
                 e.stopPropagation();
@@ -315,7 +321,10 @@ export const VideoNode: React.FC<NodeProps> = ({ id, data, selected }) => {
                 try { await recoverVideoOrder(switchedOrder.id); } finally { setChecking(false); }
               }}>
               {copy.checkOriginal}
-            </Button>
+            </Button>}
+            {(!fal || ((nodeData.batchCount ?? 1) === 1 &&
+              (!nodeData.providerId || (nodeData.providerId === switchedOrder.compatible?.providerId &&
+                providers.some(p => p.id === nodeData.providerId && p.kind === 'fal'))))) &&
             <Button type="button" size="sm" variant="ghost" disabled={checking}
               data-testid="confirm-new-video-order"
               onClick={async e => {
@@ -323,8 +332,17 @@ export const VideoNode: React.FC<NodeProps> = ({ id, data, selected }) => {
                 setChecking(true);
                 try { await runNode(id, undefined, switchedOrder.id); } finally { setChecking(false); }
               }}>
-              {editOrder ? copy.newEdit : copy.confirmNewOnce}
-            </Button>
+              {fal ? falCopy.replace : editOrder ? copy.newEdit : copy.confirmNewOnce}
+            </Button>}
+            {fal && <Button type="button" size="sm" variant="ghost" disabled={checking}
+              data-testid="release-fal-order"
+              onClick={async e => {
+                e.stopPropagation();
+                setChecking(true);
+                try { await releaseFalOrder(switchedOrder.id, fal.confirmationVersion); } finally { setChecking(false); }
+              }}>
+              {falCopy.release}
+            </Button>}
           </div>
         </div>
       ) : order && nodeData.status !== 'running' && (

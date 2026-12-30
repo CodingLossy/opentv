@@ -14,6 +14,18 @@ import { zhStageActors, zhStageRecording } from './stage3d.ts';
 import { openskydiveZh, voiceCompanionZh, voiceLauncherZh } from './openskydive.ts';
 import { BRAND } from '../../../shared/brand.ts';
 export const zh = {
+  falOrder: {
+    history: '已找回到历史版本，当前视频未改变。',
+    needsReview: '请核实原 Fal 任务。再次生成可能重复收费。',
+    unknown: '尚未收到 Fal 任务编号。请先到 Fal 查看历史记录，避免重复下单。',
+    pending: 'Fal 视频正在生成，请先查询原任务，避免重复下单。',
+    ready: 'Fal 已完成生成，取回视频后即可保存。',
+    replace: '新建一次生成',
+    confirm: '原 Fal 任务可能仍会收费。确定按当前设置再提交一次生成吗？',
+    release: '解除关联',
+    releaseWarning: '此操作不会取消或重提原任务。之后运行可能产生新费用。已有编号的原任务仍可在任务列表中查询。',
+    released: '已解除关联，没有发起新生成。',
+  },
   canvasGroup: {
     selection: (count: number) => `已选 ${count} 个节点`, duplicate: '创建副本', runSelected: '批量运行',
     search: '搜索分组、节点、提示词或模型…',

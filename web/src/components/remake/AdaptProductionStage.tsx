@@ -121,7 +121,7 @@ export function AdaptProductionStage({
 }: AdaptProductionStageProps) {
   const locale = useAppStore(s => s.locale);
   const catalog = useProductionModels();
-  const t = useI18n().remake.studio;
+  const { remake: { studio: t }, falOrder } = useI18n();
   const pushToast = useAppStore((s) => s.pushToast);
   const displayedAccount = useAppStore(s => s.accountStatus);
   const resolveScope = async () => {
@@ -242,18 +242,14 @@ export function AdaptProductionStage({
       await resolveScope();
       const result = await api.recoverVideoOrder(workflow.projectId, orderId);
       await refreshCanvas();
-      if (result.status === 'failed') {
-        if (mountedRef.current) setStageError(result.code === 'input_image_rejected'
-          ? inputImageNotice[useAppStore.getState().locale]
-          : '云端确认原订单未完成，可重新拍摄这一镜。');
-        return;
-      }
-      if (result.status !== 'saved') {
-        const unconfirmed = result.waitTimedOut === 'needs_reconciliation' ? videoOrders[useAppStore.getState().locale].reconciling : undefined;
-        if (mountedRef.current) pushToast(unconfirmed ?? '原订单尚未完成，请稍后再查。本次没有重新下单。', 'info');
-        return;
-      }
-      if (mountedRef.current) pushToast('已取回原视频，可继续拍摄。', 'success');
+      if (!mountedRef.current) return;
+      const locale = useAppStore.getState().locale;
+      const copy = videoOrders[locale];
+      if (result.delivery === 'history_only') pushToast(falOrder.history, 'info');
+      else if (result.delivery === 'needs_review') pushToast(falOrder.needsReview, 'warning');
+      else if (result.status === 'failed') setStageError(result.code === 'input_image_rejected' ? inputImageNotice[locale] : copy.failed);
+      else if (result.status !== 'saved') pushToast(result.waitTimedOut === 'needs_reconciliation' ? copy.reconciling : copy.processing, 'info');
+      else pushToast(copy.recovered, 'success');
     } catch (error) {
       if (mountedRef.current) setStageError(error instanceof ApiError && error.status === 403
         ? '请切回提交原订单的账号和工作区再取回视频。' : submissionError(error));

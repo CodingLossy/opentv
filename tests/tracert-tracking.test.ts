@@ -2835,10 +2835,10 @@ exec sleep 30`);
       assert.equal(removed in UI_CLICK_REGISTRY.remake, false);
     }
     assert.deepEqual(UI_CLICK_REGISTRY.canvas_create.extract_video_frame, { tier: 'core', navTarget: 'none' });
-    assert.deepEqual(UI_CLICK_REGISTRY.canvas_run.run_stale, { tier: 'core', navTarget: 'none' });
+    for (const action of ['run_stale', 'unlink_fal_task'] as const)
+      assert.deepEqual(UI_CLICK_REGISTRY.canvas_run[action], { tier: 'core', navTarget: 'none' });
     assert.equal('open_usage_balance' in UI_CLICK_REGISTRY.sidebar, false, 'The balance is part of the account menu button');
     assert.equal(UI_CLICK_REGISTRY.sidebar.open_account_menu.navTarget, 'popover');
-
     assert.equal(resolveTrackingBillingRoute('opendesign-account'), 'platform');
     assert.equal(resolveTrackingBillingRoute('local-h3'), 'local');
     assert.equal(resolveTrackingBillingRoute('atlascloud'), 'byok');

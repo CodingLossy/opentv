@@ -269,6 +269,7 @@ export const UI_CLICK_REGISTRY = {
     run_stale: { tier: 'core', navTarget: 'none' },
     run_all: { tier: 'core', navTarget: 'none' },
     cancel_job: { tier: 'core', navTarget: 'none' },
+    unlink_fal_task: { tier: 'core', navTarget: 'none' },
     run_blocked: { tier: 'core', navTarget: 'none' },
   },
   node_dock: {

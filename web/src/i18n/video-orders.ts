@@ -222,6 +222,12 @@ export const videoOrders = {
 };
 
 // `needs_reconciliation`: the platform has not confirmed the submission result yet.
+export function falOrderNotice(copy: import('./index.ts').TranslationDict['falOrder'], order: VideoOrder) {
+  if (!order.taskId) return copy.unknown;
+  if (order.fal?.needsReview) return copy.needsReview;
+  return order.status === 'pending' ? copy.pending : copy.ready;
+}
+
 export function pendingOrderNotice(copy: typeof translations['en-US'], waitTimedOut?: boolean | 'needs_reconciliation') {
   return waitTimedOut === 'needs_reconciliation' ? copy.reconciling : waitTimedOut ? copy.timedOut : copy.pending;
 }
@@ -231,7 +237,7 @@ export function pendingOrderNotice(copy: typeof translations['en-US'], waitTimed
 const recoveryRoutes = {
   'openai-videos': true, 'ark-video': true, 'agnes-video': true, 'sync-lipsync': true,
   'runway-video': true, 'runway-reference': true, 'openrouter-reference': true,
-  'runway-video-upscale': true, 'openrouter-video-upscale': true, 'imagineart-video': true,
+  'runway-video-upscale': true, 'openrouter-video-upscale': true, 'imagineart-video': true, 'fal-video': false,
 } satisfies Record<NonNullable<VideoOrder['compatible']>['protocol'], boolean>;
 
 export function replacementConfirmation(copy: typeof videoOrders['en-US'], order: VideoOrder) {

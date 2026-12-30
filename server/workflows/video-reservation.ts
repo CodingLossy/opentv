@@ -1,4 +1,5 @@
 import { mkdirSync, rmSync } from '../projects/project-files.ts';
+import { outstandingVideoOrder } from '../../shared/video-order-inputs.ts';
 import { MediaNodeBusyError } from '../providers/errors.ts';
 import { readdirSync } from 'node:fs';
 import path from 'node:path';
@@ -50,10 +51,17 @@ export function checkMediaSnapshot(previous: CanvasNode, current?: CanvasNode) {
 // so cancelling one does not block a manual run for the lifetime of its siblings.
 export class WorkflowReservations extends Reservations {
 
-  claim(project: ProjectMetadata, canvasId: string, nodes: CanvasNode[]) {
-    for (const node of nodes) {
+  claim(project: ProjectMetadata, canvasId: string, nodes: CanvasNode[], planned?: ProjectMetadata) {
+    for (const node of [...nodes].sort((a, b) => a.id.localeCompare(b.id))) {
       if (node.type !== 'video') continue;
       this.held.set(node.id, { node, release: reserveMediaNode(project.rootDir, canvasId, node.id) });
+      if (planned) {
+        // Never turn a planned lookup into a new generation if another process
+        // just finished, replaced or unlinked the original under this lock.
+        const before = outstandingVideoOrder(planned, canvasId, node.id);
+        const current = outstandingVideoOrder(project, canvasId, node.id);
+        if ((before?.fal || current?.fal) && before?.id !== current?.id) throw new MediaNodeBusyError();
+      }
     }
   }
 

@@ -4,12 +4,29 @@ import type { CanvasDocument, CanvasNode, ProjectMetadata, VideoOrder } from './
 
 type ProjectInputs = Pick<ProjectMetadata, 'aspectRatio' | 'entities'>;
 
+export type FalDelivery = 'applied' | 'history_only' | 'pending' | 'needs_review';
+export interface FalOrderState {
+  version: 1;
+  confirmationVersion: number;
+  needsReview?: 'submit_unknown' | 'route_invalid' | 'result_missing' | 'access_required';
+  delivery?: 'applied' | 'history_only';
+  // Private fields are omitted from Studio and MCP projections.
+  projectId?: string;
+  replaces?: string;
+  submittedAt?: number;
+  inputDigest?: string;
+  selectionAtSubmit?: string;
+  route?: { statusPath: string; resultPath: string };
+  expectedOutputCount?: number;
+}
+
 declare module './types.ts' {
   interface CanvasNodeData {
     videoOrderCheck?: { orderId: string; jobId: string };
   }
 
   interface VideoOrder {
+    fal?: FalOrderState;
     /** Request settings at submission. See `videoOrderInputKey`. */
     inputKey?: string;
     /** Job ID of a new order the user confirmed while this one was still unconfirmed.
@@ -59,7 +76,7 @@ export function isVideoEditOrder(order?: OrderInputs) {
   return order?.compatible?.protocol === 'openai-videos' && order.take?.mode === 'video-to-video';
 }
 
-// The saved edit supplies the planned output. Keep it in the execution scope and
+// A saved edit or Fal task supplies the planned output. Keep it in the execution scope and
 // bind any sibling's review to that receipt, without preflighting the new draft.
 export function workflowEditOrders(project: Pick<ProjectMetadata, 'videoOrders'> | undefined,
   canvasId: string, nodes: readonly CanvasNode[]) {
@@ -68,7 +85,7 @@ export function workflowEditOrders(project: Pick<ProjectMetadata, 'videoOrders'>
   for (const node of nodes) {
     if (node.type !== 'video') continue;
     const order = outstandingVideoOrder(project, canvasId, node.id);
-    if (order && isVideoEditOrder(order)) orders.set(node.id, order.id);
+    if (order && (order.fal || isVideoEditOrder(order))) orders.set(node.id, order.id);
   }
   return orders;
 }

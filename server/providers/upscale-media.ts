@@ -41,7 +41,7 @@ const connect = buildConnector({
 });
 const publicMedia = new Dispatcher1Wrapper(new Agent({ connect }));
 
-export async function externalVideo(value: unknown, signal: AbortSignal) {
+export async function externalVideo(value: unknown, signal: AbortSignal, onFailure?: (status: number) => void) {
   const url = videoSourceUrl(value);
   if (!url || isIP(url.hostname) || url.port) throw new Error('Use a public HTTPS video URL.');
   let routed: Dispatcher1Wrapper | undefined;
@@ -52,6 +52,7 @@ export async function externalVideo(value: unknown, signal: AbortSignal) {
     const init = { dispatcher: routed ?? publicMedia, redirect: 'error' as const, signal: deadline };
     const response = await compatibleFetch(url, init);
     if (response.status !== 200) {
+      onFailure?.(response.status);
       await response.body?.cancel();
       throw new Error();
     }

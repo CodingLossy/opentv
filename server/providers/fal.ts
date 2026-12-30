@@ -105,7 +105,7 @@ export async function listFalModels(options: {
   }
 }
 
-function extractFalOutputs(result: any, modality: ModelModality): string[] {
+export function extractFalOutputs(result: any, modality: ModelModality, strict = false): string[] {
   const raw =
     result?.outputs ??
     (modality === 'image'
@@ -114,6 +114,8 @@ function extractFalOutputs(result: any, modality: ModelModality): string[] {
         ? result?.video ?? result?.videos
         : result?.audio ?? result?.audio_file ?? result?.audios);
   const list = Array.isArray(raw) ? raw : raw ? [raw] : [];
+  if (strict && (!list.length || list.length > 8 || list.some(item =>
+    typeof item !== 'string' && typeof item?.url !== 'string'))) throw new Error('Invalid Fal video outputs.');
   return list
     .flatMap((item) =>
       typeof item === 'string'
@@ -125,19 +127,20 @@ function extractFalOutputs(result: any, modality: ModelModality): string[] {
     .slice(0, 8);
 }
 
-function requestSignal(parent: AbortSignal | undefined, ms: number) {
+export function requestSignal(parent: AbortSignal | undefined, ms: number) {
   const timeout = AbortSignal.timeout(ms);
   return parent ? AbortSignal.any([parent, timeout]) : timeout;
 }
 
-interface FalSubmission {
+export interface FalSubmission {
   request_id?: string;
   status_url?: string;
   response_url?: string;
   cancel_url?: string;
 }
 
-async function cancelFalRequest(task: FalSubmission, status: URL, apiKey: string) {
+export async function cancelFalRequest(task: FalSubmission, status: URL, apiKey: string, signal?: AbortSignal) {
+  if (!(signal?.reason instanceof UserJobCancellation)) return;
   if (typeof task.cancel_url !== 'string' || typeof task.request_id !== 'string' || !task.request_id) return;
   const url = URL.parse(task.cancel_url);
   if (!url || url.origin !== status.origin || url.username || url.password) return;
@@ -156,7 +159,7 @@ async function cancelFalRequest(task: FalSubmission, status: URL, apiKey: string
   }
 }
 
-export async function generateFalMedia(opts: {
+interface FalMediaOptions {
   apiKey: string;
   model: string;
   modality: Exclude<ModelModality, 'text'>;
@@ -166,7 +169,22 @@ export async function generateFalMedia(opts: {
   baseUrl?: string;
   timeoutMs?: number;
   signal?: AbortSignal;
-}): Promise<{ urls: string[]; requestId: string }> {
+}
+
+export async function readFalJson<T>(response: Response): Promise<T> {
+  try {
+    return await response.json() as T;
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+    throw new Error('Invalid Fal queue response.');
+  }
+}
+
+export async function submitFalMedia(opts: FalMediaOptions, dispatch?: {
+  prepare(): Promise<void>;
+  sent(): void;
+  rejected?: () => void;
+}): Promise<FalSubmission> {
   const queueBase = (opts.baseUrl || DEFAULT_FAL_QUEUE_URL).replace(/\/$/, '');
   const modelId = opts.model.startsWith('fal:') ? opts.model.slice(4) : opts.model;
   const headers = falHeaders(opts.apiKey, { 'Content-Type': 'application/json' });
@@ -183,19 +201,41 @@ export async function generateFalMedia(opts: {
     payload.image_url = await toAtlasMediaInput(opts.image);
   }
 
+  const body = JSON.stringify(payload);
   opts.signal?.throwIfAborted();
+  if (dispatch) {
+    try {
+      await dispatch.prepare();
+      opts.signal?.throwIfAborted();
+    } catch (error) {
+      dispatch.rejected?.();
+      throw error;
+    }
+    // Keep the durable order and the cancellation warning on the same side of the POST boundary.
+    dispatch.sent();
+  }
   markRemoteSubmission(opts.signal);
   const submitRes = await fetch(`${queueBase}/${modelId}`, {
     method: 'POST',
     headers,
-    body: JSON.stringify(payload),
+    body,
+    ...(dispatch && { redirect: 'error' as const }),
     signal: requestSignal(opts.signal, 90_000),
   });
   if (!submitRes.ok) {
+    if (dispatch) {
+      await submitRes.body?.cancel();
+      throw new Error(`Fal submission unconfirmed (HTTP ${submitRes.status}).`);
+    }
     const errText = await submitRes.text().catch(() => '');
     throw new Error(`fal submit HTTP ${submitRes.status}: ${errText.slice(0, 300)}`);
   }
-  const submitted = (await submitRes.json()) as FalSubmission;
+  return readFalJson<FalSubmission>(submitRes);
+}
+
+export async function generateFalMedia(opts: FalMediaOptions): Promise<{ urls: string[]; requestId: string }> {
+  const queueBase = (opts.baseUrl || DEFAULT_FAL_QUEUE_URL).replace(/\/$/, '');
+  const submitted = await submitFalMedia(opts);
   if (!submitted.status_url || !submitted.response_url) {
     throw new Error('fal did not return queue status/response URLs');
   }
@@ -232,9 +272,7 @@ export async function generateFalMedia(opts: {
       }
     }
   } catch (error) {
-    if (opts.signal?.reason instanceof UserJobCancellation) {
-      await cancelFalRequest(submitted, statusUrl, opts.apiKey);
-    }
+    await cancelFalRequest(submitted, statusUrl, opts.apiKey, opts.signal);
     throw error;
   }
 

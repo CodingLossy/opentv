@@ -5,7 +5,7 @@ import { BRAND } from '@shared/brand';
 import { mediaLimitMessage } from '@shared/media-limit';
 import { isOpenDesignVideoDownloadError } from '@shared/video-download-error';
 import type { WorkflowJob } from '@shared/types';
-import { formatQueuedReason, pendingOrderNotice, queueCopy, videoOrders } from '../../i18n/video-orders';
+import { falOrderNotice, formatQueuedReason, pendingOrderNotice, queueCopy, videoOrders } from '../../i18n/video-orders';
 import { classifyNodeError } from '../../utils/monetization';
 import { displayNodeLabel } from '../../utils/nodeVisuals';
 import { PortalContainer } from '../../productRoot';
@@ -705,9 +705,9 @@ export function CanvasSubBar({ hostChrome = false, inert = false }: { hostChrome
             </PopoverTitle>
             {recoverable.map(order => (
               <div key={order.id} style={{ overflowWrap: 'anywhere', fontSize: 'var(--od-text-sm)' }}>
-                <div>{order.workspaceId || videoCopy.original} · {order.taskId}</div>
+                <div>{order.fal ? 'Fal' : order.workspaceId || videoCopy.original}{order.taskId && ` · ${order.taskId}`}</div>
                 <div>
-                  {order.status === 'pending' ? pendingOrderNotice(videoCopy, order.waitTimedOut) : videoCopy.ready}
+                  {order.fal ? falOrderNotice(t.falOrder, order) : order.status === 'pending' ? pendingOrderNotice(videoCopy, order.waitTimedOut) : videoCopy.ready}
                   {order.actualCostUsd !== undefined && ` · $${order.actualCostUsd}`}{order.supersededBy && ` · ${videoCopy.superseded}`}
                 </div>
                 <Button
@@ -715,7 +715,7 @@ export function CanvasSubBar({ hostChrome = false, inert = false }: { hostChrome
                   size="sm"
                   variant="secondary"
                   data-testid="recover-video-order"
-                  disabled={!!recovering}
+                  disabled={!!recovering || (!!order.fal && !order.taskId)}
                   onClick={async () => {
                     setRecovering(order.id);
                     try { await recoverVideoOrder(order.id); } finally { setRecovering(undefined); }

@@ -2867,7 +2867,13 @@ export class ProviderService {
     throw new Error(`Provider "${provider.id}" does not support image generation.`);
   }
 
+  async recoverFalVideo(order: VideoOrder, update: import('./fal-video.ts').FalSession['update'], signal?: AbortSignal) {
+    const provider = (await this.loadInternalProviders(true)).find(p => p.id === order.compatible?.providerId);
+    return (await import('./fal-video.ts')).recoverFalVideo(order, provider, update, signal);
+  }
+
   async recoverVideo(order: VideoOrder, update: VideoOrderUpdate, signal?: AbortSignal) {
+    if (order.compatible?.protocol === 'fal-video' || order.fal) throw new Error('Use Fal video recovery.');
     if (order.compatible) {
       const providers = await this.loadInternalProviders(true);
       const provider = providers.find(p => p.id === order.compatible?.providerId);
@@ -2895,6 +2901,7 @@ export class ProviderService {
       hasAudioInput: Boolean(req.audio),
     });
     currentGeneration()?.resolved(model.id, provider.id, provider.kind);
+    if (req.falSession?.requireFal && provider.kind !== 'fal') throw new Error('Check the original Fal provider.');
     if (req.videoReview && ((provider.kind !== 'openai-compatible' && provider.kind !== 'runway') || req.providerId !== provider.id || req.model !== model.id)) {
       throw new NodeValidationError('The video upscale channel changed. Review it again.');
     }
@@ -2926,7 +2933,7 @@ export class ProviderService {
     }
 
     if (provider.kind !== 'opendesign-account') {
-      if (provider.kind !== 'local-video' && provider.kind !== 'imagineart') await req.beforeDispatch?.();
+      if (provider.kind !== 'local-video' && provider.kind !== 'imagineart' && !(provider.kind === 'fal' && req.falSession)) await req.beforeDispatch?.();
       await req.onQueueState?.({ status: 'running', reason: 'direct' });
     }
     if (provider.kind === 'atlascloud') {
@@ -3019,25 +3026,16 @@ export class ProviderService {
 
     if (provider.kind === 'fal') {
       if (!provider.apiKey?.trim()) throw new MissingProviderCredentialsError('fal API key is missing.');
-      const res = await generateFalMedia({
-        apiKey: provider.apiKey,
-        model: model.id,
-        modality: 'video',
-        prompt: req.prompt,
-        image,
-        extraParams: req.extraParams,
-        baseUrl: provider.baseUrl,
-        signal: req.signal,
-      });
-      const downloaded = await Promise.all(res.urls.map((u) => downloadMediaOutput(u, { signal: req.signal })));
-      const outputs = await saveOutputIfRequested(downloaded, req.saveToPath);
-      return {
-        modelId: model.id,
-        providerId: provider.id,
-        predictionId: res.requestId,
-        estimatedCostUsd: 0,
-        outputs,
-      };
+      if (req.falSession) {
+        const { submitFalVideo } = await import('./fal-video.ts');
+        const res = await submitFalVideo(req, provider, model.id, image, req.falSession);
+        return { modelId: model.id, providerId: provider.id, ...res };
+      }
+      const res = await generateFalMedia({ apiKey: provider.apiKey, model: model.id, modality: 'video',
+        prompt: req.prompt, image, extraParams: req.extraParams, baseUrl: provider.baseUrl, signal: req.signal });
+      const downloaded = await Promise.all(res.urls.map(u => downloadMediaOutput(u, { signal: req.signal })));
+      return { modelId: model.id, providerId: provider.id, predictionId: res.requestId,
+        estimatedCostUsd: 0, outputs: await saveOutputIfRequested(downloaded, req.saveToPath) };
     }
 
     if (provider.kind === 'wavespeed') {
@@ -3593,12 +3591,12 @@ export function createWorkflowProviderAdapter(service: ProviderService = getProv
     },
 
     recoverVideo: service.recoverVideo.bind(service),
+    falProviderIds: async () => (await service.listProviders()).filter(p => p.kind === 'fal').map(p => p.id),
+    recoverFalVideo: (order: VideoOrder, update: import('./fal-video.ts').FalSession['update'], signal?: AbortSignal) => service.recoverFalVideo(order, update, signal),
     async isOpenDesignVideo(node: CanvasNode, signal?: AbortSignal) {
       if (node.type !== 'video') return false;
       const rawModel = node.data.model?.trim() || '';
-      if (rawModel.startsWith('opendesign:') || node.data.providerId === 'opendesign-account') {
-        return true;
-      }
+      if (rawModel.startsWith('opendesign:') || node.data.providerId === 'opendesign-account') return true;
       try {
         const { provider } = await service.resolveModel(rawModel || undefined, 'video', node.data.providerId, signal, {
           mode: node.data.mode,
@@ -3613,6 +3611,7 @@ export function createWorkflowProviderAdapter(service: ProviderService = getProv
       let vidDirectProgress = false;
       const vidStartedAt = Date.now();
       const res = await service.generateVideo({
+        falSession: input.falSession,
         ...(input.onReceipt && input.videoBatch && { videoBatch: input.videoBatch }),
         videoReview: input.videoReview, outscale: input.outscale,
         useModelResolution: input.useModelResolution, useModelDuration: input.useModelDuration,

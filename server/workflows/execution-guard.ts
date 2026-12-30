@@ -150,6 +150,18 @@ export class ExecutionReceipt {
     await this.checkCompleted(deliveringBatch ? recoveringJobId : undefined);
   }
 
+  // A lookup can be retried while this exact order is still outstanding.
+  // Once it settles, its caller's key must never authorize a fresh dispatch.
+  async bindLookup(jobId: string) {
+    if (!this.completed) return;
+    await mkdir(path.dirname(this.completed), { recursive: true });
+    try {
+      await writeFile(this.completed, jobId, { flag: 'wx', mode: 0o600 });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST' || await readJob(this.completed) !== jobId) throw error;
+    }
+  }
+
   // A later turn may have recovered an earlier turn's order. Remember both
   // logical operations without claiming or removing another pending receipt.
   async rememberRecovery(jobId: string) {

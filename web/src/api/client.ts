@@ -8,6 +8,7 @@ import type { RunConfirmation, RunReview } from '@shared/run-review';
 import { apiFetch, apiUrl } from './transport';
 import { ApiError, pollJob } from './job-poll';
 export { ApiError, JobCancelledError } from './job-poll';
+import { videoOrderApi } from './video-orders';
 import { assetTransforms } from './asset-transforms';
 import { buildAssetUrl } from '@shared/asset-urls';
 import { canUsePersonalSummary } from '@shared/workspace-billing';
@@ -578,12 +579,12 @@ export const api = {
   async runNode(
     projectId: string, canvasId: string, nodeId: string, overrides: Record<string, unknown> | undefined,
     expectedRevision: string, accountScope = 'local', expectedVideoSpecs?: ExpectedVideoSpecs, confirmation?: RunConfirmation,
-    confirmedVideoOrderId?: string, locale?: Locale, mediaChoice?: import('@shared/media-retry').MediaChoice,
+    confirmedVideoOrderId?: string, locale?: Locale, mediaChoice?: import('@shared/media-retry').MediaChoice, confirmedVideoOrderVersion?: number,
   ): Promise<{ job?: WorkflowJob; canvas?: CanvasDocument }> {
     return requestJob(`/projects/${encodeURIComponent(projectId)}/canvases/${encodeURIComponent(canvasId)}/nodes/${encodeURIComponent(nodeId)}/${mediaChoice ? 'run-media' : 'run'}`, {
       method: 'POST',
       headers: { 'X-OpenTV-Account-Scope': accountScope },
-      body: JSON.stringify({ ...overrides, expectedRevision, expectedVideoSpecs, confirmation, confirmedVideoOrderId, locale, mediaChoice }),
+      body: JSON.stringify({ ...overrides, expectedRevision, expectedVideoSpecs, confirmation, confirmedVideoOrderId, confirmedVideoOrderVersion, locale, mediaChoice }),
     });
   },
 
@@ -633,11 +634,7 @@ export const api = {
     return unwrap<WorkflowJob[]>(data, 'jobs');
   },
 
-  async recoverVideoOrder(projectId: string, orderId: string): Promise<{ status: string; code?: 'input_image_rejected'; waitTimedOut?: boolean | 'needs_reconciliation'; canvas?: CanvasDocument }> {
-    return request(`/projects/${encodeURIComponent(projectId)}/video-orders/${encodeURIComponent(orderId)}/recover`, {
-      method: 'POST', body: '{}',
-    });
-  },
+  ...videoOrderApi(request),
 
   async cancelJob(jobId: string, projectId: string): Promise<{ ok?: boolean; job?: WorkflowJob }> {
     return request(`/jobs/${encodeURIComponent(jobId)}/cancel?projectId=${encodeURIComponent(projectId)}`, {

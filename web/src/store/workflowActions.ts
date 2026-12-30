@@ -77,15 +77,16 @@ export async function runNode(
   const { isVideoEditOrder, videoOrderInputsChanged } = await import('@shared/video-order-inputs');
   const changed = Boolean(lastOrder && targetNode && activeProject && currentCanvas &&
     videoOrderInputsChanged(lastOrder, activeProject, currentCanvas, applyNodeOverrides(targetNode, overrides)));
-  // If the order or settings changed since the choice, this is an ordinary run.
-  const supersede = Boolean(supersedeOrderId && changed && lastOrder?.id === supersedeOrderId &&
-    lastOrder.status === 'pending' && !lastOrder.supersededBy);
-  // Without that choice the server only checks an unconfirmed order and places nothing.
+  const fal = lastOrder?.fal && (lastOrder.status === 'pending' || lastOrder.status === 'succeeded') ? lastOrder : undefined;
+  const supersede = Boolean(supersedeOrderId && lastOrder?.id === supersedeOrderId &&
+    (fal || (changed && lastOrder.status === 'pending')));
+  if (supersedeOrderId && !supersede) return get().pushToast(getTranslations(locale).mediaRetry.stale, 'warning');
+  if (fal && !supersede) return get().recoverVideoOrder(fal.id);
   const checkOnly = changed && lastOrder?.status === 'pending' && !supersede;
   if (lastOrder && isVideoEditOrder(lastOrder) && !supersede &&
       (lastOrder.status === 'pending' || lastOrder.status === 'succeeded')) return get().recoverVideoOrder(lastOrder.id);
   const protocol = lastOrder?.compatible?.protocol;
-  if (!mediaChoice && lastOrder && !changed && (lastOrder.waitTimedOut || protocol?.endsWith('-upscale') ||
+  if (!supersede && !mediaChoice && lastOrder && !changed && (lastOrder.waitTimedOut || protocol?.endsWith('-upscale') ||
       protocol === 'sync-lipsync' || referenceProtocol(protocol)) &&
       (lastOrder.status === 'pending' || lastOrder.status === 'succeeded')) {
     return get().recoverVideoOrder(lastOrder.id);
@@ -204,10 +205,12 @@ export async function runNode(
   if (supersede) {
     // Ask only once the new request passed every check. The order may settle meanwhile.
     const { replacementConfirmation, videoOrders } = await import('../i18n/video-orders');
-    if (!await get().requestConfirmation(...replacementConfirmation(videoOrders[locale], lastOrder!))) return;
+    if (fal ? !await get().requestConfirmation(getTranslations(locale).falOrder.confirm)
+      : !await get().requestConfirmation(...replacementConfirmation(videoOrders[locale], lastOrder!))) return;
     await get().refreshProjects();
     const latest = get().getActiveProject()?.videoOrders?.findLast(o => o.canvasId === activeCanvasId && o.nodeId === nodeId);
-    if (latest?.id !== lastOrder!.id || latest.status !== 'pending' || latest.supersededBy) {
+    if (!latest || latest.id !== lastOrder!.id || latest.status !== lastOrder!.status || latest.supersededBy ||
+        latest.fal?.confirmationVersion !== lastOrder!.fal?.confirmationVersion) {
       get().pushToast(videoOrders[locale].orderChanged, 'warning');
       return;
     }
@@ -258,7 +261,11 @@ export async function runNode(
     false,
   );
   try {
-    const res = await api.runNode(activeProjectId, activeCanvasId, nodeId, overrides, revision, accountStatus?.accountScope, expectedVideoSpecs, confirmations[0], confirmations[1], locale, ...(mediaChoice ? [mediaChoice] as const : []));
+    const args: Parameters<typeof api.runNode> = [activeProjectId, activeCanvasId, nodeId, overrides, revision,
+      accountStatus?.accountScope, expectedVideoSpecs, confirmations[0], confirmations[1], locale];
+    if (fal?.fal) args.push(undefined, fal.fal.confirmationVersion);
+    else if (mediaChoice) args.push(mediaChoice);
+    const res = await api.runNode(...args);
     if (res.canvas) {
       applyRemoteCanvas(activeProjectId, activeCanvasId, res.canvas);
       const result = res.canvas.nodes.find(node => node.id === nodeId);
@@ -271,6 +278,7 @@ export async function runNode(
     void get().refreshProjectAssets(activeProjectId);
     void get().refreshProjects();
   } catch (err) {
+    if (fal || targetNode?.data.model?.startsWith('fal:') || targetNode?.data.providerId === 'fal') void get().refreshProjects();
     if (handlePendingVideo(err, activeProjectId, activeCanvasId)) return;
     if (get().health?.mediaBatches && err instanceof ApiError && err.status === 409 &&
         (mediaChoice || (err.body as { code?: string } | undefined)?.code === 'media_node_busy')) {
@@ -646,10 +654,31 @@ export async function runWorkflow(
   }
 }
 
-export async function recoverVideoOrder(
-  ctx: WorkflowActionContext,
-  orderId: string,
-): Promise<void> {
+export async function releaseFalOrder(ctx: WorkflowActionContext, orderId: string, version: number) {
+  const get = ctx.store.getState;
+  const project = get().getActiveProject(), canvas = get().getActiveCanvas();
+  const order = project?.videoOrders?.find(o => o.id === orderId);
+  if (!project || !canvas || !order?.fal || order.supersededBy || order.canvasId !== canvas.id ||
+      order.fal.confirmationVersion !== version) return;
+  const t = getTranslations(get().locale);
+  trackUiClick('canvas_run', 'unlink_fal_task', { work_id: project.id });
+  try {
+    const revision = await ctx.prepareCanvas(project.id, canvas.id);
+    if (!revision || !ctx.stillOnCanvas(canvas)) return;
+    const copy = (await import('../i18n/video-orders')).videoOrders[get().locale];
+    if (!ctx.stillOnCanvas(canvas) || !await get().requestConfirmation(t.falOrder.releaseWarning, {
+      title: t.falOrder.release, confirmLabel: t.falOrder.release, cancelLabel: copy.reorderCancel,
+    }) || !ctx.stillOnCanvas(canvas)) return;
+    await api.releaseFalOrder(project.id, order.id, version, revision);
+    get().pushToast(t.falOrder.released, 'success');
+  } catch (error) {
+    get().pushToast(formatUserError(error, get().locale), 'warning');
+  } finally {
+    void get().refreshProjects();
+  }
+}
+
+export async function recoverVideoOrder(ctx: WorkflowActionContext, orderId: string): Promise<void> {
   const { store, applyRemoteCanvas, flushBeforeMutation } = ctx;
   const get = store.getState;
   const project = get().getActiveProject();
@@ -662,7 +691,10 @@ export async function recoverVideoOrder(
       applyRemoteCanvas(project.id, order.canvasId, result.canvas);
       void get().refreshProjectAssets(project.id);
     }
-    if (result.status === 'pending') {
+    const fal = getTranslations(get().locale).falOrder;
+    if (result.delivery === 'history_only') get().pushToast(fal.history, 'info');
+    else if (result.delivery === 'needs_review') get().pushToast(order.taskId ? fal.needsReview : fal.unknown, 'warning');
+    else if (result.status === 'pending') {
       get().pushToast(result.waitTimedOut === 'needs_reconciliation' ? copy.reconciling : copy.processing, 'info');
     } else if (result.status === 'failed') {
       get().pushToast(result.code === 'input_image_rejected' ? formatUserError(result.code, get().locale) : copy.failed, 'warning');

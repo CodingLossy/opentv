@@ -966,6 +966,7 @@ export interface AppState extends ConfirmationState {
   runStaleNodes: () => Promise<void>;
   runFromNode: (nodeId: string) => Promise<void>;
   recoverVideoOrder: (orderId: string) => Promise<void>;
+  releaseFalOrder: (orderId: string, version: number) => Promise<void>;
   cancelJob: (jobId: string) => Promise<void>;
   selectNodeTake: (nodeId: string, index: number) => Promise<void>;
   extractEntities: (opts: { text: string; createCharacterNodes?: boolean }) => Promise<StoryEntity[]>;
@@ -3200,10 +3201,8 @@ function createAppStore(
     }
   },
 
-  recoverVideoOrder: async (orderId) => {
-    const { recoverVideoOrder } = await import('./workflowActions');
-    return recoverVideoOrder(workflowContext, orderId);
-  },
+  recoverVideoOrder: async id => (await import('./workflowActions')).recoverVideoOrder(workflowContext, id),
+  releaseFalOrder: async (id, version) => (await import('./workflowActions')).releaseFalOrder(workflowContext, id, version),
 
   cancelJob: async (jobId) => {
     const { cancelJob } = await import('./workflowActions');

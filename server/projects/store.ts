@@ -6,7 +6,7 @@ import { readIssueCode, readRegistry } from './listing.ts';
 import type { ProjectListIssue } from '../../shared/project-list.ts';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash, randomUUID } from 'node:crypto';
-import { settleVideoOrder } from './video-order.ts';
+import { retainFalTakes, settleVideoOrder } from './video-order.ts';
 import { FileCache } from '../file-cache.ts';
 import { pipeline } from 'node:stream/promises';
 import { commitImportedAsset } from './import-cancellation.ts';
@@ -647,18 +647,11 @@ export class ProjectStore {
       return updated;
     });
   }
-
-  // Keep the receipt and its first settlement in one atomic project write.
-  async addProjectCost(projectId: string, deltaUsd: number, order?: VideoOrder): Promise<ProjectMetadata> {
-    if (!order && (!Number.isFinite(deltaUsd) || deltaUsd <= 0)) return this.getProject(projectId);
+  // Changes to reservations, replacement links and first settlement share one project write.
+  async changeVideoOrders(projectId: string, change: (project: ProjectMetadata) => void | false | Promise<void>) {
     return this.withProjectLock(projectId, async () => {
       const project = await this.getProject(projectId);
-      if (order) {
-        const cost = settleVideoOrder(project, order, deltaUsd, 'Video order already recorded / 视频订单已记录');
-        if (cost === undefined) return project;
-        deltaUsd = cost;
-      }
-      project.totalCostUsd = Number(((project.totalCostUsd ?? 0) + deltaUsd).toFixed(6));
+      if (await change(project) === false) return project;
       project.updatedAt = new Date().toISOString();
       this.notifyWrite(project.id);
       await this.files.writeJsonAtomic(path.join(project.rootDir, 'project.json'), project);
@@ -666,16 +659,22 @@ export class ProjectStore {
     });
   }
 
+  async addProjectCost(projectId: string, deltaUsd: number, order?: VideoOrder): Promise<ProjectMetadata> {
+    if (!order && (!Number.isFinite(deltaUsd) || deltaUsd <= 0)) return this.getProject(projectId);
+    return this.changeVideoOrders(projectId, project => {
+      const cost = order ? settleVideoOrder(project, order, deltaUsd, 'Video order already recorded / 视频订单已记录') : deltaUsd;
+      if (cost === undefined) return false;
+      project.totalCostUsd = Number(((project.totalCostUsd ?? 0) + cost).toFixed(6));
+    });
+  }
+
   async supersedeVideoBatch(projectId: string, last: VideoOrder, jobId: string) {
-    await this.withProjectLock(projectId, async () => {
-      const project = await this.getProject(projectId);
+    await this.changeVideoOrders(projectId, project => {
       const orders = project.videoOrders?.filter(o => o.canvasId === last.canvasId && o.nodeId === last.nodeId);
-      if (!last.batch || orders?.at(-1)?.batch?.key !== last.batch.key) return;
+      if (!last.batch || orders?.at(-1)?.batch?.key !== last.batch.key) return false;
       const batch = orders.filter(o => o.batch?.id === last.batch!.id);
-      if (batch.some(o => o.status !== 'failed' && o.status !== 'saved' || o.batch?.awaitingDelivery)) return;
+      if (batch.some(o => o.status !== 'failed' && o.status !== 'saved' || o.batch?.awaitingDelivery)) return false;
       for (const order of batch) order.supersededBy ??= jobId;
-      this.notifyWrite(projectId);
-      await this.files.writeJsonAtomic(path.join(project.rootDir, 'project.json'), project);
     });
   }
 
@@ -1029,6 +1028,7 @@ export class ProjectStore {
     const updated: CanvasDocument = attachCanvasRevision({
       ...existing,
       ...patch,
+      ...(options?.historyRestore && patch.nodes && { nodes: retainFalTakes(project, existing, patch.nodes) }),
       ...(groups !== undefined && { groups }),
       schemaVersion: PROJECT_SCHEMA_VERSION,
       id: existing.id,
