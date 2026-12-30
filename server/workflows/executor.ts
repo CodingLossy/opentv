@@ -2061,7 +2061,7 @@ export class WorkflowExecutor {
       // for adaptation reviews only, as BYOK can run without a workspace.
       await checkCurrent();
       dispatched = true;
-      const isLocalOnly = isLocalOnlyDispatch(usedModel, usedProviderId, Boolean(submission));
+      const isLocalOnly = isLocalOnlyDispatch(usedModel, usedProviderId, Boolean(submission), trace.resolvedProviderKind);
       if (!isLocalOnly) job = this.upsertJob({ ...job, dispatched: true, ...(submission ? { videoDispatch: { status: 'submitting', ...submission } } : {}) });
     };
     const checkCancellation = () => {

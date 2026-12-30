@@ -7,6 +7,14 @@ import path from 'node:path';
 import { describe, it, type TestContext } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { launchBrowser } from './helpers/browser.ts';
+import {
+  closeVideoEditor,
+  navigateToCanvas,
+  openVideoEditorFromCanvas,
+  trackUnexpectedDialogs,
+  waitForPersistedSubtitleStyles,
+  waitForSubtitleStyle,
+} from './helpers/editor-workbench.ts';
 import { createServer } from '../server/index.ts';
 import { storedCanvas, templateMediaSource } from '../server/projects/asset-paths.ts';
 import {
@@ -154,6 +162,7 @@ describe('Video Editor & 3D Director Workbench Desktop Insets & Preview Monitor'
     const { url } = await handle.listen(0, '127.0.0.1');
     const page = await browser.newPage();
     page.setDefaultTimeout(8000);
+    const dialogs = trackUnexpectedDialogs(page);
     // Control when the probe returns relative to preview metadata and manual edits.
     const probe = Promise.withResolvers<void>();
     await page.setRequestInterception(true);
@@ -195,28 +204,22 @@ describe('Video Editor & 3D Director Workbench Desktop Insets & Preview Monitor'
     const pageZoomAvailable = () => page.evaluate(() => document.body.dispatchEvent(new KeyboardEvent('keydown', {
       key: '=', ctrlKey: true, altKey: true, bubbles: true, cancelable: true,
     })));
-    const openCanvas = async () => {
-      await page.goto(`${url}/projects/${project.id}/canvas/${canvas.id}`, {
-        waitUntil: 'domcontentloaded',
-      });
-      await page.waitForSelector('.otv-editor-card-actions button', { visible: true });
+    const canvasUrl = `${url}/projects/${project.id}/canvas/${canvas.id}`;
+    const openCanvas = async (step = 'open canvas') => {
+      await navigateToCanvas(page, canvasUrl, dialogs, step);
     };
-    const open = async ({ checkFills = false } = {}) => {
-      await openCanvas();
+    const closeEditor = async (step = 'close video editor') => {
+      await closeVideoEditor(page, dialogs, step);
+    };
+    const open = async ({ checkFills = false, step = 'open video editor' } = {}) => {
+      await openCanvas(step);
       assert.ok(await pageZoomAvailable(), 'The canvas must leave the page zoom accelerator available');
       const canvasFills = checkFills ? await toggleFills('.otv-canvas-bottom-bar-track') : null;
-      // Initial canvas layout can move the card after it becomes visible.
-      // Let the locator wait for a stable bounding box before clicking.
-      await page.locator('.otv-editor-card-actions [data-testid="open-video-editor-btn"]').click();
-      await page.waitForSelector('[data-testid="video-editor-workbench"]', { visible: true });
-      await page.waitForFunction(() => {
-        const v = document.querySelector<HTMLVideoElement>('.otv-ve-stage-layer video');
-        return Boolean(v && v.readyState >= 2 && v.videoWidth > 0);
-      });
+      await openVideoEditorFromCanvas(page, dialogs, step);
       assert.ok(await pageZoomAvailable(), 'The timeline must leave the page zoom accelerator available');
       if (canvasFills) assert.deepEqual(await toggleFills('.otv-ve-seg-group'), canvasFills);
     };
-    return { tmp, handle, project, canvas, page, open, openCanvas, probe };
+    return { tmp, handle, project, canvas, page, open, openCanvas, closeEditor, dialogs, probe };
   }
 
   async function seedCaptions({ handle, project, canvas }: NonNullable<Awaited<ReturnType<typeof editorFixture>>>) {
@@ -417,48 +420,57 @@ describe('Video Editor & 3D Director Workbench Desktop Insets & Preview Monitor'
   it('previews, saves and restores individual and batch subtitle styles', async t => {
     const fixture = await editorFixture(t);
     if (!fixture) return;
-    const { handle, project, canvas, page, open, probe } = fixture;
+    const { handle, project, canvas, page, open, closeEditor, dialogs, probe } = fixture;
     await seedCaptions(fixture);
     const click = (selector: string) => page.locator(selector).click();
     const tab = '::-p-aria(字幕[role="tab"]), ::-p-aria(Subtitles[role="tab"])';
-    const firstCue = '.otv-ve-sub-cue-card';
     const cue = '.otv-ve-subtitle-cue';
-    const style = async (name: string) => {
-      await page.waitForSelector(cue + '.style-' + name);
-    };
-    const saved = async (expected: string[]) => {
-      const deadline = AbortSignal.timeout(8000);
-      for (;;) {
-        const document = await handle.store.getCanvas(project.id, canvas.id);
-        const timeline = document.nodes[0].data.editorTimeline!;
-        const styles = timeline.subtitles.map(sub => sub.style ?? timeline.defaultSubtitleStyle ?? 'classic');
-        if (JSON.stringify(styles) === JSON.stringify(expected)) return;
-        await delay(50, undefined, { signal: deadline });
-      }
-    };
+    const selectCue = (index: number) => click(`.otv-ve-sub-cue-card:nth-of-type(${index + 1})`);
+    const style = (name: string, step: string, text?: string) =>
+      waitForSubtitleStyle(page, name, dialogs, step, text);
+    const saved = (expected: string[], step: string) => waitForPersistedSubtitleStyles(async () => {
+      const document = await handle.store.getCanvas(project.id, canvas.id);
+      const timeline = document.nodes[0].data.editorTimeline!;
+      return timeline.subtitles.map(sub => sub.style ?? timeline.defaultSubtitleStyle ?? 'classic');
+    }, expected, step);
+
     probe.resolve();
-    await open();
+    await open({ step: 'initial editor open' });
     await click(tab);
-    await click(firstCue);
+    await selectCue(0);
     await click('button::-p-text(醒目黄字), button::-p-text(Vivid Yellow)');
-    await style('vivid');
+    await style('vivid', 'preview individual vivid style on cue 1', 'First caption');
     assert.equal(await page.$eval(cue, el => getComputedStyle(el).color), 'rgb(255, 220, 50)');
-    await saved(['vivid', 'classic']);
+    await saved(['vivid', 'classic'], 'persist individual subtitle style');
+    await closeEditor('close after individual subtitle style');
+    await open({ step: 'reopen after individual subtitle style' });
+    await style('vivid', 'restore individual vivid style on cue 1', 'First caption');
+    assert.equal(await page.$eval(cue, el => getComputedStyle(el).color), 'rgb(255, 220, 50)');
+    await click(tab);
+    await selectCue(1);
+    await style('classic', 'preserve classic style on cue 2 after individual reopen', 'Second caption');
+
+    await selectCue(0);
     await click('button::-p-text(应用到全部字幕), button::-p-text(Apply to all subtitles)');
-    await saved(['vivid', 'vivid']);
+    await saved(['vivid', 'vivid'], 'persist batch subtitle styles');
     await page.keyboard.down('Control');
     await page.keyboard.press('z');
     await page.keyboard.up('Control');
-    await saved(['vivid', 'classic']);
+    await saved(['vivid', 'classic'], 'undo batch subtitle styles');
     await page.keyboard.down('Control');
     await page.keyboard.down('Shift');
     await page.keyboard.press('z');
     await page.keyboard.up('Shift');
     await page.keyboard.up('Control');
-    await saved(['vivid', 'vivid']);
-    await click('[data-testid="close-video-editor-btn"]');
-    await open();
-    await style('vivid');
+    await saved(['vivid', 'vivid'], 'redo batch subtitle styles');
+    await closeEditor('close after batch subtitle style');
+    await open({ step: 'reopen after batch subtitle style' });
+    await style('vivid', 'restore batch vivid style on cue 1', 'First caption');
+    assert.equal(await page.$eval(cue, el => getComputedStyle(el).color), 'rgb(255, 220, 50)');
+    await click(tab);
+    await selectCue(1);
+    await style('vivid', 'restore batch vivid style on cue 2', 'Second caption');
+    assert.equal(await page.$eval(cue, el => getComputedStyle(el).color), 'rgb(255, 220, 50)');
   });
 
   for (const [duration, trim] of [[2, false], [8, false], [8, true]] as const) {
