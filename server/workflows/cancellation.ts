@@ -1,4 +1,5 @@
 import type { WorkflowJob } from '../../shared/types.ts';
+import { hasRemoteSubmission } from '../job-cancellation.ts';
 import { localH3Model } from '../providers/local-video-models.ts';
 
 export function isLocalOnlyDispatch(
@@ -61,4 +62,50 @@ export function summarizeWorkflowCancellation(
     stoppedDispatched,
     video,
   };
+}
+
+export function prepareJobCancellation(
+  job: WorkflowJob,
+  jobs: Iterable<WorkflowJob>,
+  abortControllers: ReadonlyMap<string, AbortController>,
+  cancelledDispatchedChildren: Map<string, Set<string>>,
+  seq: number,
+  formatMessage: (target?: WorkflowJob) => string,
+): { activeChildren: WorkflowJob[]; updated: WorkflowJob } {
+  const withRemoteSubmission = (target: WorkflowJob): WorkflowJob =>
+    hasRemoteSubmission(abortControllers.get(target.id)?.signal) && !target.dispatched
+      ? { ...target, dispatched: true }
+      : target;
+  const targetJob = withRemoteSubmission(job);
+  const workflowChildren = job.kind === 'workflow'
+    ? [...jobs].filter(child => child.workflowJobId === job.id).map(withRemoteSubmission)
+    : [];
+  const summary = summarizeWorkflowCancellation(workflowChildren, cancelledDispatchedChildren.get(job.id));
+  const video = job.kind === 'workflow' ? summary.video : targetJob;
+  recordCancelledDispatched(cancelledDispatchedChildren, targetJob);
+  const updated: WorkflowJob = {
+    ...job,
+    seq,
+    status: 'cancelled',
+    finishedAt: new Date().toISOString(),
+    queueAhead: undefined,
+    queueReason: undefined,
+    videoTask: video?.videoTask,
+    videoDispatch: video?.videoDispatch && { ...video.videoDispatch, status: 'stopped' },
+    ...(job.kind === 'workflow'
+      ? {
+          dispatched: summary.stoppedDispatched > 0 || undefined,
+          cancelledSummary: {
+            cancelledQueued: summary.cancelledQueued,
+            stoppedDispatched: summary.stoppedDispatched,
+          },
+        }
+      : targetJob.dispatched
+        ? { dispatched: true }
+        : {}),
+    message: job.kind === 'workflow'
+      ? formatMessage(summary.stoppedDispatched > 0 ? { ...job, dispatched: true } : undefined)
+      : formatMessage(targetJob),
+  };
+  return { activeChildren: summary.activeChildren, updated };
 }
