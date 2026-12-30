@@ -814,6 +814,8 @@ test('embedded OpenDesign TV agent with loopback Link', { timeout: 45000 }, asyn
     async function provider(kind: 'atlascloud' | 'openai-compatible', ids: string[], id: string = kind, keyless = false) {
       const routes: string[] = [];
       const models: string[] = [];
+      const limits: Array<[number | undefined, number | undefined]> = [];
+      const efforts: Array<unknown> = [];
       const apiKey = keyless ? undefined : 'fixture-' + id;
       let matches = true;
       const server = httpServer(async (req, res) => {
@@ -821,16 +823,55 @@ test('embedded OpenDesign TV agent with loopback Link', { timeout: 45000 }, asyn
         routes.push(req.url!);
         if (req.url === (kind === 'atlascloud' ? '/api/v1/models' : '/v1/models')) {
           res.setHeader('Content-Type', 'application/json');
-          const data = ids.map((id) => ({ id, model: id, type: 'text' }));
+          const data = ids.map((id) => ({ id, model: id, type: 'text',
+            ...(id === 'reasoner' && { context_length: 64000, max_completion_tokens: 12000, supports_reasoning: true }),
+            ...(id === 'reasoner-effort' && { context_length: 64000, max_completion_tokens: 12000, supports_reasoning: true, supports_reasoning_effort: true }),
+            ...(id === 'configured' && { max_completion_tokens: 10000 }),
+            ...(id === 'silent' && { max_completion_tokens: -1, max_tokens: '9000' }),
+            ...(id === 'legacy' && { max_tokens: 6000 }),
+          }));
           return res.end(JSON.stringify({ data }));
         }
         if (req.url !== '/v1/chat/completions') return res.writeHead(404).end();
         let raw = '';
         for await (const chunk of req) raw += chunk;
-        const { model } = JSON.parse(raw);
+        const body = JSON.parse(raw);
+        const { model, max_tokens, max_completion_tokens } = body;
+        limits.push([max_completion_tokens, max_tokens]);
         models.push(model);
+        if ((model === 'reasoner' || id.startsWith('strict-')) && 'reasoning_effort' in body) {
+          return res.writeHead(400).end('reasoning_effort is not supported');
+        }
+        if (model === 'reasoner-effort' || id === 'openai') {
+          efforts.push(body.reasoning_effort);
+        }
         if (model === 'no-credit') return res.writeHead(402).end('private response');
         res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+        if (model.startsWith('eof-') && models.indexOf(model) === models.length - 1) {
+          const delta = model === 'eof-text' ? { content: 'partial answer' } : {
+            tool_calls: [{ index: 0, id: 'snapshot', type: 'function',
+              function: { name: 'opentv_get_project_snapshot', arguments: '{}' } }],
+          };
+          const choices = [{ index: 0, delta: { role: 'assistant', ...delta }, finish_reason: null }];
+          return res.end('data: ' + JSON.stringify({ id: 'chat', model, choices }) + '\n\n');
+        }
+        if (['spent', 'silent', 'length', 'length-details', 'visible', 'below'].includes(model)) {
+          const delta = { role: 'assistant', reasoning_content: 'private thought',
+            content: model === 'visible' ? 'answer' : null };
+          const finish_reason = model.startsWith('length') ? 'length' : model === 'visible' ? 'stop' : null;
+          const choices = [{ index: 0, delta, finish_reason }];
+          res.write('data: ' + JSON.stringify({ id: 'chat', model, choices }) + '\n\n');
+          if (model === 'length-details') {
+            const usage = { completion_tokens_details: { reasoning_tokens: 512 } };
+            res.write('data: ' + JSON.stringify({ id: 'chat', model, choices: [], usage }) + '\n\n');
+          } else if (model === 'spent' || model === 'visible' || model === 'below') {
+            const completion_tokens = model === 'below' ? 4000 : 4096;
+            const usage = { prompt_tokens: 10, completion_tokens, total_tokens: completion_tokens + 10,
+              completion_tokens_details: { reasoning_tokens: model === 'visible' ? 4000 : completion_tokens } };
+            res.write('data: ' + JSON.stringify({ id: 'chat', model, choices: [], usage }) + '\n\n');
+          }
+          return res.end('data: [DONE]\n\n');
+        }
         const choices = [{ index: 0, delta: { role: 'assistant', content: kind }, finish_reason: 'stop' }];
         res.end('data: ' + JSON.stringify({ id: 'chat', model, choices }) + '\n\ndata: [DONE]\n\n');
       });
@@ -842,8 +883,12 @@ test('embedded OpenDesign TV agent with loopback Link', { timeout: 45000 }, asyn
       const baseUrl = 'http://127.0.0.1:' + address.port + (kind === 'atlascloud' ? '/' : '/v1/');
       await handle.providers.upsertProvider({
         id, name: id, enabled: true, kind, apiKey, baseUrl, defaultTextModel: ids[0],
+        ...(id === 'proxy' && { customModels: [{
+          id: 'configured', name: 'configured', displayName: 'configured', providerId: id, providerKind: kind,
+          modality: 'text', costTier: 'standard', categories: ['LLM'], defaultParams: { max_tokens: 7500 },
+        }] }),
       });
-      return { routes, models, authorized: () => matches };
+      return { routes, models, limits, efforts, authorized: () => matches };
     }
 
     const send = async (modelId: string, expected: string) => {
@@ -867,6 +912,61 @@ test('embedded OpenDesign TV agent with loopback Link', { timeout: 45000 }, asyn
     assert.equal(compat.routes.filter((route) => route === '/v1/models').length, 4);
     assert.deepEqual(atlas.models, ['atlas-text', 'atlas-text']);
     assert.ok(authorized && compat.authorized() && atlas.authorized());
+    await t.test('premature compatible EOF rejects partial answers and tool calls', async t => {
+      const ids = ['eof-text', 'eof-tool'];
+      const proxy = await provider('openai-compatible', ids, 'interrupted');
+      for (const id of ids) await t.test(id, async () => {
+        const modelId = agentProviderModelId('interrupted', id);
+        const chat = await handle.agentRuntime.createSession(project.id, { modelId });
+        const offset = events.length;
+        await assert.rejects(handle.agentRuntime.sendMessage(project.id, chat.id, { content: 'hello', modelId }),
+          { code: 'model_unavailable' });
+        const turn = events.slice(offset).filter(e => e.sessionId === chat.id);
+        assert.deepEqual(proxy.models.filter(model => model === id), [id]);
+        assert.equal(turn.filter(e => e.type === 'agent:tool').length, 0);
+        assert.equal(turn.some(e => e.type === 'agent:done'), false);
+      });
+    });
+    await t.test('compatible streams explain empty turns only with evidence of exhaustion', async t => {
+      const ids = ['spent', 'silent', 'below', 'length', 'length-details', 'visible', 'reasoner', 'reasoner-effort', 'legacy', 'configured'];
+      const limits: Record<string, [number | undefined, number | undefined]> = {
+        reasoner: [12000, undefined], 'reasoner-effort': [12000, undefined], legacy: [undefined, 6000], configured: [undefined, 7500],
+      };
+      const proxy = await provider('openai-compatible', ids, 'proxy');
+      for (const id of ids) await t.test(id, async () => {
+        const modelId = agentProviderModelId('proxy', id);
+        const chat = await handle.agentRuntime.createSession(project.id, { modelId });
+        const result = await handle.agentRuntime.sendMessage(project.id, chat.id, { content: 'hello', modelId, locale: 'en-US' });
+        const answer = result.messages.at(-1)!.content;
+        assert.doesNotMatch(answer, /private thought/);
+        assert.deepEqual(proxy.limits.at(-1), limits[id] ?? [4096, undefined]);
+        if (id === 'spent') {
+          assert.match(answer, /output token limit/i);
+          assert.match(answer, /4096.*4096.*reasoning/i);
+        } else if (id === 'length-details') {
+          assert.match(answer, /output token limit.*512 reasoning tokens/i);
+          assert.doesNotMatch(answer, /0 output tokens/);
+        } else if (id === 'length') assert.match(answer, /output token limit/i);
+        else if (id === 'silent' || id === 'below') assert.match(answer, /No final summary/);
+        else assert.equal(answer, id === 'visible' ? 'answer' : 'openai-compatible');
+      });
+      assert.deepEqual(proxy.models, ids);
+      assert.equal(typeof proxy.efforts[0], 'string');
+    });
+    await t.test('default models missing from the catalog omit reasoning_effort unless the provider supports it', async t => {
+      for (const [id, catalog, model] of [
+        ['strict-empty', [], 'o3'],
+        ['strict-missing', ['listed'], 'gpt-5'],
+        ['openai', ['listed'], 'gpt-5'],
+      ] as Array<[string, string[], string]>) await t.test(id, async () => {
+        const proxy = await provider('openai-compatible', catalog, id);
+        await handle.providers.upsertProvider({ id, defaultTextModel: model });
+        await send(agentProviderModelId(id, model), 'openai-compatible');
+        assert.deepEqual(proxy.models, [model]);
+        assert.deepEqual(proxy.efforts.map(effort => typeof effort), id === 'openai' ? ['string'] : []);
+        await handle.providers.upsertProvider({ id, enabled: false });
+      });
+    });
     await t.test('OPEND-7132: reselecting a disabled text provider starts a separate conversation', async t => {
       const custom = await provider('openai-compatible', ['private-text'], 'studio');
       const runtime = handle.agentRuntime;

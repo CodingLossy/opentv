@@ -15,6 +15,19 @@ export class TurnSummary {
   private updated = new Set<string>();
   private blocked = new Map<string, string>();
   private errors = new Set<string>();
+  private outputWarning?: string;
+
+  recordOutput(exhausted: boolean, output: number, reasoning?: number) {
+    this.outputWarning = undefined;
+    if (!exhausted) return;
+    const parts = [this.copy.outputLimit];
+    const hasOutput = Number.isSafeInteger(output) && output > 0;
+    if (hasOutput) parts.push(this.copy.outputTokens.replace('{count}', String(output)));
+    if (reasoning && Number.isSafeInteger(reasoning) && reasoning > 0 && (!hasOutput || reasoning <= output)) {
+      parts.push(this.copy.reasoningTokens.replace('{count}', String(reasoning)));
+    }
+    this.outputWarning = parts.join(' ');
+  }
 
   record(name: string, result: unknown, nodeId?: unknown) {
     if (!result || typeof result !== 'object') return;
@@ -69,7 +82,7 @@ export class TurnSummary {
     const sanitize = await resultSanitizer(projectDir);
     const clean = (value: string) => sanitize(value).replace(/\s+/g, ' ').replace(/[`<>[\]]/g, '').slice(0, 300);
     const { copy } = this;
-    const lines = [roundLimit ? copy.limit.replace('{rounds}', String(roundLimit)) : copy.noAnswer];
+    const lines = [roundLimit ? copy.limit.replace('{rounds}', String(roundLimit)) : this.outputWarning ?? copy.noAnswer];
     if (this.created || this.edges.size) {
       const graph = this.connected ? copy.connected : copy.created;
       lines.push(graph.replace('{nodes}', String(this.created)).replace('{edges}', String(this.edges.size)));

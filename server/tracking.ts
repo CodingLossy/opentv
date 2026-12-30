@@ -3,7 +3,7 @@ import { dshDiagnostics } from './agents/dsh-errors.ts';
 import { localDiagnostics } from './providers/local-diagnostics.ts';
 import type { TrackingIdentity, SaveInstallationAttributionOptions, RequestTrackingContext, BrowserRuntimeConfigOptions, OpenTvTrackerOptions } from './tracking-inputs.ts';
 export type { TrackingIdentity, SaveInstallationAttributionOptions, RequestTrackingContext, BrowserRuntimeConfigOptions, OpenTvTrackerOptions } from './tracking-inputs.ts';
-import { generationDiagnostics, workflowFailure } from './failure-diagnostics.ts';
+import { failureSite, generationDiagnostics, workflowFailure } from './failure-diagnostics.ts';
 import { mcpMutationProperties, type TurnFinished, type ToolCallFinished, type GenerationFinished, type ExportFinished, type WorkCreated, type WorkflowRunFinished } from './tracking-inputs.ts';
 import { preferenceVersion, readTelemetryPreferenceFileSync } from './tracking-preference.ts';
 import { waitForProxyOrAbort } from '../shared/desktop-startup.ts';
@@ -778,7 +778,7 @@ export class OpenTvTracker extends OpenTvTrackingClient {
           : { estimated_cost_usd: 'unknown', estimated_cost_usd_unknown_reason: input.outcome === 'success' ? 'not_priced' : input.outcome }),
         outcome: input.outcome,
         ...(input.outcome !== 'success' && input.error !== undefined
-          ? { error_category: classifyTrackingError(input.error) }
+          ? { error_category: classifyTrackingError(input.error), ...failureSite(input) }
           : {}),
       },
       input.ctx,
@@ -810,7 +810,7 @@ export class OpenTvTracker extends OpenTvTrackingClient {
         duration_ms: Math.max(0, Math.round(input.durationMs)),
         outcome: input.outcome,
         ...(input.outcome !== 'success' && input.error !== undefined
-          ? { error_category: classifyTrackingError(input.error) }
+          ? { error_category: classifyTrackingError(input.error), ...failureSite(input) }
           : {}),
       },
       input.ctx,
@@ -850,7 +850,7 @@ export class OpenTvTracker extends OpenTvTrackingClient {
         ...(input.clipCount !== undefined ? { clip_count: input.clipCount } : {}),
         ...(input.hasSubtitles !== undefined ? { has_subtitles: input.hasSubtitles } : {}),
         ...(input.outcome !== 'success' && input.error !== undefined
-          ? { error_category: input.assetReadFailed ? 'asset_read' : classifyTrackingError(input.error) }
+          ? { error_category: input.assetReadFailed ? 'asset_read' : classifyTrackingError(input.error), ...failureSite(input) }
           : {}),
       },
       input.ctx,
@@ -888,7 +888,7 @@ export class OpenTvTracker extends OpenTvTrackingClient {
         duration_ms: Math.max(0, Math.round(input.durationMs)),
         outcome: input.outcome,
         ...(input.outcome !== 'success' && input.error !== undefined
-          ? { error_category: classifyTrackingError(input.error) }
+          ? { error_category: classifyTrackingError(input.error), ...failureSite(input) }
           : {}),
       }, input.ctx);
   }

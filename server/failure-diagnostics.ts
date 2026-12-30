@@ -48,6 +48,33 @@ function uncodedReason(error: Error) {
   return 'other';
 }
 
+// The stack starts with the message, which can quote user content. Read only the frames after it,
+// and only from our own files. A constructor frame hides the code that raised the error.
+const ownFile = /[\\/](?:server|shared|mcp|cli|chunks)[\\/](?:[\w.-]+[\\/]){0,4}([\w.-]{1,80}\.(?:ts|mjs):\d{1,8}:\d{1,8})\)?$/;
+
+export function failureSite({ outcome, error }: { outcome: string; error?: unknown }): { failure_site?: string } {
+  if (outcome !== 'failure' || !(error instanceof Error)) return {};
+  let frames: string[];
+  try {
+    // The message may have changed since the stack was built. Then its end is unknown, so report nothing.
+    const { message, stack } = error;
+    const header = /^[\w$.]{1,80}(?: \[\w{1,80}\])?/.exec(stack ?? '')?.[0];
+    const start = header + (message && ': ' + message);
+    if (!header || !stack?.startsWith(start) || !/^\r?\n/.test(stack.slice(start.length))) return {};
+    frames = stack.slice(start.length).split(/\r?\n/).slice(1);
+  } catch {
+    // fail-open: an unreadable stack must not replace the original error or lose the event.
+    return {};
+  }
+  for (const frame of frames) {
+    if (/^\s+at new |[\\/]node_modules[\\/]/.test(frame)) continue;
+    const file = ownFile.exec(frame)?.[1];
+    const name = /^\s+at (?:async )?([\w$.<>]{1,80}) .*\(/.exec(frame)?.[1];
+    if (file) return { failure_site: name ? name + '@' + file : file };
+  }
+  return {};
+}
+
 const taskCodes = new Set([
   'insufficient_balance', 'insufficient_credits', 'tier_limit_exceeded', 'plan_required', 'forbidden', 'not_entitled',
   'unauthorized', 'auth_expired', 'invalid_token', 'token_expired', 'rate_limited', 'rate_limit_exceeded',

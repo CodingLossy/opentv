@@ -277,6 +277,11 @@ Seedance 2.6 活动沿用本页的 `home_banner` 和 `home_campaign` 事件。�
   `insufficient_balance | tier_limit_exceeded | auth_expired | cancelled | timeout | auth | rate_limit | server_error | media_tool | not_found | validation | network | runtime | input_policy_rejected | output_policy_rejected | content_policy | unknown`（绝不传原始异常文本或 stderr）。
   消息中的显式状态码（如 `HTTP 503`、`status 502`、`AtlasCloud error (500)`）优先于网关报错字样和请求编号。没有显式状态码时，`Bad Gateway`、`Service Unavailable`、`Gateway Timeout` 等上游错误归为 `server_error`。HTTP 429 仍归为 `rate_limit`，普通请求超时仍归为 `timeout`。
 
+- **出错位置 `failure_site`**：`generation_finished`、`workflow_run_finished`、`turn_finished`、`export_finished` 仅在 `outcome=failure` 且错误带有本应用的调用栈时附加，格式为 `函数名@文件名:行:列`，匿名函数省略函数名。取抛错后第一个属于本应用的位置，跳过错误构造函数、`node_modules` 和 Node 内置模块。
+  - 打包版的文件名是构建产物，行列只在同一 `app_version` 内可比。跨版本按 `@` 前的函数名聚合。
+  - 只上传函数名、文件名和行列，不上传目录、调用栈其余部分或报错原文。报错原文可能含有形似调用栈的文字，因此先跳过原文再读取。原文在抛出后被改写、与调用栈开头对不上时省略该字段。唯一分辨不出的情况是多行原文被改短成它的前几行。
+  - 打包后第三方依赖没有 `node_modules` 路径，因此可能显示依赖内部的函数名（如 JSZip 的 `getCompression`），不一定是本应用的函数。
+
 - **自 0.1.4 起的口径变更**：以下上游 HTTP 5xx 统一改记为 `server_error`。跨版本对比 `rate_limit`、`timeout`、`network`、`runtime` 的趋势时，请以 0.1.4 为分界，按版本拆分查看，避免把分类变化误读为故障减少。
 
   | 0.1.4 之前的分类 | 自 0.1.4 起改记为 `server_error` 的错误 |

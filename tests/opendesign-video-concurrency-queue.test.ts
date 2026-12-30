@@ -631,6 +631,61 @@ test('OPEND-7395: single queued child cancel restores completed take, releases r
   }
 });
 
+test('stopping a dispatched child before its parent workflow retains the charge warning', async (t) => {
+  const { studio, state, createVideoNode } = await createQuotaFixture(t, { videoQuota: 1 });
+  const { project, canvas } = await studio.store.createProject({ name: 'Cancel Child Then Workflow' });
+  const nodes = [
+    createVideoNode('v1', '镜1', 'shot 1'),
+    createVideoNode('v2', '镜2', 'shot 2'),
+  ];
+  await studio.store.updateCanvas(project.id, canvas.id, { nodes });
+
+  const hold = Promise.withResolvers<void>();
+  const accepted = Promise.withResolvers<string>();
+  let acceptedOne = false;
+  state.holdVideoCompletion = hold.promise;
+  state.onVideoAccepted = (_id, prompt) => {
+    if (!acceptedOne) {
+      acceptedOne = true;
+      accepted.resolve(prompt);
+    }
+  };
+
+  let wfId = '';
+  const wfPromise = assert.rejects(
+    studio.executor.runWorkflow(project.id, canvas.id, {
+      guarded: true,
+      nodeIds: ['v1', 'v2'],
+      onWorkflowStarted: (id) => { wfId = id; },
+    }),
+  );
+  await accepted.promise;
+
+  let dispatchedChild: WorkflowJob | undefined;
+  await t.waitFor(() => {
+    const children = studio.executor.listJobs(project.id).filter((j) => j.workflowJobId === wfId);
+    dispatchedChild = children.find((j) => j.status === 'running' && Boolean(j.videoTask));
+    assert.ok(dispatchedChild);
+    assert.equal(children.filter((j) => j.status === 'queued').length, 1);
+  });
+
+  // Cancel the dispatched child first -> retains charge warning on child job.
+  assert.equal(studio.executor.cancelJob(dispatchedChild!.id), true);
+  const cancelledChild = studio.executor.getJob(dispatchedChild!.id)!;
+  assert.equal(cancelledChild.status, 'cancelled');
+  assert.match(cancelledChild.message ?? '', /Charges may still apply/i);
+
+  // Now cancel the parent workflow -> must STILL report stoppedDispatched: 1 and charge warning!
+  assert.equal(studio.executor.cancelJob(wfId), true);
+  const cancelledWf = studio.executor.getJob(wfId)!;
+  assert.equal(cancelledWf.cancelledSummary?.stoppedDispatched, 1);
+  assert.match(cancelledWf.message ?? '', /Charges may still apply/i);
+
+  state.holdVideoCompletion = undefined;
+  hold.resolve();
+  await wfPromise;
+});
+
 test('OPEND-7395: cloud-lag grace retries once after local slot release, while cold-start 429 and non-429 errors fail fast with zero retries', async (t) => {
   const { studio, state, createVideoNode } = await createQuotaFixture(t, { videoQuota: 1 });
   const { project, canvas } = await studio.store.createProject({ name: 'Grace & Fail-Fast' });

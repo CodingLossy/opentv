@@ -244,6 +244,66 @@ for (const action of ['node', 'workflow', 'shutdown'] as const) {
     const job = executor.getJob('run');
     assert.equal(job?.status, 'cancelled');
     assert.match(job?.message ?? '', /Charges may still apply/);
-    if (action === 'workflow') assert.deepEqual(job?.cancelledSummary, { cancelledQueued: 0, stoppedDispatched: 1 });
+    if (action === 'workflow') {
+      assert.equal(job?.dispatched, true);
+      assert.deepEqual(job?.cancelledSummary, { cancelledQueued: 0, stoppedDispatched: 1 });
+    }
   });
+}
+
+for (const order of ['workflow-first', 'node-then-workflow'] as const) {
+  for (const cancelStatus of [202, 400] as const) {
+    test(`fal retains charge warning and never resubmits on ${order} stop with HTTP ${cancelStatus}`, async t => {
+      const root = await mkdtemp(path.join(tmpdir(), 'opentv-fal-order-'));
+      t.after(() => rm(root, { recursive: true, force: true }));
+      const store = new ProjectStore(path.join(root, 'projects'));
+      const service = new ProviderService(path.join(root, 'config.json'));
+      const provider = { id: 'fal', kind: 'fal', enabled: true, hasApiKey: true, apiKey: 'fixture', baseUrl };
+      t.mock.method(service, 'listProviders', async () => [provider]);
+      t.mock.method(service, 'resolveModel', async () => ({
+        provider, model: { id: opts.model, providerId: provider.id, providerKind: provider.kind, modality: 'video' },
+      }));
+      const executor = new WorkflowExecutor(store, createWorkflowProviderAdapter(service));
+      t.after(() => { executor.close(); });
+      const { project, canvas } = await store.createProject({ name: 'StopOrder' });
+      const { node: first } = await store.addNode(project.id, canvas.id, {
+        type: 'video', data: { providerId: 'fal', model: opts.model, prompt: opts.prompt, mode: 'text-to-video' },
+      });
+      const { node: downstream } = await store.addNode(project.id, canvas.id, {
+        type: 'video', data: { providerId: 'fal', model: opts.model, prompt: 'Next shot', mode: 'text-to-video' },
+      });
+      await store.updateCanvas(project.id, canvas.id, {
+        edges: [{ id: 'edge-1', source: first.id, target: downstream.id }],
+      });
+      let childId = '';
+      const calls = queue(t, (url, init) => {
+        if (init.method === 'POST') return Response.json(receipt);
+        if (url === receipt.status_url) {
+          const child = executor.listJobs(project.id).find(j => j.workflowJobId === 'run' && j.nodeId === first.id);
+          assert.ok(child);
+          childId = child.id;
+          if (order === 'node-then-workflow') {
+            assert.equal(executor.cancelJob(child.id), true);
+            assert.equal(executor.cancelJob('run'), true);
+          } else {
+            assert.equal(executor.cancelJob('run'), true);
+          }
+          init.signal?.throwIfAborted();
+          throw new Error('poll still active');
+        }
+        return new Response(null, { status: cancelStatus });
+      });
+      await assert.rejects(executor.runWorkflow(project.id, canvas.id, { jobId: 'run', all: true }));
+      assert.deepEqual(calls, [submit, poll, cancel]);
+      const wfJob = executor.getJob('run');
+      assert.equal(wfJob?.status, 'cancelled');
+      assert.equal(wfJob?.dispatched, true);
+      assert.match(wfJob?.message ?? '', /Charges may still apply/);
+      assert.deepEqual(wfJob?.cancelledSummary, { cancelledQueued: 0, stoppedDispatched: 1 });
+      const childJob = executor.getJob(childId);
+      assert.equal(childJob?.status, 'cancelled');
+      assert.equal(childJob?.dispatched, true);
+      assert.match(childJob?.message ?? '', /Charges may still apply/);
+    });
+  }
 }

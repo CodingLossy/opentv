@@ -84,7 +84,7 @@ import { IconButton } from 'open-design-ui/icon-button';
 import { Popover, PopoverContent, PopoverTrigger } from 'open-design-ui/popover';
 import { PortalContainer } from '../../productRoot';
 import { useRejectedDraft, moveBlockedDraft, canMoveDraft } from './useRejectedDraft';
-import { useCanvasDraftField } from './useCanvasDraftField';
+import { resolveComposerScope, useCanvasDraftField } from './useCanvasDraftField';
 import { DirectorFundingNotice } from './AgentFeedback';
 import { AgentModelPicker } from './AgentModelPicker';
 import {
@@ -98,7 +98,7 @@ import { FilePreviewModal } from './FilePreviewModal';
 import { SessionDrawer } from './SessionDrawer';
 import { useReadTaskResults } from './useReadTaskResults';
 import { LazyStyle } from '@/components/common/LazyStyle';
-import { canvasTaskKey, CanvasContinuation, type CanvasTask } from './CanvasContinuation';
+import { canvasTaskKey, CanvasContinuation, useCanvasTasks, type CanvasTask } from './CanvasContinuation';
 import agentPanelCss from './agent-panel.css?inline';
 import slashSkillsCss from '../home/slash-skills.css?inline';
 
@@ -193,15 +193,16 @@ export const AgentPanel: React.FC<{ dock: 'sidebar' | 'floating' }> = ({ dock })
   });
   // A session can arrive before account status. Its verified owner already
   // identifies the user and workspace, including when the account refreshes.
-  const composerKey = (setup?.originScope ?? activeSession?.accountOwner ?? agentDraftScope(accountStatus)) +
-    agentDraftKey(activeProjectId, activeCanvasId ?? undefined, setup ? setup.originSessionId : activeSession?.id);
-  const [input, setInput] = useCanvasDraftField<string>(composerKey, setup?.draft.content ?? activeSession?.localDraft?.content ?? '');
+  const accountScope = accountStatus === null ? null : agentDraftScope(accountStatus);
+  const composerScope = resolveComposerScope(accountScope !== null, accountScope ?? 'local', activeSession?.accountOwner, setup?.originScope);
+  const composerSuffix = agentDraftKey(activeProjectId, activeCanvasId ?? undefined, setup ? setup.originSessionId : activeSession?.id);
+  const [input, setInput] = useCanvasDraftField<string>(composerScope, composerSuffix, setup?.draft.content ?? activeSession?.localDraft?.content ?? '', accountScope);
   const [sending, setSending] = useState(false);
   const [updating, setUpdating] = useState(false);
   const [switchingModel, setSwitchingModel] = useState(false);
   const switchingModelRef = useRef(false);
-  const [mentions, setMentions] = useCanvasDraftField<MentionItem[]>(composerKey, setup?.draft.mentions ?? activeSession?.localDraft?.mentions ?? []);
-  const [attachments, setAttachments] = useCanvasDraftField<AssetRef[]>(composerKey, setup?.draft.attachments ?? activeSession?.localDraft?.attachments ?? []);
+  const [mentions, setMentions] = useCanvasDraftField<MentionItem[]>(composerScope, composerSuffix, setup?.draft.mentions ?? activeSession?.localDraft?.mentions ?? [], accountScope);
+  const [attachments, setAttachments] = useCanvasDraftField<AssetRef[]>(composerScope, composerSuffix, setup?.draft.attachments ?? activeSession?.localDraft?.attachments ?? [], accountScope);
   const draftKey = agentDraftKey(activeProjectId, canvas?.id, activeSession?.id);
   const rejected = useAppStore((s) => s.rejectedTurns[draftKey]);
   const fundingWait = useAppStore(s => s.fundingWaits?.[draftKey]);
@@ -235,12 +236,7 @@ export const AgentPanel: React.FC<{ dock: 'sidebar' | 'floating' }> = ({ dock })
   const [editingQueueText, setEditingQueueText] = useState('');
   const [draftMode, setDraftMode] = useState<AgentExecutionMode>('auto');
 
-  const [tasks, setTasks] = useState<Record<string, CanvasTask | undefined>>({});
-  const setTask = useCallback((key: string, task?: CanvasTask) => {
-    setTasks(current => ({ ...current, [key]: task }));
-  }, []);
-  const taskKey = canvasTaskKey(activeSession, accountStatus);
-  const task = tasks[taskKey];
+  const { taskKey, task, setTask } = useCanvasTasks(activeSession, accountStatus);
   const createdByAgent = !!activeProject?.canvases.find(ref => ref.id === activeCanvasId)?.agentSourceCanvasId;
 
   const activeChoiceCardDraftRef = useRef<AgentChoiceCardDraft | null>(null);
@@ -908,7 +904,7 @@ export const AgentPanel: React.FC<{ dock: 'sidebar' | 'floating' }> = ({ dock })
           uploaded.push(item);
         }
         void refreshProjectAssets(ctx.activeProjectId);
-        setAttachments((prev) => {
+        ctx.setAttachments((prev) => {
           const next = [...prev];
           for (const item of uploaded) {
             if (!next.some((existing) => existing.relativePath === item.relativePath)) {

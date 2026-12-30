@@ -256,7 +256,11 @@ async function executeTurn(turn: PiTurn): Promise<void> {
       id: info.id, name: info.name, reasoning: info.reasoning, input: info.input,
       contextWindow: info.contextWindow ?? 32768, maxTokens: info.maxTokens ?? 4096,
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-      compat: transport.compat,
+      compat: transport.compat && {
+        ...transport.compat,
+        maxTokensField: info.maxTokensField,
+        ...(info.supportsReasoningEffort !== undefined ? { supportsReasoningEffort: info.supportsReasoningEffort } : {}),
+      },
     }],
   });
   // The completions SDK requires a non-empty value even for anonymous servers.
@@ -266,10 +270,19 @@ async function executeTurn(turn: PiTurn): Promise<void> {
   if (!model) throw new AgentTurnError('model_unavailable', 'Model unavailable.');
   assistantMsg.modelId = source.providerId ? agentProviderModelId(source.providerId, model.id) : 'opendesign:' + model.id;
   let failure: AgentTurnError | undefined;
+  let outputLimit: number | undefined;
   // Pi formats provider errors as text. Capture structured billing fields before that conversion.
   const stream = runtime.streamSimple.bind(runtime);
   runtime.streamSimple = (model, messages, options) => stream(model, messages, {
     ...options,
+    async onPayload(payload, target) {
+      // Pi can reduce the model limit to fit the remaining context on each round.
+      const override = await options?.onPayload?.(payload, target);
+      const body = (override ?? payload) as Record<string, unknown>;
+      const limit = body.max_completion_tokens ?? body.max_tokens;
+      outputLimit = typeof limit === 'number' && Number.isSafeInteger(limit) && limit > 0 ? limit : undefined;
+      return override;
+    },
     async fetch(input, init) {
       const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
       if (!key) headers.delete('authorization');
@@ -368,11 +381,22 @@ async function executeTurn(turn: PiTurn): Promise<void> {
         payload: { projectId, sessionId, messageId, delta: emittedDelta },
       });
     } else if (event.type === 'message_end' && event.message.role === 'assistant') {
-      hasFinalText = !event.message.content.some(part => part.type === 'toolCall') &&
-        event.message.content.some(part => part.type === 'text' && part.text.trim());
+      const hasTools = event.message.content.some(part => part.type === 'toolCall');
+      hasFinalText = !hasTools && event.message.content.some(part => part.type === 'text' && part.text.trim());
       const { input, output, totalTokens } = event.message.usage;
       report(() => callbacks.onUsageUpdate({ inputTokens: input, outputTokens: output, totalTokens }));
-      if (event.message.stopReason === 'error') failure ??= new AgentTurnError('model_unavailable', 'Model request failed.');
+      const empty = !hasTools && !hasFinalText;
+      const { stopReason, rawStopReason } = event.message;
+      const length = stopReason === 'length' || rawStopReason === 'length' ||
+        rawStopReason === 'max_tokens' || rawStopReason === 'max_output_tokens';
+      // Keep Pi's finish check before tool dispatch. Only empty proxy replies can use the fallback.
+      const missingFinish = transport.compat && source.providerId && source.providerId !== 'atlascloud' &&
+        event.message.errorMessage === 'Stream ended without finish_reason';
+      if (stopReason === 'error' && !(empty && (length || missingFinish))) {
+        failure ??= new AgentTurnError('model_unavailable', 'Model request failed.');
+      }
+      progress.recordOutput(empty && (length || (outputLimit !== undefined && output === outputLimit)),
+        output, event.message.usage.reasoning);
     } else if (event.type === 'tool_execution_start' || event.type === 'tool_execution_update' ||
         event.type === 'tool_execution_end') {
       const calls = assistantMsg.toolCalls ??= [];

@@ -18,6 +18,21 @@ function manual(id: string, modality: ModelModality, extra: Partial<ModelDescrip
   };
 }
 
+test('manual text limits respect advertised bounds unless defaultParams overrides output', () => {
+  const rows = readCompatibleCatalog([{ id: 'chat', context_length: 32000, max_completion_tokens: 8000 }]);
+  const resolve = (maxTokens: number, defaultParams?: ModelDescriptor['defaultParams']) => {
+    const customModels = [manual('chat', 'text', {
+      defaultParams, compatible: { source: 'manual', protocol: 'chat-completions',
+        declared: { contextWindow: 64000, maxTokens, maxTokensField: 'max_tokens' } },
+    })];
+    const caps = compatibleCatalog({ ...relay, customModels }, rows)[0].compatible!.declared;
+    return [caps.contextWindow, caps.maxTokens, caps.maxTokensField];
+  };
+  assert.deepEqual(resolve(12000), [32000, 8000, 'max_completion_tokens']);
+  assert.deepEqual(resolve(6000), [32000, 6000, 'max_tokens']);
+  assert.deepEqual(resolve(6000, { max_tokens: 10000 }), [32000, 10000, 'max_tokens']);
+});
+
 test('output metadata takes precedence over names and inputs across all four modalities', () => {
   const models = compatibleCatalog(relay, readCompatibleCatalog([
     { id: 'image-chat', modality: ' TEXT ', type: 'video' },

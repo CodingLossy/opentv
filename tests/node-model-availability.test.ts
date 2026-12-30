@@ -1,4 +1,5 @@
 import { createTestViteModuleLoader } from './helpers/vite-loader.ts';
+import { clickVisibleElement, openDockPopoverTarget } from './helpers/dock-popover.ts';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
@@ -2049,11 +2050,10 @@ describe('OPEND-7183 node model availability & catalog state guard', () => {
       assert.equal(ready.catalogState, 'ready');
       assert.equal(ready.disabled, true);
       assert.match(ready.text, /选择音色/);
-      await page.click('[data-testid="dock-params-btn"]');
       const panel = '.otv-dock-popover-params';
-      await page.waitForSelector(panel + ' [title="Puck"]');
+      await openDockPopoverTarget(page, panel, panel + ' [title="Puck"]', 'Atlas voice Puck');
       assert.equal(await page.$(panel + ' .otv-chip[title][aria-pressed="true"]'), null);
-      await page.click(panel + ' [title="Puck"]');
+      await clickVisibleElement(page, panel + ' [title="Puck"]', 'Puck voice chip inside parameters popover');
       assert.equal((await readDockRun()).disabled, true);
       await page.$$eval(panel + ' button', buttons => {
         const confirm = buttons.find(button => button.textContent?.includes('确认音色'));

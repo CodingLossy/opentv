@@ -45,8 +45,34 @@ test('PR-682: AtlasCloud video duration controls follow HappyWan and Seedance de
     await page.goto(`${url}/projects/${project.id}/canvas/${canvas.id}`);
     await page.waitForSelector('.react-flow__node[data-id="video"]');
     await page.$eval('.react-flow__node[data-id="video"]', element => (element as HTMLElement).click());
-    await page.waitForSelector('[data-testid="dock-models-btn"]');
+    await page.waitForSelector('.otv-param-dock[data-catalog-state="ready"] [data-testid="dock-params-btn"]', { visible: true });
     return page;
+  };
+  const openDurationSlider = async (page: Awaited<ReturnType<typeof browser.newPage>>, modelId: string) => {
+    // Canvas auto-fit can move the dock between Puppeteer's hit test and mouse dispatch.
+    const clicked = await page.evaluate(() => {
+      const button = document.querySelector<HTMLButtonElement>('[data-testid="dock-params-btn"]');
+      if (!button || button.disabled || !button.checkVisibility()) return false;
+      button.click();
+      return true;
+    });
+    assert.ok(clicked, `Expected a visible, enabled parameters button for ${modelId}`);
+    try {
+      await page.waitForSelector('[data-testid="dock-params-popover"]', { visible: true });
+      await page.waitForSelector('[data-testid="dock-params-popover"] input[type="range"]', { visible: true });
+    } catch (error) {
+      if (!(error instanceof Error && error.name === 'TimeoutError')) throw error;
+      const state = await page.evaluate(() => {
+        const popover = document.querySelector<HTMLElement>('[data-testid="dock-params-popover"]');
+        const dock = document.querySelector<HTMLElement>('.otv-param-dock');
+        return {
+          popoverPresent: Boolean(popover),
+          popoverVisible: Boolean(popover?.checkVisibility()),
+          catalogState: dock?.getAttribute('data-catalog-state') ?? 'unknown',
+        };
+      });
+      assert.fail(`Timed out waiting for duration slider on ${modelId} (popoverPresent=${state.popoverPresent}, popoverVisible=${state.popoverVisible}, catalogState=${state.catalogState})`);
+    }
   };
   const expectCost = async (page: Awaited<ReturnType<typeof browser.newPage>>, duration: number) => {
     await page.waitForFunction(expected => {
@@ -64,8 +90,7 @@ test('PR-682: AtlasCloud video duration controls follow HappyWan and Seedance de
   };
 
   const happyPage = await openDock(happywan.id, 'AtlasCloud HappyWan');
-  await happyPage.locator('[data-testid="dock-params-btn"]').click();
-  await happyPage.waitForSelector('[data-testid="dock-params-popover"] input[type="range"]');
+  await openDurationSlider(happyPage, happywan.id);
   assert.equal(await happyPage.$eval('[data-testid="dock-params-popover"] input[type="range"]', element => element.getAttribute('max')), '45');
   assert.equal(happywanMax, 45);
   await capture(happyPage, 'happywan-duration-max.png');
@@ -80,8 +105,7 @@ test('PR-682: AtlasCloud video duration controls follow HappyWan and Seedance de
   await happyPage.close();
 
   const seedancePage = await openDock(seedance.id, 'AtlasCloud Seedance 2.5');
-  await seedancePage.locator('[data-testid="dock-params-btn"]').click();
-  await seedancePage.waitForSelector('[data-testid="dock-params-popover"] input[type="range"]');
+  await openDurationSlider(seedancePage, seedance.id);
   assert.equal(await seedancePage.$eval('[data-testid="dock-params-popover"] input[type="range"]', element => element.getAttribute('max')), '30');
   assert.equal(seedanceMax, 30);
   await capture(seedancePage, 'seedance-duration-max.png');

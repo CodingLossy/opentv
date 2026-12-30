@@ -25,7 +25,33 @@ export type CrossProcessLockOptions = {
   lockDir?: string;
 };
 
+const MAX_CONCURRENT_LOCK_BATCHES = 2;
+
 let sqliteModulePromise: Promise<typeof import('node:sqlite')> | undefined;
+let activeLockBatches = 0;
+const lockBatchWaiters: Array<() => void> = [];
+
+async function withInProcessLockSlot<T>(deadline: number, work: (effectiveDeadline: number) => Promise<T>): Promise<T> {
+  const enteredAt = performance.now();
+  if (activeLockBatches >= MAX_CONCURRENT_LOCK_BATCHES) {
+    await new Promise<void>(resolve => {
+      lockBatchWaiters.push(resolve);
+    });
+  } else {
+    activeLockBatches += 1;
+  }
+  const waited = performance.now() - enteredAt;
+  try {
+    return await work(deadline + waited);
+  } finally {
+    const next = lockBatchWaiters.shift();
+    if (next) {
+      next();
+    } else {
+      activeLockBatches -= 1;
+    }
+  }
+}
 
 function loadSqlite() {
   return sqliteModulePromise ??= import('node:sqlite');
@@ -214,28 +240,30 @@ export async function withCrossProcessMediaLocks<T>(
 ): Promise<T> {
   const sorted = [...new Set(keys)].sort();
   if (!sorted.length) return work();
-  const held: ReleaseLock[] = [];
-  let sqliteDir: string | undefined;
-  const preferIpc = options?.backend !== 'sqlite';
-  const allowSqlite = options?.backend !== 'ipc';
-  try {
-    for (const key of sorted) {
-      let release: ReleaseLock | undefined;
-      if (preferIpc) {
-        const address = ipcLockAddress(key);
-        if (address) release = await acquireIpcLock(address, deadline);
+  return withInProcessLockSlot(deadline, async effectiveDeadline => {
+    const held: ReleaseLock[] = [];
+    let sqliteDir: string | undefined;
+    const preferIpc = options?.backend !== 'sqlite';
+    const allowSqlite = options?.backend !== 'ipc';
+    try {
+      for (const key of sorted) {
+        let release: ReleaseLock | undefined;
+        if (preferIpc) {
+          const address = ipcLockAddress(key);
+          if (address) release = await acquireIpcLock(address, effectiveDeadline);
+        }
+        if (!release && allowSqlite) {
+          sqliteDir ??= await resolveSqliteLockDir(options?.lockDir);
+          release = await acquireSqliteLock(key, sqliteDir, effectiveDeadline);
+        }
+        if (!release) {
+          throw Object.assign(new Error('No cross-process media lock backend is available.'), { code: 'ENOSYS' });
+        }
+        held.push(release);
       }
-      if (!release && allowSqlite) {
-        sqliteDir ??= await resolveSqliteLockDir(options?.lockDir);
-        release = await acquireSqliteLock(key, sqliteDir, deadline);
-      }
-      if (!release) {
-        throw Object.assign(new Error('No cross-process media lock backend is available.'), { code: 'ENOSYS' });
-      }
-      held.push(release);
+      return await work();
+    } finally {
+      for (const release of held.reverse()) await release();
     }
-    return await work();
-  } finally {
-    for (const release of held.reverse()) await release();
-  }
+  });
 }

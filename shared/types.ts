@@ -944,7 +944,7 @@ export interface AgentSession {
 export interface WorkflowJob {
   nodeFailures?: import('./workflow-scope.ts').NodeFailure[];
   batchWarning?: number;
-  workflowJobId?: string;
+  workflowJobId?: string; dispatched?: boolean;
   videoDispatch?: { status: 'submitting' | 'stopped'; workspaceId?: string };
   videoTask?: Pick<VideoOrder, 'taskId' | 'workspaceId' | 'status' | 'actualCostUsd'>;
   /** Monotonic executor update sequence so delayed HTTP poll snapshots never overwrite newer state transitions. */

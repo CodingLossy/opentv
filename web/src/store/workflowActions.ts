@@ -725,12 +725,15 @@ export async function cancelJob(
       }
     }
     const task = res.job?.videoTask;
-    if (wasQueued && !res.job?.videoDispatch && !task) {
+    if (wasQueued && !res.job?.dispatched && !res.job?.videoDispatch && !task) {
       get().pushToast(copy.queuedCancelledToast, 'info');
     } else if (res.job?.videoDispatch?.status === 'stopped') {
       get().pushToast(copy.stoppedDuringSubmit(res.job.videoDispatch.workspaceId || copy.original), 'warning');
     } else if (task) {
       get().pushToast(copy.stoppedToast(task.workspaceId || copy.original), 'warning');
+      void get().refreshProjects();
+    } else if (res.job?.dispatched) {
+      get().pushToast(copy.stopped, 'warning');
       void get().refreshProjects();
     } else {
       get().pushToast(get().locale === 'zh-CN' ? '已取消任务' : 'Job cancelled', 'info');

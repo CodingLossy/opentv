@@ -14,14 +14,14 @@ import { formatUserError } from '../web/src/utils/errorDisplay.ts';
 import { canvasFixture, loadUi } from './helpers/agent-context-fixture.ts';
 import { VALID_MP4_BUFFER, VALID_PNG_BUFFER } from './fixtures/media.ts';
 
-async function fixture(t: TestContext, type: 'image' | 'video', batchCount = 1) {
+async function fixture(t: TestContext, type: 'image' | 'video' | 'audio', batchCount = 1) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'workflow-failures-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const store = new ProjectStore(root);
   const { project, canvas } = await store.createProject({ name: 'Station' });
   const ids = [project.id, canvas.id] as const;
   await store.addNode(...ids, { type, id: 'shot', data: {
-    batchCount, prompt: 'Train', mode: type === 'video' ? 'text-to-video' : 'text-to-image',
+    batchCount, prompt: 'Train', mode: type === 'video' ? 'text-to-video' : type === 'image' ? 'text-to-image' : undefined,
   } });
   const unexpected = async () => { throw new Error('Unexpected generation'); };
   const providers: ProviderGatewayLike = {
@@ -365,4 +365,170 @@ for (const count of [1, 2]) test('an order arriving during preflight has ' + (co
   const warning = count === 1 ? 0 : 2;
   assert.equal(executor.getJob('check')?.batchWarning, warning);
   assert.equal((await store.getCanvas(...ids)).nodes[0].data.batchWarning, warning);
+});
+
+test('image node stopped before parent workflow retains charge warning without videoDispatch', async t => {
+  const { executor, ids, providers } = await fixture(t, 'image', 1);
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  let calls = 0;
+  providers.generateImage = async input => {
+    calls++;
+    await input.beforeDispatch?.();
+    entered.resolve();
+    await release.promise;
+    throw new Error('aborted');
+  };
+  let wfId = '';
+  const wf = assert.rejects(
+    executor.runWorkflow(...ids, { all: true, onWorkflowStarted: id => { wfId = id; } }),
+  );
+  await entered.promise;
+  const child = executor.listJobs(ids[0]).find(j => j.workflowJobId === wfId);
+  assert.ok(child);
+  assert.equal(child.dispatched, true);
+  assert.equal(child.videoDispatch, undefined);
+  assert.equal(executor.cancelJob(child.id), true);
+  assert.match(executor.getJob(child.id)?.message ?? '', /Charges may still apply/i);
+
+  assert.equal(executor.cancelJob(wfId), true);
+  const wfJob = executor.getJob(wfId)!;
+  assert.equal(wfJob.dispatched, true);
+  assert.equal(wfJob.cancelledSummary?.stoppedDispatched, 1);
+  assert.match(wfJob.message ?? '', /Charges may still apply/i);
+  release.resolve();
+  await wf;
+  assert.equal(calls, 1);
+});
+
+test('parent workflow stopped directly while image child is dispatched retains charge warning', async t => {
+  const { executor, ids, providers } = await fixture(t, 'image', 1);
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  providers.generateImage = async input => {
+    await input.beforeDispatch?.();
+    entered.resolve();
+    await release.promise;
+    throw new Error('aborted');
+  };
+  let wfId = '';
+  const wf = assert.rejects(
+    executor.runWorkflow(...ids, { all: true, onWorkflowStarted: id => { wfId = id; } }),
+  );
+  await entered.promise;
+  assert.equal(executor.cancelJob(wfId), true);
+  const wfJob = executor.getJob(wfId)!;
+  assert.equal(wfJob.dispatched, true);
+  assert.equal(wfJob.cancelledSummary?.stoppedDispatched, 1);
+  assert.match(wfJob.message ?? '', /Charges may still apply/i);
+  release.resolve();
+  await wf;
+});
+
+test('audio node stopped after beforeDispatch retains charge warning', async t => {
+  const { executor, ids, providers } = await fixture(t, 'audio', 1);
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  providers.generateAudio = async input => {
+    await input.beforeDispatch?.();
+    entered.resolve();
+    await release.promise;
+    throw new Error('aborted');
+  };
+  const run = assert.rejects(executor.runNode(...ids, 'shot', { jobId: 'aud-1' }));
+  await entered.promise;
+  assert.equal(executor.cancelJob('aud-1'), true);
+  const job = executor.getJob('aud-1')!;
+  assert.equal(job.dispatched, true);
+  assert.match(job.message ?? '', /Charges may still apply/i);
+  release.resolve();
+  await run;
+});
+
+test('cancelling an image workflow before dispatch or after onDispatchRejected preserves no-charge message', async t => {
+  const { executor, ids, providers } = await fixture(t, 'image', 1);
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  providers.generateImage = async input => {
+    await input.beforeDispatch?.();
+    input.onDispatchRejected?.();
+    entered.resolve();
+    await release.promise;
+    throw new Error('aborted');
+  };
+  let wfId = '';
+  const wf = assert.rejects(
+    executor.runWorkflow(...ids, { all: true, onWorkflowStarted: id => { wfId = id; } }),
+  );
+  await entered.promise;
+  assert.equal(executor.cancelJob(wfId), true);
+  const wfJob = executor.getJob(wfId)!;
+  assert.equal(wfJob.dispatched, undefined);
+  assert.equal(wfJob.cancelledSummary?.stoppedDispatched, 0);
+  assert.equal(wfJob.message, '已取消');
+  release.resolve();
+  await wf;
+});
+
+test('cancelling a local-only generation keeps job and workflow exempt from charge warnings', async t => {
+  const cases: Array<{ model?: string; providerId?: string }> = [
+    { model: 'local/minimax-h3-ncnn', providerId: 'local-video' },
+    { model: 'local-h3', providerId: 'local-minimax-h3' },
+    { model: 'minimax-h3-local', providerId: 'local-minimax-h3' },
+    { model: 'LOCAL-H3', providerId: 'local-minimax-h3' },
+    { model: undefined, providerId: 'local-minimax-h3' },
+  ];
+  for (const data of cases) {
+    const { executor, ids, providers, store } = await fixture(t, 'video', 1);
+    await store.updateNode(...ids, 'shot', { data });
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    providers.generateVideo = async input => {
+      await input.beforeDispatch?.();
+      entered.resolve();
+      await release.promise;
+      throw new Error('aborted');
+    };
+    let wfId = '';
+    const wf = assert.rejects(
+      executor.runWorkflow(...ids, { all: true, onWorkflowStarted: id => { wfId = id; } }),
+    );
+    await entered.promise;
+    const child = executor.listJobs(ids[0]).find(j => j.workflowJobId === wfId);
+    assert.ok(child);
+    assert.equal(child.dispatched, undefined);
+    // Cancel child job first, then cancel its workflow.
+    assert.equal(executor.cancelJob(child.id), true);
+    assert.equal(executor.getJob(child.id)?.message, '已取消');
+    assert.equal(executor.cancelJob(wfId), true);
+    const wfJob = executor.getJob(wfId)!;
+    assert.equal(wfJob.dispatched, undefined);
+    assert.equal(wfJob.cancelledSummary?.stoppedDispatched, 0);
+    assert.equal(wfJob.message, '已取消');
+    release.resolve();
+    await wf;
+  }
+});
+
+test('isLocalOnlyDispatch rejects remote providers and submitted jobs', async () => {
+  const { isLocalOnlyDispatch } = await import('../server/workflows/cancellation.ts');
+  assert.equal(isLocalOnlyDispatch('local-h3', 'local-minimax-h3'), true);
+  assert.equal(isLocalOnlyDispatch('LOCAL-H3', 'local-minimax-h3'), true);
+  assert.equal(isLocalOnlyDispatch(undefined, 'local-minimax-h3'), true);
+  assert.equal(isLocalOnlyDispatch('local-h3', undefined), true);
+  assert.equal(isLocalOnlyDispatch('local/custom', undefined), true);
+  assert.equal(isLocalOnlyDispatch('local-h3', 'atlascloud'), false);
+  assert.equal(isLocalOnlyDispatch('local/minimax-h3-fl2va', 'openai-compatible'), false);
+  assert.equal(isLocalOnlyDispatch('local-h3', 'local-minimax-h3', true), false);
+});
+
+test('mixed workflow prefers active videoDispatch workspace over generic dispatched image child', async () => {
+  const { summarizeWorkflowCancellation } = await import('../server/workflows/cancellation.ts');
+  const base = { projectId: 'p', canvasId: 'c', kind: 'node' as const, progress: 0, startedAt: '2026-01-01T00:00:00Z', status: 'running' as const };
+  const summary = summarizeWorkflowCancellation([
+    { ...base, id: 'img-1', dispatched: true },
+    { ...base, id: 'vid-1', dispatched: true, videoDispatch: { status: 'submitting', workspaceId: 'ws-alpha' } },
+  ]);
+  assert.equal(summary.stoppedDispatched, 2);
+  assert.equal(summary.video?.videoDispatch?.workspaceId, 'ws-alpha');
 });

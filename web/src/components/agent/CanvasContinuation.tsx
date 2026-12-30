@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { Button } from 'open-design-ui/button';
 import type { AccountStatus, AgentCanvasReceipt, AgentMessage, AgentSession, CanvasDocument } from '@shared/types';
@@ -15,11 +15,75 @@ export type CanvasTask = {
   filled?: boolean;
 };
 
+export function resolveTaskOwner(account: AccountStatus | null): string | [string | undefined, string | undefined] | null {
+  if (account === null) return 'pending';
+  return account.signedIn ? [account.userId || account.email || account.accountScope, account.workspaceId] : null;
+}
+
 // A transfer belongs to one destination conversation, even if other sessions use the same canvas.
 export function canvasTaskKey(session: AgentSession | null, account: AccountStatus | null) {
   if (!session) return '';
-  const owner = account?.signedIn ? [account.userId || account.email || account.accountScope, account.workspaceId] : null;
+  const owner = session.accountOwner ? session.accountOwner : resolveTaskOwner(account);
   return JSON.stringify([owner, session.projectId, session.canvasId, session.id]);
+}
+
+export function resolveTaskKeyAfterStartup(
+  capturedKey: string,
+  startupOwner: ReturnType<typeof resolveTaskOwner>,
+): string {
+  if (!capturedKey || startupOwner === 'pending') return capturedKey;
+  try {
+    const parsed = JSON.parse(capturedKey) as [unknown, string, string, string];
+    if (Array.isArray(parsed) && parsed.length === 4 && parsed[0] === 'pending') {
+      return JSON.stringify([startupOwner, parsed[1], parsed[2], parsed[3]]);
+    }
+  } catch { /* fail-open: Keep original key if not a JSON tuple. */ }
+  return capturedKey;
+}
+
+export function adoptAllPendingTasks(
+  tasks: Record<string, CanvasTask | undefined>,
+  startupOwner: ReturnType<typeof resolveTaskOwner>,
+): Record<string, CanvasTask | undefined> {
+  if (startupOwner === 'pending') return tasks;
+  let next: Record<string, CanvasTask | undefined> | undefined;
+  for (const key of Object.keys(tasks)) {
+    const target = resolveTaskKeyAfterStartup(key, startupOwner);
+    if (target === key) continue;
+    next ??= { ...tasks };
+    next[target] = tasks[key];
+    delete next[key];
+  }
+  return next ?? tasks;
+}
+
+export function useCanvasTasks(activeSession: AgentSession | null, accountStatus: AccountStatus | null) {
+  const [tasks, setTasks] = useState<Record<string, CanvasTask | undefined>>({});
+  const startupOwnerRef = useRef<ReturnType<typeof resolveTaskOwner>>('pending');
+  if (startupOwnerRef.current === 'pending' && accountStatus !== null) {
+    startupOwnerRef.current = resolveTaskOwner(accountStatus);
+  }
+  const startupOwner = startupOwnerRef.current;
+  useEffect(() => {
+    if (startupOwner === 'pending') return;
+    setTasks(current => adoptAllPendingTasks(current, startupOwner));
+  }, [startupOwner]);
+  const setTask = useCallback((key: string, nextTask?: CanvasTask) => {
+    setTasks(current => {
+      const owner = startupOwnerRef.current;
+      const adopted = adoptAllPendingTasks(current, owner);
+      const target = resolveTaskKeyAfterStartup(key, owner);
+      return { ...adopted, [target]: nextTask };
+    });
+  }, []);
+  const taskKey = canvasTaskKey(activeSession, accountStatus);
+  const resolvedKey = resolveTaskKeyAfterStartup(taskKey, startupOwner);
+  const task = Object.hasOwn(tasks, resolvedKey)
+    ? tasks[resolvedKey]
+    : Object.hasOwn(tasks, taskKey)
+      ? tasks[taskKey]
+      : undefined;
+  return { taskKey: resolvedKey, task, setTask };
 }
 
 // References have project and canvas semantics. Do not turn text copied from another

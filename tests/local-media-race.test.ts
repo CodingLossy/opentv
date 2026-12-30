@@ -501,3 +501,298 @@ for (const backend of ['ipc', 'sqlite'] as const) {
     assert.equal(entered, true);
   });
 }
+
+test('16 concurrent two-file saves succeed under ulimit -n 64', {
+  skip: process.platform === 'win32',
+}, async t => {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), 'media fd-limit-')));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const childScript = `
+    import assert from 'node:assert/strict';
+    import { mkdir, readFile, writeFile } from 'node:fs/promises';
+    import { join } from 'node:path';
+    import { saveLocalMedia } from './server/providers/local-media-save.ts';
+    import { makeValidPng } from './tests/fixtures/media.ts';
+
+    const dir = process.argv[1];
+    const batches = Array.from({ length: 16 }, (_, i) => {
+      const subDir = join(dir, 'batch-' + i);
+      return {
+        subDir,
+        target: join(subDir, 'take.png'),
+        second: join(subDir, 'take-2.png'),
+        result: {
+          modelId: 'local',
+          providerId: 'local',
+          outputs: [
+            { buffer: makeValidPng(i * 2 + 1), mimeType: 'image/png' },
+            { buffer: makeValidPng(i * 2 + 2), mimeType: 'image/png' },
+          ],
+        },
+      };
+    });
+
+    // Separate directories bypass the per-directory queue so saves contend on lock FDs directly.
+    const original = makeValidPng(0);
+    await Promise.all(batches.map(async b => {
+      await mkdir(b.subDir);
+      await Promise.all([writeFile(b.target, original), writeFile(b.second, original)]);
+    }));
+
+    await Promise.all(batches.map(b => saveLocalMedia(b.result, b.target)));
+
+    for (const b of batches) {
+      assert.deepEqual(await readFile(b.target), b.result.outputs[0].buffer);
+      assert.deepEqual(await readFile(b.second), b.result.outputs[1].buffer);
+    }
+  `;
+  const run = promisify(execFile);
+  await run('sh', [
+    '-c',
+    'ulimit -n 64 && exec "$0" --experimental-strip-types --input-type=module -e "$1" "$2"',
+    process.execPath,
+    childScript,
+    dir,
+  ], { timeout: 30_000 });
+});
+
+test('second-write failure under ulimit -n 64 restores both originals and retry succeeds', {
+  skip: process.platform === 'win32',
+}, async t => {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), 'media fd-rollback-')));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const childScript = `
+    import assert from 'node:assert/strict';
+    import fs, { readdir, readFile, writeFile } from 'node:fs/promises';
+    import { mock } from 'node:test';
+    import { join } from 'node:path';
+    import { saveLocalMedia } from './server/providers/local-media-save.ts';
+    import { makeValidPng } from './tests/fixtures/media.ts';
+
+    const dir = process.argv[1];
+    const first = join(dir, 'take.png');
+    const second = join(dir, 'take-2.png');
+    const original = makeValidPng(0);
+    const updated = {
+      modelId: 'local',
+      providerId: 'local',
+      outputs: [
+        { buffer: makeValidPng(1), mimeType: 'image/png' },
+        { buffer: makeValidPng(2), mimeType: 'image/png' },
+      ],
+    };
+    await writeFile(first, original);
+    await writeFile(second, original);
+
+    const sample = await fs.open(first);
+    const proto = Object.getPrototypeOf(sample);
+    await sample.close();
+    const { write } = proto;
+    let failedOnce = false;
+    mock.method(proto, 'write', async function(data, ...args) {
+      if (!failedOnce && Buffer.isBuffer(data) && data.equals(updated.outputs[1].buffer)) {
+        failedOnce = true;
+        throw Object.assign(new Error('write failed'), { code: 'EIO' });
+      }
+      return write.call(this, data, ...args);
+    });
+
+    let failure;
+    await assert.rejects(
+      saveLocalMedia(updated, first).catch(error => {
+        failure = error;
+        throw error;
+      }),
+      { code: 'EIO' },
+    );
+    assert.equal(failedOnce, true);
+    assert.deepEqual(await readFile(first), original);
+    assert.deepEqual(await readFile(second), original);
+    assert.deepEqual((await readdir(dir)).sort(), ['take-2.png', 'take.png']);
+
+    assert.ok(failure?.retrySave);
+    await failure.retrySave();
+    assert.deepEqual(await readFile(first), updated.outputs[0].buffer);
+    assert.deepEqual(await readFile(second), updated.outputs[1].buffer);
+    assert.deepEqual((await readdir(dir)).sort(), ['take-2.png', 'take.png']);
+  `;
+  const run = promisify(execFile);
+  await run('sh', [
+    '-c',
+    'ulimit -n 64 && exec "$0" --experimental-strip-types --input-type=module -e "$1" "$2"',
+    process.execPath,
+    childScript,
+    dir,
+  ], { timeout: 30_000 });
+});
+
+test('overlapping processes under different descriptor availability keep batches mutually exclusive', {
+  skip: process.platform === 'win32',
+}, async t => {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), 'media fd-overlap-')));
+  const inputsDir = await realpath(await mkdtemp(join(tmpdir(), 'media fd-inputs-')));
+  t.after(() => Promise.all([
+    rm(dir, { recursive: true, force: true }),
+    rm(inputsDir, { recursive: true, force: true }),
+  ]));
+  const count = 7;
+  const targets = Array.from({ length: count }, (_, i) => join(dir, i === 0 ? 'take.png' : `take-${i + 1}.png`));
+  const originals = Array.from({ length: count }, (_, i) => makeValidPng(100 + i));
+  const batchB = Array.from({ length: count }, (_, i) => makeValidPng(200 + i));
+  const inputFiles = Array.from({ length: count }, (_, i) => join(inputsDir, `b-${i}.png`));
+  await Promise.all([
+    ...targets.map((file, i) => writeFile(file, originals[i])),
+    ...inputFiles.map((file, i) => writeFile(file, batchB[i])),
+  ]);
+
+  // Writer A runs with tight descriptor availability and pauses just before its last write.
+  const writerAScript = `
+    import fs from 'node:fs/promises';
+    import { join } from 'node:path';
+    import { saveLocalMedia } from './server/providers/local-media-save.ts';
+    import { makeValidPng } from './tests/fixtures/media.ts';
+
+    const [dir] = process.argv.slice(1);
+    const count = 7;
+    const outputs = Array.from({ length: count }, (_, i) => ({
+      buffer: makeValidPng(300 + i),
+      mimeType: 'image/png',
+    }));
+    const lastBuffer = outputs[count - 1].buffer;
+    const sample = await fs.open(join(dir, 'take.png'));
+    const proto = Object.getPrototypeOf(sample);
+    await sample.close();
+    const { write } = proto;
+    proto.write = async function(data, ...args) {
+      if (Buffer.isBuffer(data) && data.equals(lastBuffer)) {
+        process.stdout.write('READY\\n');
+        await new Promise(resolve => setTimeout(resolve, 250));
+      }
+      return write.call(this, data, ...args);
+    };
+    try {
+      await saveLocalMedia({ modelId: 'local', providerId: 'local', outputs }, join(dir, 'take.png'));
+      process.stdout.write('A_OK\\n');
+    } catch (error) {
+      process.stdout.write('A_ERR:' + (error?.code ?? 'UNKNOWN') + '\\n');
+    }
+  `;
+
+  const writerA = spawn('sh', [
+    '-c',
+    'ulimit -n 64 && exec "$0" --experimental-strip-types --input-type=module -e "$1" "$2" "$3"',
+    process.execPath,
+    writerAScript,
+    dir,
+    targets[count - 1],
+  ], { stdio: ['ignore', 'pipe', 'pipe'] });
+  const aExited = new Promise<void>(resolve => writerA.once('exit', () => resolve()));
+  let aOut = '';
+  writerA.stdout.on('data', chunk => { aOut += String(chunk); });
+  t.after(() => { if (writerA.exitCode === null && writerA.signalCode === null) writerA.kill('SIGKILL'); });
+
+  const writerBPromise = promisify(execFile)(process.execPath, [
+    '--experimental-strip-types',
+    '--input-type=module',
+    '-e',
+    competitor,
+    targets[0],
+    'image/png',
+    ...inputFiles,
+  ], { timeout: 30_000 });
+
+  await Promise.all([aExited, writerBPromise]);
+  const actual = await Promise.all(targets.map(file => readFile(file)));
+  const batchA = Array.from({ length: count }, (_, i) => makeValidPng(300 + i));
+  const matchesA = actual.every((bytes, i) => bytes.equals(batchA[i]));
+  const matchesB = actual.every((bytes, i) => bytes.equals(batchB[i]));
+  assert.ok(matchesA || matchesB, `expected intact batch A or B, got mixed outputs (writer A: ${aOut.trim()})`);
+  assert.deepEqual((await readdir(dir)).sort(), targets.map(file => basename(file)).sort());
+});
+
+test('delayed save in one directory does not block an independent save', async t => {
+  const dirA = await realpath(await mkdtemp(join(tmpdir(), 'media slow-a-')));
+  const dirB = await realpath(await mkdtemp(join(tmpdir(), 'media fast-b-')));
+  t.after(() => Promise.all([
+    rm(dirA, { recursive: true, force: true }),
+    rm(dirB, { recursive: true, force: true }),
+  ]));
+  const childScript = `
+    import assert from 'node:assert/strict';
+    import fs, { readFile } from 'node:fs/promises';
+    import { mock } from 'node:test';
+    import { join } from 'node:path';
+    import { saveLocalMedia } from './server/providers/local-media-save.ts';
+    import { makeValidPng } from './tests/fixtures/media.ts';
+
+    const [dirA, dirB] = process.argv.slice(1);
+    const targetA = join(dirA, 'take.png');
+    const targetB = join(dirB, 'take.png');
+    const resultA = { modelId: 'local', providerId: 'local', outputs: [{ buffer: makeValidPng(1), mimeType: 'image/png' }] };
+    const resultB = { modelId: 'local', providerId: 'local', outputs: [{ buffer: makeValidPng(2), mimeType: 'image/png' }] };
+
+    const move = fs.rename;
+    let releaseA;
+    let delayed = false;
+    const aStarted = new Promise(resolve => {
+      mock.method(fs, 'rename', async (from, to) => {
+        if (to === targetA) {
+          delayed = true;
+          resolve();
+          await new Promise(done => { releaseA = done; });
+        }
+        return move(from, to);
+      });
+    });
+
+    const saveA = saveLocalMedia(resultA, targetA);
+    await aStarted;
+    assert.equal(delayed, true);
+    await saveLocalMedia(resultB, targetB);
+    assert.deepEqual(await readFile(targetB), resultB.outputs[0].buffer);
+    releaseA();
+    await saveA;
+    assert.deepEqual(await readFile(targetA), resultA.outputs[0].buffer);
+  `;
+  const run = promisify(execFile);
+  await run(process.execPath, [
+    '--experimental-strip-types',
+    '--input-type=module',
+    '-e',
+    childScript,
+    dirA,
+    dirB,
+  ], { timeout: 10_000 });
+});
+
+test('capacity wait behind two stalled saves does not exhaust a third save destination timeout', async t => {
+  const lockDir = await realpath(await mkdtemp(join(tmpdir(), 'media cap-wait-')));
+  t.after(() => rm(lockDir, { recursive: true, force: true }));
+  const release1 = Promise.withResolvers<void>();
+  const release2 = Promise.withResolvers<void>();
+  const held1 = Promise.withResolvers<void>();
+  const held2 = Promise.withResolvers<void>();
+
+  const p1 = withCrossProcessMediaLocks(['dir:cap-1'], performance.now() + 5000, async () => {
+    held1.resolve();
+    await release1.promise;
+  }, { backend: 'sqlite', lockDir });
+  const p2 = withCrossProcessMediaLocks(['dir:cap-2'], performance.now() + 5000, async () => {
+    held2.resolve();
+    await release2.promise;
+  }, { backend: 'sqlite', lockDir });
+
+  await Promise.all([held1.promise, held2.promise]);
+
+  // Short destination timeout (50 ms) must survive waiting 150 ms for a local slot.
+  let entered3 = false;
+  const p3 = withCrossProcessMediaLocks(['dir:cap-3'], performance.now() + 50, async () => {
+    entered3 = true;
+  }, { backend: 'sqlite', lockDir });
+
+  await delay(150);
+  release1.resolve();
+  release2.resolve();
+  await Promise.all([p1, p2, p3]);
+  assert.equal(entered3, true);
+});

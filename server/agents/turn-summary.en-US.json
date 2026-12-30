@@ -1,4 +1,7 @@
 {
+  "outputLimit": "The model reached its output token limit before replying. This turn is incomplete.",
+  "outputTokens": "It used {count} output tokens.",
+  "reasoningTokens": "The model used {count} reasoning tokens.",
   "noAnswer": "No final summary was received. Check the current progress before assuming completion.",
   "limit": "Stopped after {rounds} tool rounds. Check the current progress to confirm completion.",
   "created": "Created {nodes} nodes and {edges} connections on the canvas.",

@@ -16,6 +16,11 @@ export type VideoAudioCapability = 'toggle' | 'always-on' | 'unsupported' | 'unk
 
 /** Provider-scoped claims, never permission to dispatch. Zero is an explicit input limit. */
 export interface CompatibleModelDeclaration {
+  contextWindow?: number;
+  maxTokens?: number;
+  maxTokensField?: 'max_tokens' | 'max_completion_tokens';
+  supportsReasoning?: boolean;
+  supportsReasoningEffort?: boolean;
   upscaleRange?: [number, number];
   protocol?: CompatibleProtocol;
   modality?: ModelModality;

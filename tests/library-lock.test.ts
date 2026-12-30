@@ -274,35 +274,53 @@ test('an asset index mutation rechecks the library after waiting in the lock', a
   await assert.rejects(fs.stat(path.join(project.rootDir, 'assets-index.json')), { code: 'ENOENT' });
 });
 
-test('a waiting metadata save never acquires a file lock in the replacement', async t => {
-  const { current, beforeRemove } = await fixture(t);
-  const server = await createServer({ enableWatcher: false, writeRuntimeState: false });
-  beforeRemove(() => server.close());
-  const { project } = await server.store.createProject({ name: 'original' });
-  const replacement = current.dir + '.next';
-  await fs.cp(current.dir, replacement, { recursive: true });
-  const file = path.join(project.rootDir, 'project.json');
-  await fs.mkdir(file + '.lock');
-  const waiting = Promise.withResolvers<void>();
-  const lock = lockfile.lock;
-  t.mock.method(lockfile, 'lock', async (...args: Parameters<typeof lock>) => {
-    try { return await lock(...args); } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ELOCKED') waiting.resolve();
-      throw error;
+for (const expected of ['library_missing', 'library_replaced']) {
+  test(`a waiting metadata save rejects ${expected} without locking the replacement`, async t => {
+    const { current, beforeRemove } = await fixture(t);
+    const server = await createServer({ enableWatcher: false, writeRuntimeState: false });
+    beforeRemove(() => server.close());
+    const { project } = await server.store.createProject({ name: 'original' });
+    const replacement = current.dir + '.next';
+    await fs.cp(current.dir, replacement, { recursive: true });
+    const file = path.join(project.rootDir, 'project.json');
+    await fs.mkdir(file + '.lock');
+    const resume = Promise.withResolvers<void>();
+    const waiting = Promise.withResolvers<void>();
+    const lock = lockfile.lock;
+    let acquired = false;
+    t.mock.method(lockfile, 'lock', async (...args: Parameters<typeof lock>) => {
+      try {
+        const release = await lock(...args);
+        acquired = true;
+        return release;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ELOCKED') {
+          waiting.resolve();
+          await resume.promise;
+        }
+        throw error;
+      }
+    });
+    const save = server.app.request('/api/projects/' + project.id, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'changed' }),
+    });
+    await Promise.race([waiting.promise, Promise.resolve(save).then(() => assert.fail('save did not wait'))]);
+    // Hold ELOCKED until the library check can observe the intended state.
+    try {
+      await fs.rename(current.dir, current.dir + '.old');
+      if (expected === 'library_replaced') await fs.rename(replacement, current.dir);
+    } finally {
+      resume.resolve();
     }
+    const response = await save;
+    assert.equal(response.status, 503);
+    assert.equal((await response.json()).code, expected);
+    assert.equal(acquired, false);
+    if (expected === 'library_missing') await fs.rename(replacement, current.dir);
+    assert.equal(JSON.parse(await fs.readFile(file, 'utf8')).name, 'original');
+    await assert.rejects(fs.stat(file + '.lock'), { code: 'ENOENT' });
   });
-  const save = server.app.request('/api/projects/' + project.id, {
-    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'changed' }),
-  });
-  await Promise.race([waiting.promise, Promise.resolve(save).then(() => assert.fail('save did not wait'))]);
-  await fs.rename(current.dir, current.dir + '.old');
-  await fs.rename(replacement, current.dir);
-  const response = await save;
-  assert.equal(response.status, 503);
-  assert.equal((await response.json()).code, 'library_replaced');
-  assert.equal(JSON.parse(await fs.readFile(file, 'utf8')).name, 'original');
-  await assert.rejects(fs.stat(file + '.lock'), { code: 'ENOENT' });
-});
+}
 
 test('a Windows sharing retry does not publish or clean up a copied temporary file', async t => {
   const { current, env } = await fixture(t);

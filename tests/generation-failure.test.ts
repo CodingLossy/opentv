@@ -10,7 +10,7 @@ import { ProjectStore } from '../server/projects/store.ts';
 import { knownFailure, MissingProviderCredentialsError, ModelUnavailableError, VideoPendingError } from '../server/providers/errors.ts';
 import { createOpenDesignTaskFailureError, generateOpenDesignVideo, OpenDesignMediaError, VideoSubmissionUnknownError } from '../server/providers/opendesign.ts';
 import { localResponseError } from '../server/providers/local-diagnostics.ts';
-import { platformTaskCode } from '../server/failure-diagnostics.ts';
+import { failureSite, platformTaskCode } from '../server/failure-diagnostics.ts';
 import { OpenTvTracker } from '../server/tracking.ts';
 import { WorkflowExecutor } from '../server/workflows/executor.ts';
 import { resolveMediaBinaries } from '../server/media/ffmpeg.ts';
@@ -285,4 +285,45 @@ test('platform task codes keep known values and hide the rest', () => {
     assert.equal(platformTaskCode(code), code.trim().toLowerCase());
   }
   for (const code of ['private_code', 'failed', undefined, {}]) assert.equal(platformTaskCode(code), 'other');
+});
+
+test('failure_site names our own code and never quotes the message or a user path', t => {
+  const at = (stack: string, message = 'private') => {
+    const error = new Error(message);
+    error.stack = 'Error: ' + message + '\n' + stack;
+    return failureSite({ outcome: 'failure', error }).failure_site;
+  };
+  const home = '/Users/private name (x)/app';
+  assert.equal(at(`    at new MediaError (file://${home}/chunks/store-AB12.mjs:3:9)\n    at async ProviderService.resolve (file://${home}/chunks/store-AB12.mjs:12:3456)`),
+    'ProviderService.resolve@store-AB12.mjs:12:3456');
+  assert.equal(at('    at C:\\Users\\private\\server\\providers\\link.ts:8:2'), 'link.ts:8:2');
+  assert.equal(at(`    at parse (${home}/node_modules/server/dist/x.mjs:1:1)\n    at fetch (node:internal/deps/undici:1:1)\n    at read (${home}/server/index.ts:5:6)`), 'read@index.ts:5:6');
+  assert.equal(at(`    at run (${home}/plugins/private.mjs:1:1)`), undefined);
+  // A message can contain text that looks like a frame.
+  assert.equal(at('    at real (/app/server/index.ts:5:6)', 'x\n    at private (/a/server/private.ts:1:1)'), 'real@index.ts:5:6');
+  for (const message of ['changed', 'failed', 'to', '']) {
+    const rewritten = new Error('failed to load\n    at private (/a/server/private.ts:1:1)');
+    void rewritten.stack;
+    rewritten.message = message;
+    assert.deepEqual(failureSite({ outcome: 'failure', error: rewritten }), {}, message);
+  }
+  const coded = (stack: string, message: string) => failureSite({ outcome: 'failure', error: Object.assign(new Error(message), { stack }) }).failure_site;
+  assert.equal(coded('Error\n    at read (/app/server/a.ts:3:4)', ''), 'read@a.ts:3:4');
+  assert.equal(coded('TypeError [ERR_X]: bad\n    at read (/app/server/a.ts:3:4)', 'bad'), 'read@a.ts:3:4');
+  assert.equal(coded('Error: bad\r\n    at read (/app/server/a.ts:3:4)\r\n    at caller (/app/server/b.ts:1:2)', 'bad'), 'read@a.ts:3:4');
+  const unreadable = Object.defineProperty(new Error('x'), 'stack', { get() { throw new TypeError('no stack'); } });
+  assert.deepEqual(failureSite({ outcome: 'failure', error: unreadable }), {});
+
+  const { tracker, events } = recording(t);
+  const error = createOpenDesignTaskFailureError('video', 'failed', { code: 'provider_error', message: 'private' });
+  for (const outcome of ['failure', 'cancelled'] as const) {
+    new GenerationTrace(tracker, { nodeType: 'video' }).finish({ outcome, error });
+    tracker.trackWorkflowRunFinished({ totalNodes: 1, durationMs: 0, outcome, error });
+    tracker.trackTurnFinished({ turnId: 'turn', durationMs: 0, outcome, error });
+    tracker.trackExportFinished({ exportKind: 'project_zip', durationMs: 0, outcome, error });
+    for (const [name, props] of events().slice(-4)) {
+      if (outcome === 'failure') assert.match(String(props!.failure_site), /^createOpenDesignTaskFailureError@opendesign\.ts:\d+:\d+$/, name);
+      else assert.equal('failure_site' in props!, false, name);
+    }
+  }
 });
