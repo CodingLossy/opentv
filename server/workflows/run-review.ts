@@ -63,14 +63,14 @@ export async function matchesOrderImages(store: ProjectStore, project: ProjectMe
 // connections or the selected upstream take must invalidate the previous result.
 export async function captureRunInputs(store: ProjectStore, project: ProjectMetadata, canvas: CanvasDocument, node: CanvasNode,
   canAccessProject: ProjectAccess | undefined, plannedUpstreamNodeIds?: ReadonlySet<string>,
-  model?: ModelDescriptor) {
+  model?: ModelDescriptor, cacheOnly = false) {
   const { takeHistory, activeTakeIndex, lastCostUsd, outputAssets, outputText, ...inputs } = node.data;
   for (const key of transientExecutionKeys) delete inputs[key];
   const incoming = canvas.edges.filter(edge => edge.target === node.id).map(edge => {
     const source = canvas.nodes.find(n => n.id === edge.source);
     return [edge, source?.data.activeTakeIndex, source?.data.outputText, source?.data.outputAssets, source?.data.prompt];
   });
-  canvas = await localizeTemplateInputs(store, project, canvas, node, plannedUpstreamNodeIds, canAccessProject, undefined, model);
+  canvas = await localizeTemplateInputs(store, project, canvas, node, plannedUpstreamNodeIds, canAccessProject, undefined, model, cacheOnly);
   const files: string[] = [];
   const images = new Set<string>();
   for (const ref of collectConsumedNodeMediaRefs(canvas, node, { entities: project.entities, plannedUpstreamNodeIds, model })) {

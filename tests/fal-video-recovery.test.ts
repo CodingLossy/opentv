@@ -196,6 +196,59 @@ for (const interrupt of ['poll', 'abort', 'close'] as const) {
   });
 }
 
+test('Fal keeps polling 202 queue states until a 200 completion', async t => {
+  const f = await falQueue(t);
+  const states = ['IN_QUEUE', 'IN_PROGRESS', 'COMPLETED'];
+  f.queue.onPoll = () => {
+    f.queue.state = states[f.queue.polls - 1];
+    f.queue.statusCode = f.queue.polls < 3 ? 202 : 200;
+  };
+  await f.executor.runNode(...f.args);
+  assert.equal((await f.order()).status, 'saved');
+  assert.deepEqual([f.queue.posts, f.queue.polls, f.queue.results, f.queue.downloads.length], [1, 3, 1, 1]);
+});
+
+test('a recovered Fal order reads a single 202 per lookup and keeps the original task', async t => {
+  const f = await falQueue(t);
+  f.queue.pollFailure = true;
+  await assert.rejects(f.executor.runNode(...f.args), /poll interrupted/);
+  const original = await f.order();
+  f.queue.pollFailure = false;
+  f.queue.statusCode = 202;
+  for (const state of ['IN_QUEUE', 'IN_PROGRESS']) {
+    f.queue.state = state;
+    const polls = f.queue.polls;
+    const result = await f.recover();
+    assert.ok('delivery' in result && result.delivery === 'pending');
+    assert.equal(f.queue.polls, polls + 1);
+    assert.equal(f.queue.results, 0);
+    assert.deepEqual(await f.order(), original);
+  }
+  f.queue.state = 'COMPLETED';
+  await assert.rejects(f.recover(), /Unknown Fal task status/);
+  assert.equal((await f.order()).status, 'pending');
+  assert.equal(f.queue.results, 0);
+  f.queue.statusCode = 200;
+  assert.equal((await f.recover()).status, 'saved');
+  assert.equal(f.queue.posts, 1);
+});
+
+for (const stage of ['result', 'download'] as const) {
+  test('Fal never delivers a 202 ' + stage + ' body even if it contains valid data', async t => {
+    const f = await falQueue(t);
+    if (stage === 'result') f.queue.resultCode = 202;
+    else f.queue.downloadCode = 202;
+    await assert.rejects(f.executor.runNode(...f.args), /202/);
+    await assert.rejects(f.recover(), /202/);
+    assert.equal((await f.order()).status, 'succeeded');
+    assert.equal((await f.selection()).takeHistory?.length ?? 0, 0);
+    assert.equal(f.queue.downloads.length, stage === 'result' ? 0 : 2);
+    f.queue.resultCode = f.queue.downloadCode = 200;
+    assert.equal((await f.recover()).status, 'saved');
+    assert.equal(f.queue.posts, 1);
+  });
+}
+
 for (const [failure, status] of [['result', 500], ['result', 410], ['download', 404]] as const) {
   test('completed Fal task retries only retrieval after ' + failure + ' HTTP ' + status, async t => {
     const f = await falQueue(t);

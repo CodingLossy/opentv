@@ -96,10 +96,10 @@ type Lookup = {
 async function lookupVideo(input: Lookup, request = fetch): Promise<MediaAssetBuffer[] | undefined> {
   const { base, apiKey, id, statusUrl, resultUrl, signal, update, order } = input;
   let completed = order?.status === 'succeeded';
-  const get = async (url: URL) => {
+  const get = async (url: URL, phase: 'status' | 'result') => {
     const res = await request(url.href, { headers: { Authorization: 'Key ' + apiKey },
       redirect: 'error', signal: requestSignal(signal, 30_000) });
-    if (res.status === 200) return res;
+    if (res.status === 200 || (phase === 'status' && res.status === 202)) return res;
     await res.body?.cancel();
     if (res.status === 401 || res.status === 403) throw new VideoRecoveryAccessError(res.status);
     if (res.status === 404 || res.status === 410) {
@@ -118,7 +118,7 @@ async function lookupVideo(input: Lookup, request = fetch): Promise<MediaAssetBu
         if (Date.now() >= deadline) throw new Error('fal video generation timed out');
         await timers.setTimeout(2500, undefined, { signal });
       }
-      const response = await get(statusUrl);
+      const response = await get(statusUrl, 'status');
       if (!response) {
         if (order) return;
         continue;
@@ -132,7 +132,7 @@ async function lookupVideo(input: Lookup, request = fetch): Promise<MediaAssetBu
         }
         continue;
       }
-      if (state.status !== 'COMPLETED') throw new Error('Unknown Fal task status.');
+      if (response.status === 202 || state.status !== 'COMPLETED') throw new Error('Unknown Fal task status.');
       completed = true;
       if (state.error) {
         await update({ status: 'failed' });
@@ -147,7 +147,7 @@ async function lookupVideo(input: Lookup, request = fetch): Promise<MediaAssetBu
     throw error;
   }
   signal.throwIfAborted();
-  const response = await get(resultUrl);
+  const response = await get(resultUrl, 'result');
   if (!response) return;
   const result = await readFalJson<{ request_id?: string }>(response);
   if (result.request_id && result.request_id !== id) throw new VideoRecoveryAccessError(403);

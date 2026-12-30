@@ -16,6 +16,14 @@ export function registerMediaRetry(api: Hono, store: ProjectStore, providers: Pr
 }
 
 export function registerFalRelease(api: Hono, store: ProjectStore, canReadProject: (c: Context, id: string) => boolean) {
+  api.get('/projects/:id/video-orders/:orderId/replacement', async c => {
+    const { id, orderId } = c.req.param();
+    const { revision, version } = c.req.query();
+    const { falReplacementEligible } = await import('./fal-orders.ts');
+    const eligible = !!revision && !!version && await falReplacementEligible(
+      store, id, orderId, revision, Number(version), project => canReadProject(c, project));
+    return c.json({ eligible }, 200, { 'Cache-Control': 'no-store' });
+  });
   api.post('/projects/:id/video-orders/:orderId/release', async c => {
     const body = await c.req.json<Record<string, unknown>>();
     const { confirmationVersion, expectedRevision } = body ?? {};

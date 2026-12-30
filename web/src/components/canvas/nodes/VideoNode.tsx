@@ -35,6 +35,7 @@ import {
 } from '@/utils/nodeVisuals';
 import { useMediaPreviewUrl } from './RecoverableMedia';
 import { NodeFrame } from './NodeFrame';
+import { useFalReplacement } from './useFalReplacement';
 import { activeVisualTake, measuredSpecs, outputDuration } from '@/utils/takeSpecs';
 
 interface VideoTransportHudProps {
@@ -153,6 +154,7 @@ export const VideoNode: React.FC<NodeProps> = ({ id, data, selected }) => {
   const [checking, setChecking] = useState(false);
   const copy = videoOrders[locale];
   const fal = switchedOrder?.fal;
+  const canReplace = useFalReplacement(switchedOrder, nodeData, providers, canvas);
   const falCopy = useI18n().falOrder;
   const releaseFalOrder = useAppStore(s => s.releaseFalOrder);
   const editOrder = isVideoEditOrder(switchedOrder);
@@ -322,9 +324,7 @@ export const VideoNode: React.FC<NodeProps> = ({ id, data, selected }) => {
               }}>
               {copy.checkOriginal}
             </Button>}
-            {(!fal || ((nodeData.batchCount ?? 1) === 1 &&
-              (!nodeData.providerId || (nodeData.providerId === switchedOrder.compatible?.providerId &&
-                providers.some(p => p.id === nodeData.providerId && p.kind === 'fal'))))) &&
+            {(!fal || canReplace) &&
             <Button type="button" size="sm" variant="ghost" disabled={checking}
               data-testid="confirm-new-video-order"
               onClick={async e => {

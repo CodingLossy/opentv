@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { canvasFixture, loadUi } from './helpers/agent-context-fixture.ts';
 
 test('Fal UI sends confirmation version zero only for an explicit replacement or unlink', async t => {
@@ -31,6 +33,26 @@ test('Fal UI sends confirmation version zero only for an explicit replacement or
     ['/api/projects/p/video-orders/job-old/release', { confirmationVersion: 0, expectedRevision: 'r1' }],
     ['/api/projects/p/video-orders/job-old/recover', {}],
   ]);
+});
+
+test('Fal replacement is hidden until an unchanged live order has an affirmative hint', async t => {
+  const { vite } = await loadUi(t);
+  const { useFalReplacement } = await vite.ssrLoadModule('/src/components/canvas/nodes/useFalReplacement.ts');
+  const order = { id: 'old', taskId: 'task', fal: { confirmationVersion: 0 }, compatible: { providerId: 'fal' } };
+  const node = { providerId: 'fal', status: 'waiting' };
+  const show = (changes = {}, overrides = {}) => {
+    function Probe() {
+      return useFalReplacement({ ...order, ...changes }, { ...node, ...overrides },
+        [{ id: 'fal', kind: 'fal' }], canvasFixture()) ? 'replace' : 'lookup';
+    }
+    return renderToStaticMarkup(React.createElement(Probe));
+  };
+  assert.equal(show(), 'lookup');
+  assert.equal(show({ taskId: '' }), 'replace');
+  assert.equal(show({ fal: { confirmationVersion: 1, needsReview: 'result_missing' } }), 'replace');
+  assert.equal(show({}, { stale: true }), 'replace');
+  assert.equal(show({ taskId: '' }, { batchCount: 2 }), 'lookup');
+  assert.equal(show({ taskId: '' }, { providerId: 'ark' }), 'lookup');
 });
 
 test('Studio does not treat a history-only response or an unconfirmed task as current output', async t => {

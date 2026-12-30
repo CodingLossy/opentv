@@ -13,6 +13,10 @@ export function videoOrderApi(request: <T>(path: string, init?: RequestInit) => 
   const path = (project: string, order: string) =>
     `/projects/${encodeURIComponent(project)}/video-orders/${encodeURIComponent(order)}`;
   return {
+    falReplacement(project: string, order: string, version: number, revision: string, signal?: AbortSignal) {
+      const query = new URLSearchParams({ version: String(version), revision });
+      return request<{ eligible: boolean }>(path(project, order) + '/replacement?' + query, { signal, cache: 'no-store' });
+    },
     releaseFalOrder(project: string, order: string, confirmationVersion: number, expectedRevision: string) {
       return request<{ released: true }>(path(project, order) + '/release', {
         method: 'POST', body: JSON.stringify({ confirmationVersion, expectedRevision }),

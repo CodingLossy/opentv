@@ -2113,16 +2113,13 @@ export class WorkflowExecutor {
         if (outstanding && order?.id !== outstanding.id) {
           throw new NodeValidationError('Video order changed. Check Jobs again. / 视频订单已变化，请重新核对任务队列。');
         }
-        // The user confirmed one new order for changed settings. Once it is accepted, the
-        // original order stays recoverable, but its result never replaces the new one.
         const supersede = order?.fal ? falConfirmation : order?.status === 'pending' && switched && !guarded && options.confirmedVideoOrderId === order.id;
+        if (falTarget?.dispatch && !falConfirmation && options.confirmedVideoOrderId &&
+            (!supersede || !manualMedia || !options.expectedRevision || options.expectedRevision !== (await readCanvas()).revision)) throw new MediaNodeBusyError();
         if (supersede && !order?.fal) supersededOrder = order;
         recheck: if (order && !supersede) {
           recovering = { order, orders: latest.videoOrders };
-          if (order.fal) {
-            started = false;
-            options.onFalOrder?.();
-          }
+          if (order.fal) { started = false; options.onFalOrder?.(); }
           if (guarded) await receipt.check(recoveringJobId(order), Boolean(order.batch || order.fal));
           await checkCurrent();
           const { workspaceId, status, actualCostUsd } = order;
@@ -2580,9 +2577,11 @@ export class WorkflowExecutor {
             fal = helpers.falSession({
               store: this.store, project, canvasId: canvas.id, node: targetNode, jobId, makeTake, receipt, allowed: options.canAccessProject,
               held: !!releaseVideo || !!options.videoReservations?.has(nodeId), guarded: !!deferFalClaim,
-              previous: falConfirmation ? outstanding : undefined, version: options.confirmedVideoOrderVersion, onSent: options.onFalOrder,
+              previous: falConfirmation ? outstanding : falTarget?.dispatch ? supersededOrder : undefined,
+              version: options.confirmedVideoOrderVersion, onSent: options.onFalOrder,
               inputDigest: reviewInputs && reviewFingerprint(reviewInputs), onClaim: () => { claimed = true; },
               onOrder: order => {
+                if (order) supersededOrder = undefined; // The Fal reservation already replaced it atomically.
                 videoOrder = order;
                 if (order?.taskId) job = this.upsertJob({ ...job, videoTask: { taskId: order.taskId, status: order.status } });
               },

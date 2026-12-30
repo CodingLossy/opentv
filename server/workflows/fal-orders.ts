@@ -77,13 +77,31 @@ export function checkFalConfirmation(order: VideoOrder, id?: string, version?: n
       version !== order.fal.confirmationVersion) orderChanged();
 }
 
+function canReplaceFal(order: VideoOrder, node: CanvasNode, inputDigest?: string) {
+  if (!order.fal || !inputDigest || (node.data.batchCount ?? 1) !== 1 ||
+      (node.data.providerId && node.data.providerId !== order.compatible?.providerId)) return false;
+  return !order.taskId || !!order.fal.needsReview || !!node.data.stale ||
+    inputDigest !== order.fal.inputDigest || selection(node) !== order.fal.selectionAtSubmit;
+}
+
 export function checkFalReplacement(order: VideoOrder, node: CanvasNode, inputDigest?: string) {
-  if (!order.fal || (node.data.batchCount ?? 1) !== 1 ||
-      (node.data.providerId && node.data.providerId !== order.compatible?.providerId)) orderChanged();
-  if (order.taskId && !order.fal.needsReview && !node.data.stale && order.fal.inputDigest &&
-      inputDigest === order.fal.inputDigest && selection(node) === order.fal.selectionAtSubmit) {
-    throw new MediaNodeBusyError(undefined, true);
-  }
+  if (!canReplaceFal(order, node, inputDigest)) throw new MediaNodeBusyError(undefined, true);
+}
+
+// Return only a hint for the displayed revision. Dispatch rechecks under the node lock.
+export async function falReplacementEligible(store: ProjectStore, projectId: string, orderId: string,
+  revision: string, version: number, allowed: ProjectAccess) {
+  if (!allowed(projectId)) throw new VideoRecoveryAccessError(403);
+  const project = await store.getProject(projectId);
+  const order = project.videoOrders?.find(o => o.id === orderId);
+  if (!order?.fal || project.id !== projectId || order.fal.confirmationVersion !== version ||
+      outstandingVideoOrder(project, order.canvasId, order.nodeId)?.id !== order.id) return false;
+  validateFalOrder(project, order);
+  const canvas = await store.getCanvas(projectId, order.canvasId);
+  const node = canvas.nodes.find(n => n.id === order.nodeId && n.type === 'video');
+  if (!node || !revision || canvas.revision !== revision) return false;
+  const inputs = await captureRunInputs(store, project, canvas, node, allowed, undefined, undefined, true);
+  return canReplaceFal(order, node, fingerprint(inputs));
 }
 
 export async function updateFalOrder(store: ProjectStore, projectId: string, order: VideoOrder, patch: FalUpdate) {
@@ -118,13 +136,13 @@ export function falSession(options: {
   let sent = false;
   let confirmedRevision: string | undefined;
   const session: FalSession = {
-    requireFal: !!previous || options.guarded,
+    requireFal: !!previous?.fal || options.guarded,
     async reserve(providerId, modelId, accountHash) {
       if (!options.held || order) throw new MediaNodeBusyError();
       const pending = await receipt.pendingJob();
-      if (pending && pending !== previous?.id) orderChanged();
+      if (pending && pending !== (previous?.jobId ?? previous?.id)) orderChanged();
       if (previous) {
-        if (previous.compatible?.providerId !== providerId || !options.inputDigest) orderChanged();
+        if (!options.inputDigest || (previous.fal && previous.compatible?.providerId !== providerId)) orderChanged();
         const canvas = await store.getCanvas(project.id, canvasId);
         const current = canvas.nodes.find(n => n.id === node.id);
         confirmedRevision = canvas.revision;
@@ -139,11 +157,11 @@ export function falSession(options: {
         fal: { version: 1, projectId: project.id, confirmationVersion: 0, submittedAt: Date.now(),
           replaces: previous?.id, inputDigest: options.inputDigest, selectionAtSubmit: selection(node), needsReview: 'submit_unknown' },
       };
-      await store.changeVideoOrders(project.id, latest => reserveFalOrder(latest, draft, previous?.id, options.version));
+      await store.changeVideoOrders(project.id, latest => reserveFalOrder(latest, draft, previous, options.version));
       order = draft;
       options.onOrder(order);
       if (previous) {
-        await receipt.finishRecovered(previous.id, previous.completionDigest);
+        await receipt.finishRecovered(previous.jobId ?? previous.id, previous.completionDigest);
         if (await receipt.pendingJob()) orderChanged();
       }
       if (options.guarded) {

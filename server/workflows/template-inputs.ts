@@ -21,7 +21,7 @@ export function templateImageCachePath(ref: { url: string; relativePath: string 
 // keeps its external URLs; a second consumer can reuse the verified local file.
 export async function localizeTemplateInputs(
   store: ProjectStore, project: ProjectMetadata, canvas: CanvasDocument, node: CanvasNode,
-  planned?: ReadonlySet<string>, access?: ProjectAccess, signal?: AbortSignal, model?: ModelDescriptor,
+  planned?: ReadonlySet<string>, access?: ProjectAccess, signal?: AbortSignal, model?: ModelDescriptor, cacheOnly = false,
 ) {
   const sources = new Set(canvas.edges.filter(e => e.target === node.id && !planned?.has(e.source)).map(e => e.source));
   const candidates = canvas.nodes.filter(n => sources.has(n.id) && n.data.outputAssets?.some(isTemplateMedia));
@@ -35,6 +35,11 @@ export async function localizeTemplateInputs(
     for (const [i, ref] of outputAssets.entries()) {
       if (!isTemplateMedia(ref) || !consumed.has(mediaHealthKey(ref.kind, ref.relativePath))) continue;
       const templateSource = templateMediaSource(ref);
+      if (cacheOnly) {
+        // A read-only eligibility check must not populate the template cache.
+        outputAssets[i] = { ...ref, relativePath: templateSource?.cachePath ?? templateImageCachePath(ref) };
+        continue;
+      }
       if (templateSource) {
         // Video and audio share the restricted download/validation/cache path
         // owned by the template media cache, including existing WAV support.

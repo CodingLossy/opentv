@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import type { ProjectMetadata, VideoOrder } from '../../shared/types.ts';
 import { outstandingVideoOrder } from '../../shared/video-order-inputs.ts';
 import { NodeValidationError } from '../../shared/node-validation.ts';
@@ -8,13 +9,21 @@ export function orderChanged(): never {
 
 // Called only under ProjectStore's project.json lock. Use a compare-and-swap
 // for the original order and the new reservation in the same atomic write.
-export function reserveFalOrder(project: ProjectMetadata, draft: VideoOrder, confirmed?: string, version?: number) {
+export function reserveFalOrder(project: ProjectMetadata, draft: VideoOrder, confirmed?: VideoOrder, version?: number) {
   const orders = project.videoOrders ??= [];
   const previous = outstandingVideoOrder(project, draft.canvasId, draft.nodeId);
-  if (orders.some(o => o.id === draft.id) || previous?.id !== confirmed || draft.taskId ||
-      draft.status !== 'pending' || draft.fal?.projectId !== project.id || draft.fal.replaces !== confirmed ||
+  if (orders.some(o => o.id === draft.id) || previous?.id !== confirmed?.id || draft.taskId ||
+      draft.status !== 'pending' || draft.fal?.projectId !== project.id || draft.fal.replaces !== confirmed?.id ||
       draft.compatible?.protocol !== 'fal-video' || draft.fal.confirmationVersion !== 0) orderChanged();
-  if (previous) supersedeFal(previous, draft.id, version);
+  if (previous?.fal) {
+    if (!confirmed?.fal) orderChanged();
+    supersedeFal(previous, draft.id, version);
+  } else if (previous) {
+    // Other providers have no Fal version. Compare the entire confirmed record under the lock.
+    if (version !== undefined || previous.compatible?.protocol === 'fal-video' ||
+        previous.status !== 'pending' || !isDeepStrictEqual(previous, confirmed)) orderChanged();
+    previous.supersededBy = draft.id;
+  }
   orders.push(draft);
 }
 
@@ -34,7 +43,7 @@ export function rollbackFalOrder(project: ProjectMetadata, draft: VideoOrder) {
       current.accountHash !== draft.accountHash || current.fal.confirmationVersion !== 0) orderChanged();
   if (current.fal.replaces) {
     const previous = orders.find(o => o.id === current.fal!.replaces);
-    if (!previous?.fal || previous.supersededBy !== current.id ||
+    if (!previous || previous.supersededBy !== current.id ||
         previous.canvasId !== current.canvasId || previous.nodeId !== current.nodeId) orderChanged();
     delete previous.supersededBy;
   }

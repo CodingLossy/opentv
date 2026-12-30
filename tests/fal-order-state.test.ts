@@ -49,9 +49,9 @@ test('replacement consumes the original confirmation even on pre-dispatch rollba
   await store.changeVideoOrders(project.id, p => reserveFalOrder(p, first));
   const replacement = draft(project.id, 'job-two', first.id);
   const replace = (version: number) => store.changeVideoOrders(project.id, p =>
-    reserveFalOrder(p, replacement, first.id, version));
+    reserveFalOrder(p, replacement, first, version));
   await assert.rejects(store.changeVideoOrders(project.id, p => {
-    reserveFalOrder(p, replacement, first.id, 0);
+    reserveFalOrder(p, replacement, first, 0);
     throw new Error('before atomic write');
   }));
   assert.equal((await read()).videoOrders![0].supersededBy, undefined);
