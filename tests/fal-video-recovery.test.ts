@@ -276,6 +276,63 @@ for (const [failure, status] of [['result', 500], ['result', 410], ['download', 
   });
 }
 
+for (const batches of [false, true]) {
+  for (const action of ['unlink', 'replace'] as const) {
+    test(`Fal download 410 survives reopen and retry before ${action}, batches=${batches}`, async t => {
+      const f = await falQueue(t, batches);
+      const operation = { guarded: true, externalMcp: true, idempotencyKey: 'expired-download' };
+      f.queue.state = 'COMPLETED';
+      f.queue.downloadCode = 410;
+      await assert.rejects(f.executor.runNode(...f.args, operation), /Fal video download failed \(410\)/);
+      const original = await f.order();
+      assert.equal(original.status, 'succeeded');
+      assert.equal(original.fal?.needsReview, 'result_missing');
+      assert.equal(original.taskId, 'req-1');
+      assert.deepEqual([f.queue.posts, f.queue.polls, f.queue.results, f.queue.downloads.length], [1, 1, 1, 1]);
+      f.executor.close();
+
+      const store = f.disk();
+      const reopened = f.open(store);
+      const orders = async () => (await store.getProject(f.project.id)).videoOrders!;
+      assert.deepEqual(await orders(), [original]);
+      await assert.rejects(reopened.runNode(...f.args, operation), (error: unknown) =>
+        error instanceof VideoPendingError && error.orderId === original.id && error.taskId === original.taskId);
+      await assert.rejects(reopened.runNode(...f.args), VideoPendingError);
+      const [pending] = await orders();
+      assert.equal(pending.id, original.id);
+      assert.equal(pending.status, 'succeeded');
+      assert.equal(pending.fal?.needsReview, 'result_missing');
+      assert.equal(pending.supersededBy, undefined);
+      assert.equal(await f.receipt().pendingJob(), original.id);
+      assert.equal((await f.selection()).takeHistory?.length ?? 0, 0);
+      assert.deepEqual([f.queue.posts, f.queue.polls, f.queue.results], [1, 1, 3]);
+      assert.deepEqual(f.queue.downloads, Array(3).fill('/output/req-1-0.mp4'));
+
+      const confirmation = await f.confirm();
+      if (action === 'unlink') {
+        await releaseFalOrder(store, f.project.id, pending.id, confirmation.confirmedVideoOrderVersion,
+          confirmation.expectedRevision!, id => id === f.project.id);
+        const retained = await orders();
+        assert.equal(retained.length, 1);
+        assert.equal(retained[0].id, original.id);
+        assert.ok(retained[0].supersededBy);
+      } else {
+        f.queue.downloadCode = 200;
+        await reopened.runNode(...f.args, confirmation);
+        const [old, replacement] = await orders();
+        assert.equal(old.id, original.id);
+        assert.equal(old.supersededBy, replacement.id);
+        assert.equal(replacement.taskId, 'req-2');
+        assert.equal(replacement.status, 'saved');
+        assert.deepEqual((await f.selection()).takeHistory?.map(take => take.id), [replacement.take.id]);
+      }
+      assert.equal(await f.receipt().pendingJob(), undefined);
+      await assert.rejects(f.open().runNode(...f.args, operation), /already completed/);
+      assert.equal(f.queue.posts, action === 'unlink' ? 1 : 2);
+    });
+  }
+}
+
 test('two videos stay one take after the second asset write failed', async t => {
   const f = await falQueue(t);
   f.queue.outputs = 2;
