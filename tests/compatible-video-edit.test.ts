@@ -975,3 +975,30 @@ for (const mode of ['video-to-video', undefined]) for (const stopOnError of [tru
     assert.match(String(posts[0].get('prompt')), /blue scarf/);
   });
 }
+
+for (const concurrency of [1, 2, 3]) {
+  test(`a compatible edit consumes no locked styles beside a blocked edit (workers=${concurrency})`, async t => {
+    const { service, posts, root } = await setup(t);
+    const store = new ProjectStore(root);
+    const { project, canvas } = await store.createProject({ name: 'Locked styles' });
+    const ids = [project.id, canvas.id] as const;
+    const source = await store.saveAssetBuffer(project.id, { kind: 'video', buffer: video, filename: 'clip.mp4' });
+    await store.updateProject(project.id, { entities: [{ id: 'hero', name: 'Hero', kind: 'character', description: '', visualPrompt: 'blue scarf', refNodeId: 'sheet' }] });
+    await store.addNode(...ids, { id: 'sheet', type: 'image', data: { providerId, model: 'image-generator', prompt: 'Hero', batchCount: 4 } });
+    for (const id of ['blocked', 'edit']) {
+      await store.addNode(...ids, { id, type: 'video', data: { providerId, model, mode: request.mode, prompt: id, inputAssets: [source] } });
+    }
+    await store.connectNodes(...ids, { source: 'sheet', target: 'blocked' });
+    await store.updateCanvas(...ids, { consistencyLock: { locked: true, characterIds: ['hero'] } });
+    const gateway = createWorkflowProviderAdapter(service);
+    const image = t.mock.method(gateway, 'generateImage', async () => ({
+      providerId, model: 'image-generator', outputs: [{ buffer: styles[0], mimeType: 'image/png' }],
+    }));
+    const { job } = await new WorkflowExecutor(store, gateway).runWorkflow(...ids, { all: true, stopOnError: false, concurrency });
+    assert.match(job.error ?? '', /style images/);
+    assert.equal(image.mock.callCount(), 0);
+    assert.equal(posts.length, 1);
+    assert.equal(posts[0].has('reference_images'), false);
+    assert.match(String(posts[0].get('prompt')), /edit.*blue scarf/s);
+  });
+}

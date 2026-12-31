@@ -8,6 +8,8 @@ import { promisify } from 'node:util';
 import { probeMedia, resolveMediaBinaries } from '../server/media/ffmpeg.ts';
 import { OpenTvTracker } from '../server/tracking.ts';
 import { ProjectStore } from '../server/projects/store.ts';
+import { ProviderService } from '../server/providers/store.ts';
+import { captureRunInputs, fingerprint, reviewRun, takeFingerprints } from '../server/workflows/run-review.ts';
 import { priorState } from '../server/remake/production-review.ts';
 import { WorkflowExecutor, type ProviderGatewayLike } from '../server/workflows/executor.ts';
 import type { CanvasEdge, CanvasNode, ScriptShot } from '../shared/types.ts';
@@ -137,7 +139,7 @@ async function fixture(opts: {
     return result.canvas;
   };
   const selectVideo = (index: number) => executor.selectNodeTake(project.id, canvas.id, ids[1], index);
-  return { run, selectVideo, calls, videos, reviews, graph, resolve: (file: string) => store.resolveAssetAbsolutePath(project.id, file) };
+  return { store, project, executor, run, selectVideo, calls, videos, reviews, graph, resolve: (file: string) => store.resolveAssetAbsolutePath(project.id, file) };
 }
 
 test('same-camera text takes use the prior observed ending and localize review issues against actual clip durations', media, async () => {
@@ -295,4 +297,29 @@ test('automatic retake checks the latest video order after the film review', med
     assert.deepEqual(clear.calls.filter(call => call.startsWith('retake')), ['retake1']);
     assert.ok(clear.videos[1].idempotencyKey?.endsWith(':retake:' + ids[1]));
   }
+});
+
+test('main frame takes require the full storyboard and observed continuity prompt', media, async () => {
+  const { store, project, graph, executor, run } = await fixture({ frames: true });
+  const canvasIds = [project.id, graph.id] as const;
+  const frame = 'adapt-shot-2-img';
+  await run(['adapt-shot-1-img', ids[0]]);
+  await store.connectNodes(...canvasIds, { source: 'adapt-script', target: frame, sourceHandle: 'out_text', targetHandle: 'prompt' });
+  const { node, canvas } = await executor.runNode(...canvasIds, frame);
+  const snapshot = await captureRunInputs(store, project, canvas, node, undefined);
+  const legacy = fingerprint({ ...snapshot, instructions: undefined });
+  const [take] = node.data.takeHistory!;
+  const prompt = take.prompt;
+  assert.ok(prompt.endsWith('\n' + priorState(canvas, frame)!.prompt));
+  Object.assign(take, await takeFingerprints(store, project.id, legacy, node.data.outputAssets!, undefined));
+  const review = async (submitted: string) => {
+    await store.updateNode(...canvasIds, frame, { data: { takeHistory: [{ ...take, prompt: submitted }] } });
+    return (await reviewRun(store, ...canvasIds, { nodeIds: [frame] }, (await store.getCanvas(...canvasIds)).revision!,
+      [], () => true, new ProviderService())).rows[0].state;
+  };
+  assert.equal(await review(prompt), 'reuse');
+  assert.equal(await review(prompt.slice(0, -1)), 'run');
+  const memo = canvas.nodes.find(n => n.id === ids[0])!.data.adaptContinuity!;
+  await store.updateNode(...canvasIds, ids[0], { data: { adaptContinuity: { ...memo, ending: 'Changed ending' } } });
+  assert.equal(await review(prompt), 'run');
 });

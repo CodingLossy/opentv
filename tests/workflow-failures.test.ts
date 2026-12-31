@@ -728,7 +728,7 @@ test('stopping on the fourth video of a custom local Tela batch reports no charg
   assert.equal(generatedAssets.length, 3);
 });
 
-test('mixed workflow with local Tela video and submitted remote image retains remote charge warning even after remote child record expires', async t => {
+test('mixed workflow with local Tela video and submitted remote image retains remote charge warning even after remote child record expires', { timeout: 10_000 }, async t => {
   const f = await startLocalTelaFixture(t);
   await f.store.addNode(...f.ids, {
     type: 'video',
@@ -764,7 +764,7 @@ test('mixed workflow with local Tela video and submitted remote image retains re
       throw new Error('aborted');
     },
   };
-  const executor = new WorkflowExecutor(f.store, adapter, { ttlMs: 10, maxFinished: 1 });
+  const executor = new WorkflowExecutor(f.store, adapter, { ttlMs: 10 });
   t.after(() => executor.close());
   let wfId = '';
   let earlyError: unknown;
@@ -779,11 +779,15 @@ test('mixed workflow with local Tela video and submitted remote image retains re
   assert.equal(localChild.dispatched, undefined);
   assert.equal(remoteChild.dispatched, true);
 
-  // Stop remote child first and evict its finished record; local child stays non-billable.
+  // Retention starts when the cancelled child finishes, which can lag provider release.
+  const remoteExpired = Promise.withResolvers<void>();
+  executor.onForget = id => {
+    if (id === remoteChild.id) remoteExpired.resolve();
+  };
   assert.equal(executor.cancelJob(remoteChild.id), true);
   assert.match(executor.getJob(remoteChild.id)?.message ?? '', /Charges may still apply/i);
   remoteRelease.resolve();
-  await new Promise(resolve => setTimeout(resolve, 40));
+  await remoteExpired.promise;
   assert.equal(executor.getJob(remoteChild.id), undefined);
 
   assert.equal(executor.cancelJob(wfId), true);

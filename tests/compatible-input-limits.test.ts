@@ -296,7 +296,7 @@ test('a failed first-frame rerun saves the error alongside the previous video ta
   const { job } = await run(false);
   assert.equal(job.status, 'error');
   assert.match(job.error ?? '', frameError);
-  assert.deepEqual(calls, ['Sheet', 'image-to-video', 'Sheet', 'Sheet']);
+  assert.deepEqual(calls, ['Sheet', 'image-to-video']);
   const failed = await savedShot();
   assert.equal(failed.status, 'error');
   assert.match(failed.errorMessage ?? '', frameError);
@@ -425,3 +425,12 @@ for (const engine of ['comfyui', 'freevideo'] as const) {
     assert.deepEqual(references, [paths]);
   });
 }
+
+test('a locked four-image batch wired to a two-slot video costs no submissions', async t => {
+  const { calls, image, video, lock, run } = await frameWorkflow(t, 2);
+  const sheet = await image('Sheet', 4);
+  await video(sheet, 'reference-to-video');
+  await lock(undefined, sheet);
+  assert.match((await run(false)).job.error ?? '', /at most 2 input images/);
+  assert.deepEqual(calls, []);
+});

@@ -5,10 +5,7 @@ import { matchOpenDesignModel } from './model-capabilities.ts';
 import { resolveModelAlias } from './model-presets.ts';
 import type { AssetRole, CanvasDocument, CanvasNode, ModelDescriptor, StoryEntity } from './types.ts';
 
-// A video receives every output of a connected image batch.
-export function plannedInputPaths(node: CanvasNode, source: CanvasNode) {
-  return node.type === 'video' ? plannedImagePaths(source) : [`__planned_image__:${source.id}`];
-}
+export { plannedInputPaths } from './canvas-inputs.ts';
 
 export function frameImageLimitError(model: ModelDescriptor, first: string | undefined,
   last: string | undefined, images: readonly string[], locale: NodeValidationLocale = 'zh-CN') {

@@ -1,6 +1,6 @@
 import { upscaleInputIssue, videoUpscaleProtocol } from './video-upscale.ts';
-import { workflowLevels, referencePlan, withReferenceDependencies, assetEntryKey, isFramePort, upstreamTextParts, connectedImageAssets, referenceRoleConflict } from './canvas-inputs.ts';
-export { upstreamTextParts, connectedImageAssets, referenceRoleConflict } from './canvas-inputs.ts';
+import { canvasMediaInputs, lockedReferenceImages, workflowLevels, referencePlan, withReferenceDependencies, assetEntryKey, isFramePort, upstreamTextParts, connectedImageAssets, referenceRoleConflict } from './canvas-inputs.ts';
+export { canvasMediaInputs, upstreamTextParts, connectedImageAssets, referenceRoleConflict } from './canvas-inputs.ts';
 import { referenceImageIssue, referenceIssue, referenceLinkIssue, referenceProtocol, unsupportedReferenceOptions, validReferenceLinks } from './video-references.ts';
 import singleImage from './single-reference-image.json' with { type: 'json' };
 import referenceLinkCopy from './reference-link-copy.json' with { type: 'json' };
@@ -10,7 +10,7 @@ import { explicitFrameIssue, resolveFirstLastFrameEntries } from './video-frames
 export { explicitFrameIssue, resolveFirstLastFrameEntries } from './video-frames.ts';
 import { consistencyCharacterAmbiguityIssue, entitiesForId, hasConsistencyPrompt } from './entity-references.ts';
 import characterAmbiguityCopy from './character-ambiguity-copy.json' with { type: 'json' };
-import { canvasFrameIssue, plannedInputPaths } from './video-frames.ts';
+import { canvasFrameIssue } from './video-frames.ts';
 import { BRAND } from './brand.ts';
 import { canvasPortMode, getNodeOutputPorts } from './canvas-ports.ts';
 import { hasAnySelectedPreset } from './node-presets.ts';
@@ -1247,93 +1247,6 @@ export function validateCanvasNodeMediaHealth(
   };
 }
 
-export function canvasMediaInputs(
-  effectiveNode: CanvasNode,
-  incomingEntries: ReturnType<typeof getOrderedIncomingEntries>,
-  planned?: ReadonlySet<string>,
-) {
-  const imageEntries: Array<{ key: string; role?: AssetRole; targetHandle?: string }> = [];
-  const seenVideoKeys = new Set<string>();
-  const seenAudioKeys = new Set<string>();
-  let directVideoCount = 0;
-  let directAudioCount = 0;
-
-  for (const { edge, source: up } of incomingEntries) {
-    if (!up?.data) continue;
-    const targetHandle = edge.targetHandle?.trim() || undefined;
-    const willRunUpstream = Boolean(planned?.has(up.id));
-    const imageAssets = connectedImageAssets(up, effectiveNode.type, targetHandle);
-    if (imageAssets) {
-      if (willRunUpstream) {
-        for (const key of plannedInputPaths(effectiveNode, up)) imageEntries.push({ key, targetHandle });
-      } else {
-        for (const ref of imageAssets) {
-          if (ref.kind !== 'image' || !assetEntryKey(ref)) continue;
-          imageEntries.push({ key: assetEntryKey(ref), role: ref.role, targetHandle });
-        }
-      }
-    }
-    if (up.type === 'video' || up.type === 'editor') {
-      if (willRunUpstream) {
-        const key = `__planned_video__:${up.id}`;
-        if (!seenVideoKeys.has(key)) {
-          seenVideoKeys.add(key);
-          directVideoCount += 1;
-        }
-      } else {
-        const refs = (
-          up.data.outputAssets?.length
-            ? up.data.outputAssets
-            : up.data.inputAssets ?? []
-        ).filter((r) => r.kind === 'video' && Boolean(assetEntryKey(r)));
-        for (const ref of refs) {
-          const key = `${up.id}:${ref.id}:${ref.relativePath}`;
-          if (!seenVideoKeys.has(key)) {
-            seenVideoKeys.add(key);
-            directVideoCount += 1;
-          }
-        }
-      }
-    }
-    if (up.type === 'audio') {
-      if (willRunUpstream) {
-        const key = `__planned_audio__:${up.id}`;
-        if (!seenAudioKeys.has(key)) {
-          seenAudioKeys.add(key);
-          directAudioCount += 1;
-        }
-      } else {
-        const refs = (
-          up.data.outputAssets?.length
-            ? up.data.outputAssets
-            : up.data.inputAssets ?? []
-        ).filter((r) => r.kind === 'audio' && Boolean(assetEntryKey(r)));
-        for (const ref of refs) {
-          const key = `${up.id}:${ref.id}:${ref.relativePath}`;
-          if (!seenAudioKeys.has(key)) {
-            seenAudioKeys.add(key);
-            directAudioCount += 1;
-          }
-        }
-      }
-    }
-  }
-
-  for (const ownRef of effectiveNode.data.inputAssets ?? []) {
-    const key = assetEntryKey(ownRef);
-    if (!key) continue;
-    if (ownRef.kind === 'image') {
-      imageEntries.push({ key, role: ownRef.role });
-    } else if (ownRef.kind === 'video') {
-      directVideoCount += 1;
-    } else if (ownRef.kind === 'audio') {
-      directAudioCount += 1;
-    }
-  }
-
-  return { imageEntries, directVideoCount, directAudioCount };
-}
-
 export function validateCanvasNodeInputs(
   canvas: CanvasDocument | undefined,
   node: CanvasNode,
@@ -1424,6 +1337,52 @@ export function formatWorkflowValidationIssue(
   };
 }
 
+function readsSheets(canvas: CanvasDocument, node: CanvasNode, scheduled: ReadonlySet<string>) {
+  if (node.type === 'image') return normalizeImageMode(node.data.mode, node.data.model) !== 'upscale';
+  if (node.type !== 'video') return false;
+  const direct = canvasMediaInputs(node, getOrderedIncomingEntries(canvas, node.id), scheduled);
+  const mode = resolveCanvasVideoMode(canvas, node, direct.imageEntries.length > 0);
+  return mode === 'image-to-video' || mode === 'reference-to-video' || mode === 'video-to-video';
+}
+
+// Preserve the topological order, including the order between sheets that read
+// one another. A reader before a sheet sees its saved version. A reader after
+// it waits for the new version, but a failed sheet isn't a failed wire.
+export function scheduleWorkflow(canvas: CanvasDocument, nodes: CanvasNode[], entities?: readonly StoryEntity[]) {
+  const levels = workflowLevels(canvas, nodes);
+  if (!levels) return;
+  const scheduled = new Set(nodes.map(node => node.id));
+  const sheets = new Set(lockedReferenceImages(canvas, entities).map(n => n.id).filter(id => scheduled.has(id)));
+  const references = new Map<string, string[]>();
+  if (!sheets.size) return { levels, references };
+  const earlier = new Set<string>();
+  const ordered = levels.flatMap(level => {
+    const groups: CanvasNode[][] = [[]];
+    let readers = false;
+    for (const node of level) {
+      const reads = readsSheets(canvas, node, scheduled);
+      if (reads) {
+        const refs = lockedReferenceImages(canvas, entities, node.id).filter(n => earlier.has(n.id));
+        if (refs.length) references.set(node.id, refs.map(n => n.id));
+      }
+      if (sheets.has(node.id)) {
+        earlier.add(node.id);
+        if (readers) groups.push([]);
+        groups.at(-1)!.push(node);
+        groups.push([]);
+        readers = false;
+      } else if (reads) {
+        groups.at(-1)!.push(node);
+        readers = true;
+      } else {
+        groups[0].push(node);
+      }
+    }
+    return groups.filter(group => group.length);
+  });
+  return { levels: ordered, references };
+}
+
 export function* workflowInputIssues(
   canvas: CanvasDocument | undefined,
   nodeIds?: readonly string[],
@@ -1438,7 +1397,7 @@ export function* workflowInputIssues(
   const nodes = canvas.nodes.filter(n => (!targetSet || targetSet.has(n.id)) && !isWorkflowSource(canvas, n));
   if (nodes.length === 0) return;
 
-  const levels = workflowLevels(withReferenceDependencies(canvas, entities), nodes);
+  const levels = scheduleWorkflow(withReferenceDependencies(canvas, entities), nodes, entities)?.levels;
   if (!levels) return; // The executor reports cycles.
 
   const completedInEarlierLevels = new Set<string>();

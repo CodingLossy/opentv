@@ -1,5 +1,5 @@
 import * as z from 'zod';
-import { workflowLevels, withReferenceDependencies } from '../../shared/canvas-inputs.ts';
+import { withReferenceDependencies } from '../../shared/canvas-inputs.ts';
 import { isArkProvider } from '../../shared/compatible-provider.ts';
 import { compatibleVideoModel, matchMedia } from '../../shared/media-model.ts';
 import { isTemplateMedia, mediaHealthKey, type MediaHealthSource } from '../../shared/media-refs.ts';
@@ -12,7 +12,7 @@ import {
   collectConsumedNodeMediaRefs,
   formatWorkflowValidationIssue,
   isWorkflowSource,
-  workflowInputIssues,
+  scheduleWorkflow, workflowInputIssues,
   type ConsumedMediaRef,
   type NodeValidationLocale,
 } from '../../shared/node-validation.ts';
@@ -313,7 +313,7 @@ export function collectWorkflowConsumedMediaRefs(
   const executableNodes = canvas.nodes.filter(
     (node) => (!targetSet || targetSet.has(node.id)) && !isWorkflowSource(canvas, node),
   );
-  const levels = workflowLevels(withReferenceDependencies(canvas, options.entities), executableNodes);
+  const levels = scheduleWorkflow(withReferenceDependencies(canvas, options.entities), executableNodes, options.entities)?.levels;
   if (!levels) return [];
 
   const templateImageKeys = new Set<string>();
@@ -406,7 +406,7 @@ export async function validateCanvasWorkflow(
   const executableNodes = scopedNodes.filter((node) => !isWorkflowSource(canvas, node));
 
   const scheduledCanvas = withReferenceDependencies(canvas, entities);
-  const levels = workflowLevels(scheduledCanvas, executableNodes);
+  const levels = scheduleWorkflow(scheduledCanvas, executableNodes, entities)?.levels;
   let executionLevels: string[][] = [];
 
   if (!levels) {

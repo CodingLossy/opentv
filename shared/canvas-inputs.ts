@@ -3,7 +3,7 @@ import { canonicalizeVideoMode } from './model-capabilities.ts';
 import { isManualStoryboard } from './canvas-ports.ts';
 import { getOrderedIncomingEntries } from './media-refs.ts';
 import { storyboardText } from './scene-dialogue.ts';
-import type { AssetRef, CanvasDocument, CanvasNode, NodeType, StoryEntity } from './types.ts';
+import type { AssetRef, AssetRole, CanvasDocument, CanvasNode, NodeType, StoryEntity } from './types.ts';
 
 function connectedText(source: CanvasNode, target?: NodeType, canvas?: CanvasDocument, planned?: ReadonlySet<string>) {
   const { data } = source;
@@ -132,6 +132,64 @@ export function referencePlan(canvas: CanvasDocument | undefined, node: CanvasNo
   }
   return { batched, images,
     videos: kinds.filter(k => k === 'video'), audio: kinds.filter(k => k === 'audio') };
+}
+
+// A video receives every output of a connected image batch.
+export function plannedInputPaths(node: CanvasNode, source: CanvasNode) {
+  return node.type === 'video' ? plannedImagePaths(source) : [`__planned_image__:${source.id}`];
+}
+
+export function canvasMediaInputs(
+  effectiveNode: CanvasNode,
+  incomingEntries: ReturnType<typeof getOrderedIncomingEntries>,
+  planned?: ReadonlySet<string>,
+) {
+  const imageEntries: Array<{ key: string; role?: AssetRole; targetHandle?: string }> = [];
+  const connected = { video: new Set<string>(), audio: new Set<string>() };
+
+  for (const { edge, source: up } of incomingEntries) {
+    if (!up?.data) continue;
+    const targetHandle = edge.targetHandle?.trim() || undefined;
+    const willRunUpstream = Boolean(planned?.has(up.id));
+    const imageAssets = connectedImageAssets(up, effectiveNode.type, targetHandle);
+    if (imageAssets) {
+      if (willRunUpstream) {
+        for (const key of plannedInputPaths(effectiveNode, up)) imageEntries.push({ key, targetHandle });
+      } else {
+        for (const ref of imageAssets) {
+          if (ref.kind !== 'image' || !assetEntryKey(ref)) continue;
+          imageEntries.push({ key: assetEntryKey(ref), role: ref.role, targetHandle });
+        }
+      }
+    }
+    const kind = up.type === 'editor' ? 'video' : up.type;
+    if (kind !== 'video' && kind !== 'audio') continue;
+    const keys = connected[kind];
+    if (willRunUpstream) {
+      keys.add(`__planned_${kind}__:${up.id}`);
+    } else {
+      const refs = up.data.outputAssets?.length ? up.data.outputAssets : up.data.inputAssets ?? [];
+      for (const ref of refs) {
+        if (ref.kind === kind && assetEntryKey(ref)) keys.add(`${up.id}:${ref.id}:${ref.relativePath}`);
+      }
+    }
+  }
+
+  let directVideoCount = connected.video.size;
+  let directAudioCount = connected.audio.size;
+  for (const ownRef of effectiveNode.data.inputAssets ?? []) {
+    const key = assetEntryKey(ownRef);
+    if (!key) continue;
+    if (ownRef.kind === 'image') {
+      imageEntries.push({ key, role: ownRef.role });
+    } else if (ownRef.kind === 'video') {
+      directVideoCount += 1;
+    } else if (ownRef.kind === 'audio') {
+      directAudioCount += 1;
+    }
+  }
+
+  return { imageEntries, directVideoCount, directAudioCount };
 }
 
 export function workflowLevels(canvas: CanvasDocument, nodes: CanvasNode[]) {

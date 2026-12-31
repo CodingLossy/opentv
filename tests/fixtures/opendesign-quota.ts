@@ -189,6 +189,7 @@ export async function createQuotaFixture(t: TestContext, opts: QuotaFixtureOptio
             model: 'nano-banana-3',
             kind: 'image',
             display_name: 'Nano Banana 3',
+            capabilities: { edits: true },
             enabled: true,
           },
         ],
@@ -226,7 +227,7 @@ export async function createQuotaFixture(t: TestContext, opts: QuotaFixtureOptio
     }
     if (opts.missingAssets && url === '/api/v1/media/audio/sound-effects') return json({ task_id: 'sound-1' });
     if (opts.missingAssets && url === '/api/v1/media/audio/tasks/sound-1') return json({ status: 'succeeded', actual_cost_usd: 0.03 });
-    if (req.method === 'POST' && url === '/api/v1/media/images/generations') {
+    if (req.method === 'POST' && (url === '/api/v1/media/images/generations' || url === '/api/v1/media/images/edits')) {
       if (auth !== `Bearer ${controlKey}`) return json({ error: 'unauthorized' }, 401);
       let body = '';
       for await (const chunk of req) body += chunk;

@@ -99,6 +99,7 @@ type SavedWiring = 'explicit' | 'local' | 'legacy' | 'ref_image';
 type MediaReason = 'corrupt' | 'missing' | 'empty' | 'unreadable' | 'cross_project';
 
 interface CatalogPreflightCase {
+  locked?: boolean;
   name: string;
   model: 'catalog' | 'automatic';
   savedFrame: 'first_frame' | 'last_frame';
@@ -110,6 +111,8 @@ interface CatalogPreflightCase {
 }
 
 const catalogPreflightCases: CatalogPreflightCase[] = [
+  { name: 'missing first frame skips locked batch', model: 'catalog', savedFrame: 'first_frame', wiring: 'explicit', reason: 'missing', locked: true },
+  { name: 'rejected last frame skips locked batch', model: 'automatic', savedFrame: 'last_frame', wiring: 'legacy', reason: 'cross_project', locked: true },
   { name: 'catalog corrupt first_frame skips 4-image last_frame batch', model: 'catalog', savedFrame: 'first_frame', wiring: 'explicit', reason: 'corrupt' },
   { name: 'catalog missing first_frame skips 4-image last_frame batch', model: 'catalog', savedFrame: 'first_frame', wiring: 'explicit', reason: 'missing' },
   { name: 'catalog empty last_frame skips 4-image first_frame batch', model: 'catalog', savedFrame: 'last_frame', wiring: 'explicit', reason: 'empty' },
@@ -177,6 +180,11 @@ for (const item of catalogPreflightCases) {
       await store.connectNodes(...ids, { source: 'seed', target: 'batch' });
     }
 
+    if (item.locked) {
+      await store.updateProject(project.id, { entities: [{ id: 'hero', name: 'Hero', kind: 'character',
+        description: '', visualPrompt: '', refNodeId: 'batch' }] });
+      await store.updateCanvas(...ids, { consistencyLock: { locked: true, characterIds: ['hero'] } });
+    }
     const mode = item.wiring === 'ref_image' ? 'image-to-video' : 'first-last-frame';
     const { node: shot } = await store.addNode(...ids, { id: 'shot', type: 'video', data: {
       providerId,

@@ -2823,6 +2823,19 @@ export function buildOpenDesignImagePayload(
   };
 }
 
+export async function openDesignImageRequest(opts: import('./image-request.ts').OpenDesignImageOptions,
+  uploaded: string[], scopeOpts?: GetAccountStatusOptions) {
+  const endpoint = uploaded.length > 0 ? '/api/v1/media/images/edits' : '/api/v1/media/images/generations';
+  const modelId = stripProviderPrefix(opts.model);
+  const catalog = await listOpenDesignMediaModels(false, scopeOpts).catch(() => []);
+  const modelDesc = catalog.find((m) => m.id === `opendesign:${modelId}`);
+  const { prompt, aspectRatio, resolution, background } = opts;
+  const payload = buildOpenDesignImagePayload({
+    modelId, prompt, aspectRatio, resolution, background, uploadedAssetIds: uploaded,
+  }, modelDesc);
+  return { endpoint, payload };
+}
+
 export async function generateOpenDesignImage(opts: import('./image-request.ts').OpenDesignImageOptions): Promise<{ urls: string[]; taskId: string; actualCostUsd?: number; resolution?: string }> {
   const scopeOpts: GetAccountStatusOptions | undefined =
     opts.workspaceId || opts.workspaceByUser
@@ -2830,7 +2843,6 @@ export async function generateOpenDesignImage(opts: import('./image-request.ts')
       : undefined;
   const auth = await getOpenDesignBearer(scopeOpts, undefined, true);
   if (!auth) throw new MissingProviderCredentialsError('OpenDesign account is not signed in');
-  const modelId = stripProviderPrefix(opts.model);
   const taskKey = opts.batchItem?.prepare({
     accountHash: auth.userId || auth.email ? videoAccountHash(auth) : '', workspaceId: auth.workspaceId,
   }, opts.model) ?? (opts.idempotencyKey?.trim() || randomUUID());
@@ -2850,20 +2862,7 @@ export async function generateOpenDesignImage(opts: import('./image-request.ts')
       )
     : []);
 
-  const endpoint = uploaded.length > 0 ? '/api/v1/media/images/edits' : '/api/v1/media/images/generations';
-  const catalog = await listOpenDesignMediaModels(false, scopeOpts).catch(() => []);
-  const modelDesc = catalog.find((m) => m.id === `opendesign:${modelId}`);
-  const payload = buildOpenDesignImagePayload(
-    {
-      modelId,
-      prompt: opts.prompt,
-      aspectRatio: opts.aspectRatio,
-      resolution: opts.resolution,
-      background: opts.background,
-      uploadedAssetIds: uploaded,
-    },
-    modelDesc,
-  );
+  const { endpoint, payload } = await openDesignImageRequest(opts, uploaded, scopeOpts);
 
   currentGeneration()?.move('submit');
   const { submitImageWithRecovery } = await import('./media-recovery.ts');
