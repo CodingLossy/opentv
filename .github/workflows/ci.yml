@@ -133,7 +133,7 @@ jobs:
                   ;;
               esac
               case "$file" in
-                README.md|README.zh-CN.md|README.zh-TW.md|README.ja.md|README.ko.md|README.id.md|README.th.md|README.tr.md|README.es.md|README.de.md|README.pt-BR.md|install.md)
+                README.md|README.zh-CN.md|README.zh-TW.md|README.ja.md|README.ko.md|README.id.md|README.th.md|README.tr.md|README.es.md|README.de.md|README.pt-BR.md|README.vi.md|install.md)
                   run_readme=true
                   ;;
               esac
@@ -209,7 +209,7 @@ jobs:
           }
 
           # Guard README-only PRs with the fast README checks instead of full FFmpeg/Chrome/product builds.
-          for doc in README.md README.zh-CN.md README.zh-TW.md README.ja.md README.ko.md README.id.md README.th.md README.tr.md README.es.md README.de.md README.pt-BR.md install.md; do
+          for doc in README.md README.zh-CN.md README.zh-TW.md README.ja.md README.ko.md README.id.md README.th.md README.tr.md README.es.md README.de.md README.pt-BR.md README.vi.md install.md; do
             detect_scope "$doc"
             echo "$doc alone: run_core=$run_core run_readme=$run_readme"
             [[ "$run_readme" == true ]]

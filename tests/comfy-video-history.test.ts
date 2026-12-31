@@ -144,6 +144,8 @@ for (const engine of ['comfyui', 'freevideo']) {
     history(t, [final, { filename: 'sound.ogg', format: 'audio/ogg', status: 404 },
       ...['cover.png', 'notes.json', 'audio.wav', 'dialogue.ass', 'data.NPZ', 'state.safetensors', 'frame.latent']
         .map(filename => ({ filename, status: 404 })),
+      { filename: 'notes.log', status: 404 }, { filename: 'notes.log', format: 'text/plain' },
+      { filename: 'cover', format: 'image/png', status: 404 }, { filename: 'cover', format: 'image/jpeg' },
       { filename: 'second.mp4' }]);
     const result = await generateLocalVideo({ ...request, notes: 'engine=' + engine });
     assert.deepEqual(result.outputs.map(output => new URL(output.sourceUrl!).searchParams.get('filename')), ['final.mp4', 'second.mp4']);
@@ -198,6 +200,7 @@ for (const engine of ['comfyui', 'freevideo']) {
     [undefined, 'video/mp4'], ['video/mp4', undefined],
     [undefined, 'audio/mp4'], ['audio/mp4', undefined],
     ['video/mp4', 'audio/mp4'], ['audio/mp4', 'video/mp4'],
+    ['image/png', 'audio/mp4'], ['audio/mp4', 'image/png'],
   ]) {
     for (const slot of [0, 1]) {
       it(`${engine} preserves duplicate render at slot ${slot} (${first} then ${second})`, async t => {

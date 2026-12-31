@@ -7,7 +7,8 @@ import {
   resolveCanvasVideoMode,
 } from './node-validation.ts';
 import { confirmedWaiver } from './tv-membership.ts';
-import type { AssetRef, CanvasDocument, CanvasNode, ModelDescriptor } from './types.ts';
+import { resolveFirstLastFrameEntries } from './video-frames.ts';
+import type { AssetRef, AssetRole, CanvasDocument, CanvasNode, ModelDescriptor } from './types.ts';
 
 export const CREDITS_PER_USD = 10_000;
 export const MAX_ESTIMATE_INPUT_IMAGES = 32;
@@ -23,6 +24,8 @@ export const mediaEstimateRequestSchema = z.strictObject({
   duration: z.number().int().positive().optional(),
   generateAudio: z.boolean().optional(),
   inputImages: z.number().int().min(0).max(MAX_ESTIMATE_INPUT_IMAGES).optional(),
+  firstFrame: z.boolean().optional(),
+  lastFrame: z.boolean().optional(),
   inputVideoSeconds: z.number().int().min(0).max(MAX_ESTIMATE_INPUT_VIDEO_SECONDS).optional(),
 });
 
@@ -89,23 +92,32 @@ function resolveVideoAssetDurationSec(ref: AssetRef, assets?: readonly AssetRef[
   return positiveFinite(matched?.durationSec);
 }
 
-function collectDirectImageCount(node: CanvasNode, incoming: ReturnType<typeof getOrderedIncomingEntries>): number {
-  const keys = new Set<string>();
-  let planned = 0;
+type EstimateImageEntry = { key: string; role?: AssetRole; targetHandle?: string };
+
+function collectDirectImageEntries(
+  node: CanvasNode,
+  incoming: ReturnType<typeof getOrderedIncomingEntries>,
+): EstimateImageEntry[] {
+  const entries: EstimateImageEntry[] = [];
   for (const { edge, source } of incoming) {
-    const connected = connectedImageAssets(source, 'video', edge.targetHandle?.trim() || undefined);
+    const targetHandle = edge.targetHandle?.trim() || undefined;
+    const connected = connectedImageAssets(source, 'video', targetHandle);
     if (connected?.length) {
       for (const ref of connected) {
-        if (ref.kind === 'image') keys.add(ref.relativePath?.trim() || ref.id);
+        if (ref.kind === 'image') {
+          entries.push({ key: ref.relativePath?.trim() || ref.id, role: ref.role, targetHandle });
+        }
       }
     } else if (source.type === 'image' || source.type === 'stage3d') {
-      planned += 1;
+      entries.push({ key: `__planned_image__:${source.id}:${edge.id}`, targetHandle });
     }
   }
   for (const ref of node.data.inputAssets ?? []) {
-    if (ref.kind === 'image') keys.add(ref.relativePath?.trim() || ref.id);
+    if (ref.kind === 'image') {
+      entries.push({ key: ref.relativePath?.trim() || ref.id, role: ref.role });
+    }
   }
-  return keys.size + planned;
+  return entries;
 }
 
 function resolvePrimaryVideoDurationSec(
@@ -140,7 +152,7 @@ function resolvePrimaryVideoDurationSec(
 export function isVideoConditionedEstimate(node: CanvasNode, canvas?: CanvasDocument): boolean {
   if (node.type !== 'video') return false;
   const incoming = getOrderedIncomingEntries(canvas, node.id);
-  const videoMode = resolveCanvasVideoMode(canvas, node, collectDirectImageCount(node, incoming) > 0);
+  const videoMode = resolveCanvasVideoMode(canvas, node, collectDirectImageEntries(node, incoming).length > 0);
   return videoMode === 'video-to-video' || videoMode === 'video-extend';
 }
 
@@ -165,16 +177,23 @@ export function buildMediaEstimateRequest(
 
   if (node.type !== 'video' || !durationSec || !Number.isSafeInteger(durationSec) || durationSec <= 0) return;
   const incoming = getOrderedIncomingEntries(canvas, node.id);
-  const directImageCount = collectDirectImageCount(node, incoming);
+  const imageEntries = collectDirectImageEntries(node, incoming);
   const primaryVideo = resolvePrimaryVideoDurationSec(node, incoming, assets);
-  const videoMode = resolveCanvasVideoMode(canvas, node, directImageCount > 0, model, primaryVideo.found);
+  const videoMode = resolveCanvasVideoMode(canvas, node, imageEntries.length > 0, model, primaryVideo.found);
   if (videoMode === 'lipsync' || videoMode === 'upscale') return;
 
   const base = { ...spec, duration: durationSec, generateAudio: generateAudio ?? false };
   if (videoMode === 'text-to-video') return base;
 
   const usesVideoInput = videoMode === 'video-to-video' || videoMode === 'video-extend';
-  const inputImages = videoMode === 'video-extend' ? 0 : directImageCount;
+  const frames = resolveFirstLastFrameEntries(imageEntries);
+  const hasFirstFrame = (videoMode === 'image-to-video' || videoMode === 'first-last-frame') && Boolean(frames.firstFrame);
+  const hasLastFrame = videoMode === 'first-last-frame' && Boolean(frames.lastFrame);
+  const frameCount = Number(hasFirstFrame) + Number(hasLastFrame);
+  const extraImageKeys = new Set(imageEntries.map(entry => entry.key));
+  if (hasFirstFrame && frames.firstFrame) extraImageKeys.delete(frames.firstFrame.key);
+  if (hasLastFrame && frames.lastFrame) extraImageKeys.delete(frames.lastFrame.key);
+  const inputImages = videoMode === 'video-extend' ? 0 : frameCount + extraImageKeys.size;
   if (inputImages > MAX_ESTIMATE_INPUT_IMAGES) return;
 
   let inputVideoSeconds: number | undefined;
@@ -189,6 +208,8 @@ export function buildMediaEstimateRequest(
   return {
     ...base,
     ...(inputImages > 0 ? { inputImages } : {}),
+    ...(hasFirstFrame ? { firstFrame: true } : {}),
+    ...(hasLastFrame ? { lastFrame: true } : {}),
     ...(inputVideoSeconds !== undefined ? { inputVideoSeconds } : {}),
   };
 }

@@ -10,9 +10,13 @@ export async function estimateTextToMediaUsd(body: unknown, scope: string | unde
   if (!scope || !parsed.success) return;
   const auth = await getOpenDesignBearer(options, scope);
   if (!auth?.workspaceId) return;
-  const { model, resolution, aspectRatio, duration, generateAudio, inputImages, inputVideoSeconds } = parsed.data;
+  const { model, resolution, aspectRatio, duration, generateAudio, inputImages, firstFrame, lastFrame, inputVideoSeconds } = parsed.data;
   const modality = duration === undefined ? 'image' : 'video';
-  if (modality === 'image' && ((inputImages ?? 0) > 0 || (inputVideoSeconds ?? 0) > 0)) return;
+  const totalImages = inputImages ?? 0;
+  const frameCount = Number(Boolean(firstFrame)) + Number(Boolean(lastFrame));
+  const hasVideoInput = inputVideoSeconds !== undefined && inputVideoSeconds > 0;
+  if (modality === 'image' && (totalImages > 0 || frameCount > 0 || hasVideoInput)) return;
+  if (frameCount > totalImages) return;
   const { models, warnings } = await listOpenDesignModelsWithWarnings(false, modality, options);
   const descriptor = models.find(entry => entry.id === model);
   if (warnings.length || !descriptor || descriptor.available === false) return;
@@ -20,14 +24,20 @@ export async function estimateTextToMediaUsd(body: unknown, scope: string | unde
   const input = { modelId, resolution, aspectRatio, prompt: '' };
   const requested = resolution.toLowerCase();
   if (duration !== undefined) {
-    const payload = buildOpenDesignVideoPayload({ ...input, duration, generateAudio }, descriptor);
+    const treatFirstImageAsStyleRef = hasVideoInput && !lastFrame;
+    const images: Array<{ asset_id: string; role: string }> = [
+      ...(firstFrame ? [{ asset_id: 'first-frame', role: treatFirstImageAsStyleRef ? 'reference' : 'first_frame' }] : []),
+      ...(lastFrame ? [{ asset_id: 'last-frame', role: 'last_frame' }] : []),
+      ...Array.from({ length: totalImages - frameCount }, (_, idx) => ({ asset_id: `ref-${idx}`, role: 'reference' })),
+    ];
+    const videos = hasVideoInput ? [{ asset_id: 'video-ref', role: 'reference' }] : [];
+    const payload = buildOpenDesignVideoPayload({ ...input, duration, generateAudio, images, videos }, descriptor);
     const actual = payload.resolution?.trim();
     if (payload.duration !== duration || !actual || actual.toLowerCase() !== requested) return;
-    const hasVideoInput = inputVideoSeconds !== undefined && inputVideoSeconds > 0;
     return fetchExactMediaUsd(auth, {
       model: modelId,
       operation: 'generations',
-      input_images: inputImages ?? 0,
+      input_images: totalImages,
       has_video_input: hasVideoInput,
       ...(hasVideoInput ? { input_video_seconds: inputVideoSeconds } : {}),
       resolution: actual,

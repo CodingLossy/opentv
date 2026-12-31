@@ -1,5 +1,5 @@
 import { VALID_MP3_BUFFER } from '../fixtures/media.ts';
-import { chooseAgentModel, pickAndSaveAccountModel } from './account-picker.ts';
+import { chooseAgentModel, pickAndSaveAccountModel, runFocusedDockNode } from './account-picker.ts';
 import { standaloneApiPrefix } from '../../shared/api-prefix.ts';
 import { ApiError, pollJob } from '../../web/src/api/job-poll.ts';
 import { OPENTV_MCP_TOOL_MAP } from '../../server/mcp/tools.ts';
@@ -1535,7 +1535,7 @@ test('browser: account recovery on H3 vs HappyWan, disabled Atlas text nodes and
   };
   const open = async (projectId: string, canvasId: string) => {
     await page.goto(`${url}/projects/${projectId}/canvas/${canvasId}`, { waitUntil: 'domcontentloaded' });
-    await page.waitForSelector('.react-flow__node');
+    await page.waitForSelector('.otv-workspace:not([inert]) .react-flow__node');
   };
   await page.goto(url);
   const instantiate = (id: string) => page.evaluate(async templateId => {
@@ -1544,26 +1544,7 @@ test('browser: account recovery on H3 vs HappyWan, disabled Atlas text nodes and
     });
     return response.json();
   }, id);
-  const run = async () => {
-    // Selecting a blocked node animates fitView. The dock can move between
-    // Puppeteer's coordinate lookup and mouse dispatch, losing the click.
-    await page.focus('[data-testid="dock-run-btn"]');
-    const [response] = await Promise.all([
-      page.waitForResponse(res => res.url().endsWith('/run')),
-      page.keyboard.press('Enter'),
-    ]);
-    assert.equal(response.status(), 202);
-    const { jobId, job } = await response.json();
-    return page.evaluate(async ({ jobId, projectId }) => {
-      for (let attempt = 0; attempt < 100; attempt++) {
-        const res = await fetch(`/api/jobs/${encodeURIComponent(jobId)}?projectId=${encodeURIComponent(projectId)}`);
-        const snapshot = await res.json();
-        if (['completed', 'error', 'cancelled'].includes(snapshot.job.status)) return snapshot;
-        await new Promise(resolve => setTimeout(resolve, 100));
-      }
-      throw new Error('Timed out waiting for node job');
-    }, { jobId, projectId: job.projectId });
-  };
+  const run = (label: string, nodeId: string) => runFocusedDockNode(page, label, nodeId);
   const ab = await instantiate('tpl-ab-compare-h3-happywan');
   const videos = ab.canvas.nodes.filter((n: { type: string }) => n.type === 'video');
   assert.notEqual(videos[0].data.model, videos[1].data.model);
@@ -1623,8 +1604,7 @@ test('browser: account recovery on H3 vs HappyWan, disabled Atlas text nodes and
     await page.waitForSelector(selector, { visible: true });
     // The initial fit-to-canvas animation can also move the node under the pointer.
     await page.$eval(selector, node => (node as HTMLElement).click());
-    await page.waitForSelector('[data-testid="dock-run-btn"]');
-    const { result } = await run();
+    const { result } = await run(type, node.id);
     assert.equal(result.node.data.takeHistory.at(-1).modelId, 'opendesign:one');
     await capture('7088-' + type);
   }

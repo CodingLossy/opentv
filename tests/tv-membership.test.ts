@@ -63,14 +63,71 @@ test('buildMediaEstimateRequest quotes video reference modes and rounds referenc
     id: 'a1', relativePath: 'assets/a1.mp4', kind: 'video', name: 'a1.mp4', createdAt: '', ...overrides,
   });
 
-  // I2V with attached first frame sends inputImages and keeps has_video_input false.
+  // I2V with attached first frame sends inputImages and firstFrame, keeping has_video_input false.
   const i2v = makeNode({
     mode: 'image-to-video', aspectRatio: '16:9', generateAudio: true,
     inputAssets: [asset({ id: 'img1', kind: 'image', relativePath: 'assets/img1.png', role: 'first_frame' })],
   });
   assert.deepEqual(buildMediaEstimateRequest(i2v, videoModel), {
     model: 'opendesign:seedance-2.6', resolution: '1080p', aspectRatio: '16:9',
-    duration: 5, generateAudio: true, inputImages: 1,
+    duration: 5, generateAudio: true, inputImages: 1, firstFrame: true,
+  });
+
+  // First/last frame roles count distinct frame slots (including when both share a file), while standalone refs stay unflagged.
+  const lastOnly = makeNode({
+    mode: 'first-last-frame', aspectRatio: '9:16',
+    inputAssets: [asset({ id: 'end1', kind: 'image', relativePath: 'assets/end1.png', role: 'end_frame' })],
+  });
+  assert.deepEqual(buildMediaEstimateRequest(lastOnly, videoModel), {
+    model: 'opendesign:seedance-2.6', resolution: '1080p', aspectRatio: '9:16',
+    duration: 5, generateAudio: false, inputImages: 1, lastFrame: true,
+  });
+  const pairedSameFile = makeNode({
+    mode: 'first-last-frame', aspectRatio: '9:16',
+    inputAssets: [
+      asset({ id: 'f1', kind: 'image', relativePath: 'assets/shared.png', role: 'first_frame' }),
+      asset({ id: 'f2', kind: 'image', relativePath: 'assets/shared.png', role: 'end_frame' }),
+    ],
+  });
+  assert.deepEqual(buildMediaEstimateRequest(pairedSameFile, videoModel), {
+    model: 'opendesign:seedance-2.6', resolution: '1080p', aspectRatio: '9:16',
+    duration: 5, generateAudio: false, inputImages: 2, firstFrame: true, lastFrame: true,
+  });
+  const refOnly = makeNode({
+    mode: 'reference-to-video', aspectRatio: '9:16',
+    inputAssets: [asset({ id: 'ref1', kind: 'image', relativePath: 'assets/ref1.png', role: 'reference' })],
+  });
+  assert.deepEqual(buildMediaEstimateRequest(refOnly, videoModel), {
+    model: 'opendesign:seedance-2.6', resolution: '1080p', aspectRatio: '9:16',
+    duration: 5, generateAudio: false, inputImages: 1,
+  });
+  const imgPlanned = makeNode({}, 'image', 'img-planned');
+  const plannedTarget = makeNode({ mode: 'image-to-video', aspectRatio: '9:16' }, 'video', 'vid-planned');
+  const plannedCanvas: CanvasDocument = {
+    id: 'c-planned', projectId: 'p1', name: 'planned', nodes: [imgPlanned, plannedTarget],
+    edges: [{ id: 'e-first', source: 'img-planned', target: 'vid-planned', targetHandle: 'first_frame' }],
+    viewport: { x: 0, y: 0, zoom: 1 }, createdAt: '', updatedAt: '',
+  };
+  assert.deepEqual(buildMediaEstimateRequest(plannedTarget, videoModel, plannedCanvas), {
+    model: 'opendesign:seedance-2.6', resolution: '1080p', aspectRatio: '9:16',
+    duration: 5, generateAudio: false, inputImages: 1, firstFrame: true,
+  });
+  plannedCanvas.edges[0].targetHandle = 'ref_image';
+  plannedTarget.data.mode = 'reference-to-video';
+  assert.deepEqual(buildMediaEstimateRequest(plannedTarget, videoModel, plannedCanvas), {
+    model: 'opendesign:seedance-2.6', resolution: '1080p', aspectRatio: '9:16',
+    duration: 5, generateAudio: false, inputImages: 1,
+  });
+  const i2vWithRef = makeNode({
+    mode: 'image-to-video', aspectRatio: '9:16',
+    inputAssets: [
+      asset({ id: 'f1', kind: 'image', relativePath: 'assets/f1.png', role: 'first_frame' }),
+      asset({ id: 'r1', kind: 'image', relativePath: 'assets/r1.png', role: 'reference' }),
+    ],
+  });
+  assert.deepEqual(buildMediaEstimateRequest(i2vWithRef, videoModel), {
+    model: 'opendesign:seedance-2.6', resolution: '1080p', aspectRatio: '9:16',
+    duration: 5, generateAudio: false, inputImages: 2, firstFrame: true,
   });
 
   // V2V with attached video rounds fractional duration up and counts accompanying reference images.

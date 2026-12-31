@@ -128,7 +128,7 @@ export function extractComfyOutputs(historyEntry: Record<string, unknown>, prefe
         // Keep the first position, but let any video declaration take precedence.
         if (!first || (!preferImages && !declaresVideo(first) && declaresVideo(item))) {
           found.set(key, item);
-        } else if (!preferImages && couldBeVideo(first) !== couldBeVideo(item)) {
+        } else if (!preferImages && conflictingVideoHints(first, item)) {
           found.set(key, { ...first, [conflictingSlot]: true });
         }
       }
@@ -184,6 +184,14 @@ const extraSidecars = new Set(['.jsonl', '.xml', '.yaml', '.yml', '.log',
 // ComfyUI can list different media under the same key. Use the history metadata even when /view fails.
 function mediaKind({ filename, format }: ComfyHistoryOutputItem) {
   return classifyDroppedFile(filename, typeof format === 'string' ? format : undefined)?.assetKind;
+}
+
+function conflictingVideoHints(first: ComfyHistoryOutputItem, next: ComfyHistoryOutputItem) {
+  if (couldBeVideo(first) !== couldBeVideo(next)) return true;
+  // A render can be labelled as both a preview and a soundtrack. Neither
+  // label alone would reserve its slot if the download failed.
+  const a = mediaKind(first), b = mediaKind(next);
+  return (a === 'image' && b === 'audio') || (a === 'audio' && b === 'image');
 }
 
 function couldBeImage(item: ComfyHistoryOutputItem) {
