@@ -132,7 +132,7 @@ export async function recordVideoOrder(store: ProjectStore, projectId: string, o
     const receipt = new ExecutionReceipt(project.rootDir, order.canvasId, order.nodeId);
     await finishInterruptedBatch(project, receipt, order.canvasId, order.nodeId);
   }
-  if (order.status === 'failed' && order.taskId) {
+  if (order.status === 'failed' && (order.taskId || order.fal)) {
     await clearFailedVideoReceipt(project, order);
   }
   emitEvent({ type: 'project:updated', projectId, payload: { project } });

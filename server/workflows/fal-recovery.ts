@@ -134,7 +134,7 @@ export async function restoreFalOrder(store: ProjectStore, gateway: GenerationGa
   if (!await trustedProject(store, project, allowed)) return review();
   const receipt = new ExecutionReceipt(project.rootDir, canvasId, nodeId);
   if (order.status === 'failed') {
-    if (order.taskId) await clearFailedVideoReceipt(project, order);
+    await clearFailedVideoReceipt(project, order);
     return { status: 'failed' };
   }
 

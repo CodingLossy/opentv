@@ -107,9 +107,9 @@ export async function falReplacementEligible(store: ProjectStore, projectId: str
 export async function updateFalOrder(store: ProjectStore, projectId: string, order: VideoOrder, patch: FalUpdate) {
   if (!order.fal) orderChanged();
   const { taskId = order.taskId, status, route = order.fal.route, expectedOutputCount = order.fal.expectedOutputCount } = patch;
-  const needsReview = patch.needsReview ?? (!route && taskId ? 'route_invalid' : undefined);
+  const needsReview = patch.needsReview ?? (!route && (taskId || order.fal.needsReview === 'route_invalid') ? 'route_invalid' : undefined);
   const next: VideoOrder = {
-    ...order, taskId, status, waitTimedOut: !taskId ? 'needs_reconciliation' : undefined,
+    ...order, taskId, status, waitTimedOut: !taskId && status !== 'failed' ? 'needs_reconciliation' : undefined,
     fal: { ...order.fal, route, expectedOutputCount, needsReview },
   };
   await recordVideoOrder(store, projectId, next);

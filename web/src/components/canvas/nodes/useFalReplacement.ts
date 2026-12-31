@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { CanvasDocument, CanvasNodeData, ProviderConfig, VideoOrder } from '@shared/types';
-import { api } from '@/api/client';
+import { falOrders } from '@/api/fal-orders';
 
 export function useFalReplacement(order: VideoOrder | undefined, node: CanvasNodeData,
   providers: ProviderConfig[], canvas?: CanvasDocument) {
@@ -21,7 +21,7 @@ export function useFalReplacement(order: VideoOrder | undefined, node: CanvasNod
     if (!check || !project || !id || !revision || version === undefined) return;
     const controller = new AbortController();
     const timeout = setTimeout(() => {
-      void api.falReplacement(project, id, version, revision, controller.signal).then(result => {
+      void falOrders.falReplacement(project, id, version, revision, controller.signal).then(result => {
         if (!controller.signal.aborted) setApproved(result.eligible ? key : undefined);
       }, () => {
         if (!controller.signal.aborted) setApproved(undefined);

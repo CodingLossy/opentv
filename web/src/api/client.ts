@@ -8,7 +8,6 @@ import type { RunConfirmation, RunReview } from '@shared/run-review';
 import { apiFetch, apiUrl } from './transport';
 import { ApiError, pollJob } from './job-poll';
 export { ApiError, JobCancelledError } from './job-poll';
-import { videoOrderApi } from './video-orders';
 import { assetTransforms } from './asset-transforms';
 import { buildAssetUrl } from '@shared/asset-urls';
 import { canUsePersonalSummary } from '@shared/workspace-billing';
@@ -634,7 +633,11 @@ export const api = {
     return unwrap<WorkflowJob[]>(data, 'jobs');
   },
 
-  ...videoOrderApi(request),
+  async recoverVideoOrder(projectId: string, orderId: string): Promise<import('./video-orders').RecoveryResult> {
+    return request(`/projects/${encodeURIComponent(projectId)}/video-orders/${encodeURIComponent(orderId)}/recover`, {
+      method: 'POST', body: '{}',
+    });
+  },
 
   async cancelJob(jobId: string, projectId: string): Promise<{ ok?: boolean; job?: WorkflowJob }> {
     return request(`/jobs/${encodeURIComponent(jobId)}/cancel?projectId=${encodeURIComponent(projectId)}`, {

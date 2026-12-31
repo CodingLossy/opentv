@@ -1,7 +1,7 @@
 import type { CanvasDocument } from '../../../shared/types.ts';
 import type { FalDelivery } from '../../../shared/video-order-inputs.ts';
 
-interface RecoveryResult {
+export interface RecoveryResult {
   status: string;
   delivery?: FalDelivery;
   code?: 'input_image_rejected';

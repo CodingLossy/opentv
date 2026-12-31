@@ -9,6 +9,7 @@ import type { RunConfirmation } from '@shared/run-review';
 import type { CanvasDocument, CanvasNodeData, ModelDescriptor, WorkflowJob } from '@shared/types';
 import type { ExpectedVideoSpecs, WorkflowScope } from '@shared/workflow-scope';
 import { api, ApiError, JobCancelledError } from '../api/client';
+import { falOrders } from '../api/fal-orders';
 import { selectTextModels } from '../platform/models';
 import { trackUiClick } from '../tracking/tracert';
 import { runInputTarget } from './runInputTarget';
@@ -669,7 +670,7 @@ export async function releaseFalOrder(ctx: WorkflowActionContext, orderId: strin
     if (!ctx.stillOnCanvas(canvas) || !await get().requestConfirmation(t.falOrder.releaseWarning, {
       title: t.falOrder.release, confirmLabel: t.falOrder.release, cancelLabel: copy.reorderCancel,
     }) || !ctx.stillOnCanvas(canvas)) return;
-    await api.releaseFalOrder(project.id, order.id, version, revision);
+    await falOrders.releaseFalOrder(project.id, order.id, version, revision);
     get().pushToast(t.falOrder.released, 'success');
   } catch (error) {
     get().pushToast(formatUserError(error, get().locale), 'warning');

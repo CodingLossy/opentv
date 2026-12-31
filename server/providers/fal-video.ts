@@ -86,7 +86,7 @@ async function downloadVideos(urls: string[], base: string, signal: AbortSignal,
 type Lookup = {
   base: string;
   apiKey: string;
-  id: string;
+  id?: string;
   statusUrl: URL;
   resultUrl: URL;
   signal: AbortSignal;
@@ -94,7 +94,8 @@ type Lookup = {
 } & ({ order: VideoOrder; submission?: never } | { order?: never; submission: FalSubmission });
 
 async function lookupVideo(input: Lookup, request = fetch): Promise<MediaAssetBuffer[] | undefined> {
-  const { base, apiKey, id, statusUrl, resultUrl, signal, update, order } = input;
+  const { base, apiKey, statusUrl, resultUrl, signal, update, order } = input;
+  let id = input.id;
   let completed = order?.status === 'succeeded';
   const get = async (url: URL, phase: 'status' | 'result') => {
     const res = await request(url.href, { headers: { Authorization: 'Key ' + apiKey },
@@ -124,7 +125,8 @@ async function lookupVideo(input: Lookup, request = fetch): Promise<MediaAssetBu
         continue;
       }
       const state = await readFalJson<{ status?: string; request_id?: string; error?: unknown }>(response);
-      if (state.request_id && state.request_id !== id) throw new VideoRecoveryAccessError(403);
+      if (id && state.request_id && state.request_id !== id) throw new VideoRecoveryAccessError(403);
+      id ??= state.request_id || undefined;
       if (state.status === 'IN_QUEUE' || state.status === 'IN_PROGRESS') {
         if (order) {
           if (order.fal?.needsReview) await update({ status: 'pending' });
@@ -150,7 +152,7 @@ async function lookupVideo(input: Lookup, request = fetch): Promise<MediaAssetBu
   const response = await get(resultUrl, 'result');
   if (!response) return;
   const result = await readFalJson<{ request_id?: string }>(response);
-  if (result.request_id && result.request_id !== id) throw new VideoRecoveryAccessError(403);
+  if (id && result.request_id && result.request_id !== id) throw new VideoRecoveryAccessError(403);
   const urls = extractFalOutputs(result, 'video', true);
   if (order?.fal?.expectedOutputCount && order.fal.expectedOutputCount !== urls.length) throw new Error('Fal output count changed.');
   await update({ status: 'succeeded', expectedOutputCount: urls.length });
@@ -187,18 +189,21 @@ export async function submitFalVideo(req: VideoGenerationRequest, provider: Prov
     sent: () => session.sent(),
     rejected: req.onDispatchRejected,
   });
-  const id = submitted.request_id;
-  if (!validId(id)) throw new Error('Fal submission unconfirmed. Check your provider history.');
+  const id = typeof submitted.request_id === 'string' ? submitted.request_id || undefined : undefined;
+  const taskId = validId(id) ? id : undefined;
+  if (!taskId && base === DEFAULT_FAL_QUEUE_URL) throw new Error('Fal submission unconfirmed. Check your provider history.');
   const statusUrl = typeof submitted.status_url === 'string' && URL.parse(submitted.status_url);
   const resultUrl = typeof submitted.response_url === 'string' && URL.parse(submitted.response_url);
-  const route = statusUrl && resultUrl ? falRoute(base, model, id, statusUrl, resultUrl) : undefined;
-  await session.update({ taskId: id, status: 'pending', route, needsReview: route ? undefined : 'route_invalid' });
-  // Trusted custom gateways may use signed URLs for the live request only.
+  const route = taskId && statusUrl && resultUrl ? falRoute(base, model, taskId, statusUrl, resultUrl) : undefined;
+  if (taskId) await session.update({ taskId, status: 'pending', route, needsReview: route ? undefined : 'route_invalid' });
+  // A custom gateway's live URLs need not form a durable recovery receipt.
+  // Never persist an unvalidated ID or the URLs, or guess them after a restart.
   if (!statusUrl || !resultUrl || [statusUrl, resultUrl].some(url => url.origin !== new URL(base).origin ||
       url.username || url.password) || (!route && base === DEFAULT_FAL_QUEUE_URL)) throw new VideoRecoveryAccessError(403);
+  if (!taskId) await session.update({ status: 'pending', needsReview: 'route_invalid' });
   const outputs = await lookupVideo({ base, apiKey, id, statusUrl, resultUrl, signal, update: session.update, submission: submitted });
   if (!outputs) throw new Error('Fal video unavailable.');
-  return { outputs, predictionId: id };
+  return { outputs, predictionId: taskId };
 }
 
 export async function recoverFalVideo(order: VideoOrder, provider: ProviderConfig | undefined,

@@ -421,6 +421,72 @@ test('restarts between attachment and settlement close the original receipt with
   assert.deepEqual([f.queue.posts, f.queue.polls, f.queue.results, f.queue.downloads.length], [1, 1, 1, 2]);
 });
 
+for (const receiptId of ['request.with.dot', 'x'.repeat(161), null]) {
+  test('custom Fal delivers a live-only receipt and prevents replay: ' + (receiptId === null ? 'missing' : receiptId.length), async t => {
+    const f = await falQueue(t);
+    f.queue.receiptId = receiptId;
+    const guarded = { guarded: true, externalMcp: true, idempotencyKey: 'live-only' };
+    await f.executor.runNode(...f.args, guarded);
+    const saved = await f.order();
+    assert.equal(saved.status, 'saved');
+    assert.equal(saved.taskId, '');
+    assert.equal(saved.fal?.route, undefined);
+    assert.equal(saved.fal?.needsReview, undefined);
+    assert.equal(saved.fal?.delivery, 'applied');
+    assert.equal((await f.selection()).takeHistory?.[0].id, saved.take.id);
+    assert.equal(await f.receipt().pendingJob(), undefined);
+    assert.doesNotMatch(await f.metadata(), /request\.with\.dot|x{161}|signature=|fixture-key/);
+    await assert.rejects(f.open().runNode(...f.args, guarded), /already completed/);
+    assert.deepEqual([f.queue.posts, f.queue.polls, f.queue.results, f.queue.downloads.length], [1, 1, 1, 1]);
+    assert.equal((await f.recover()).status, 'saved');
+    assert.equal(f.queue.posts, 1);
+  });
+}
+
+test('interrupted live-only receipt stays blocked without persisting URLs or submitting again', async t => {
+  const f = await falQueue(t);
+  f.queue.receiptId = 'gateway.receipt';
+  f.queue.pollFailure = true;
+  const guarded = { guarded: true, externalMcp: true, idempotencyKey: 'live-only-failed' };
+  await assert.rejects(f.executor.runNode(...f.args, guarded), /poll interrupted/);
+  const pending = await f.order();
+  assert.equal(pending.status, 'pending');
+  assert.equal(pending.taskId, '');
+  assert.equal(pending.fal?.needsReview, 'route_invalid');
+  assert.equal(pending.fal?.route, undefined);
+  assert.doesNotMatch(await f.metadata(), /gateway\.receipt|signature=|fixture-key/);
+  await assert.rejects(f.open().runNode(...f.args, guarded));
+  await assert.rejects(f.open().runNode(...f.args), VideoPendingError);
+  assert.equal(await f.receipt().pendingJob(), pending.id);
+  assert.deepEqual([f.queue.posts, f.queue.polls, f.queue.results], [1, 1, 0]);
+});
+
+test('live-only terminal failure releases only its own guarded receipt', async t => {
+  const f = await falQueue(t);
+  f.queue.receiptId = null;
+  f.queue.failure = 'generation rejected';
+  await assert.rejects(f.executor.runNode(...f.args, { guarded: true, idempotencyKey: 'live-only-terminal' }), /generation failed/);
+  assert.equal((await f.order()).status, 'failed');
+  assert.equal((await f.order()).waitTimedOut, undefined);
+  assert.equal(await f.receipt().pendingJob(), undefined);
+  await f.receipt('unrelated-operation').claim('job-unrelated');
+  assert.equal((await f.recover()).status, 'failed');
+  assert.equal(await f.receipt().pendingJob(), 'job-unrelated');
+  assert.deepEqual([f.queue.posts, f.queue.polls, f.queue.results], [1, 1, 0]);
+});
+
+test('live-only receipt still rejects a different origin and a mismatched response ID', async t => {
+  const f = await falQueue(t);
+  f.queue.receiptId = 'gateway.receipt';
+  f.queue.invalidRoute = true;
+  await assert.rejects(f.executor.runNode(...f.args), VideoRecoveryAccessError);
+  assert.deepEqual([f.queue.posts, f.queue.polls, f.queue.results], [1, 0, 0]);
+  f.queue.invalidRoute = false;
+  f.queue.replyId = 'other';
+  await assert.rejects(f.open().runNode(...f.args, await f.confirm()), VideoRecoveryAccessError);
+  assert.deepEqual([f.queue.posts, f.queue.polls, f.queue.results], [2, 1, 0]);
+});
+
 test('invalid queue receipts and changed access never send credentials to another destination', async t => {
   const f = await falQueue(t);
   f.queue.invalidRoute = true;

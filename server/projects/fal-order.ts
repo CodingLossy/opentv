@@ -65,7 +65,11 @@ export function settleFalOrder(project: ProjectMetadata, next: VideoOrder) {
       orders.some(o => o !== prior && next.taskId && o.accountHash === next.accountHash && o.taskId === next.taskId)) orderChanged();
   if (prior.status === 'saved' || prior.status === 'failed' ||
       (prior.status === 'succeeded' && !['succeeded', 'saved'].includes(next.status))) return;
-  if ((!next.taskId && next.status !== 'pending') ||
+  // A live-only custom receipt may settle locally without a durable queue ID.
+  // Unknown submissions (no validated live URLs) still cannot become terminal.
+  const liveOnly = !prior.taskId && !next.taskId && !prior.fal.route && !state.route &&
+    (prior.fal.needsReview === 'route_invalid' || prior.status === 'succeeded');
+  if ((!next.taskId && next.status !== 'pending' && !liveOnly) ||
       (next.status === 'saved' && (prior.status !== 'succeeded' || !state.delivery)) ||
       (prior.fal.expectedOutputCount && prior.fal.expectedOutputCount !== state.expectedOutputCount)) orderChanged();
   orders[index] = { ...next, fal: { ...state, confirmationVersion: state.confirmationVersion + 1 } };

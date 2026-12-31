@@ -38,7 +38,8 @@ export async function falQueue(t: TestContext, batches = false) {
   const queue = {
     posts: 0, polls: 0, results: 0, downloads: [] as string[], outputs: 1,
     loseResponse: false, invalidRoute: false, pollFailure: false,
-    state: 'COMPLETED', statusCode: 200, resultCode: 200, downloadCode: 200,
+    receiptId: undefined as string | null | undefined, replyId: undefined as string | undefined,
+    state: 'COMPLETED', statusCode: 200, resultCode: 200, downloadCode: 200, failure: undefined as string | undefined,
     cancels: [] as Array<{ url: string; authenticated: boolean; redirect?: RequestRedirect; aborted?: boolean }>,
     cancelCode: 202, cancelUrl: undefined as string | undefined,
     onPoll: undefined as ((signal: AbortSignal) => void) | undefined,
@@ -82,8 +83,8 @@ export async function falQueue(t: TestContext, batches = false) {
       assert.equal(pending.taskId, '');
       assert.equal(pending.waitTimedOut, 'needs_reconciliation');
       assert.equal(pending.fal?.needsReview, 'submit_unknown');
-      const request_id = 'req-' + queue.posts;
-      const route = base + '/studio/clip/requests/' + request_id;
+      const request_id = queue.receiptId === null ? undefined : queue.receiptId ?? 'req-' + queue.posts;
+      const route = base + '/studio/clip/requests/' + (request_id ?? 'req-' + queue.posts);
       queue.accepted?.();
       if (queue.loseResponse) throw new Error('lost response after acceptance');
       return Response.json({ request_id, status_url: route + '/status', cancel_url: queue.cancelUrl ?? route + '/cancel?token=live-only',
@@ -91,14 +92,20 @@ export async function falQueue(t: TestContext, batches = false) {
     }
     assert.equal(init.method ?? 'GET', 'GET');
     const taskId = pathname.split('/')[4];
-    const persisted = (await read()).videoOrders?.find(o => o.taskId === taskId);
-    assert.ok(persisted?.fal?.route, 'task ID and paths were saved before lookup');
+    const persisted = queue.receiptId === undefined ? (await read()).videoOrders?.find(o => o.taskId === taskId) : await order();
+    assert.ok(persisted);
+    if (queue.receiptId === undefined) assert.ok(persisted.fal?.route, 'task ID and paths were saved before lookup');
+    else {
+      assert.equal(persisted.taskId, '');
+      assert.equal(persisted.fal?.route, undefined);
+      assert.equal(persisted.fal?.needsReview, 'route_invalid');
+    }
     if (pathname.endsWith('/status')) {
       queue.polls++;
       if (queue.pollFailure) throw new Error('poll interrupted');
       assert.ok(init.signal);
       queue.onPoll?.(init.signal);
-      return Response.json({ request_id: taskId, status: queue.state }, { status: queue.statusCode });
+      return Response.json({ request_id: queue.replyId ?? (queue.receiptId === null ? undefined : taskId), status: queue.state, error: queue.failure }, { status: queue.statusCode });
     }
     assert.equal(pathname, '/studio/clip/requests/' + taskId);
     assert.equal(persisted.status, 'succeeded');
