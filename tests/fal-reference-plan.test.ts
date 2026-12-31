@@ -44,11 +44,21 @@ test('Fal dock plan matches the serialized image request after validation and lo
   const provider = (await service.listProviders()).find(p => p.id === 'fal')!;
   const { project, canvas } = await store.createProject({ name: 'Ferry' });
   const ids = [project.id, canvas.id] as const;
-  const buffers = { A: makeValidPng(25), B: makeValidPng(50), S: makeValidPng(75) };
-  const sources: CanvasNode[] = [];
-  const entities: StoryEntity[] = [];
-  for (const [id, buffer] of Object.entries(buffers)) {
-    const ref = await store.saveAssetBuffer(project.id, { kind: 'image', filename: id + '.png', buffer });
+  const buffers = { A: makeValidPng(), B: makeValidPng(50), S: makeValidPng(75) };
+  await store.updateCanvas(...ids, { nodes: [{
+    id: 'A', type: 'image', position: { x: 0, y: 0 },
+    data: { label: 'A', nodeType: 'image', status: 'idle', model: text.id, providerId: 'fal', mode: 'text-to-image', prompt: 'Portrait' },
+  }] });
+  await executor.runNode(...ids, 'A');
+  assert.deepEqual(posts.splice(0), [JSON.stringify({ prompt: 'Portrait' })]);
+  const sources = (await store.getCanvas(...ids)).nodes;
+  const generated = sources[0].data.outputAssets![0];
+  assert.equal(generated.role, 'first_frame');
+  const entities: StoryEntity[] = [{ id: 'A', name: 'A', kind: 'character', description: '', visualPrompt: 'actor A',
+    refNodeId: 'A', refAssetPath: generated.relativePath }];
+  for (const id of ['B', 'S'] as const) {
+    const ref = await store.saveAssetBuffer(project.id, { kind: 'image', filename: id + '.png', buffer: buffers[id],
+      role: id === 'S' ? 'end_frame' : undefined });
     sources.push({ id, type: 'image', position: { x: 0, y: -sources.length * 200 },
       data: { label: id, nodeType: 'image', status: 'completed', outputAssets: [ref] } });
     if (id !== 'S') entities.push({ id, name: id, kind: 'character', description: '', visualPrompt: 'actor ' + id,
@@ -56,25 +66,45 @@ test('Fal dock plan matches the serialized image request after validation and lo
   }
   await store.updateProject(project.id, { entities });
   const assets = await store.listProjectAssets(project.id);
-  for (const [model, direct, lock, first, omitted] of [
+  const portrait = assets.find(item => item.relativePath === generated.relativePath)!;
+  assert.equal(portrait.source, 'generated');
+  assert.equal(portrait.role, 'first_frame');
+  const endFrame = assets.find(item => item.name === 'S.png')!;
+  assert.equal(endFrame.role, 'end_frame');
+  for (const [model, direct, lock, first, omitted, manualRef] of [
     [edit, '', 'AB', 'A', ['B']], [edit, '', 'BA', 'B', ['A']],
     [edit, 'B', 'AB', 'B', ['A']], [edit, 'BA', 'AB', 'A', ['B']],
     [edit, 'S', 'AB', 'S', ['A', 'B']], [edit, 'A', 'A', 'A', []],
     [edit, 'BA', '', 'A', ['B']], [text, '', 'AB', undefined, ['A', 'B']],
+    [edit, '', 'B', 'A', ['B'], portrait],
+    [edit, '', 'B', 'S', ['B'], endFrame],
   ] as const) {
     const node: CanvasNode = { id: 'shot', type: 'image', position: { x: 400, y: 0 },
       data: { nodeType: 'image', label: 'Shot', model: model.id, providerId: 'fal', prompt: 'Ferry',
-        status: 'idle', mode: direct ? 'image-to-image' : 'text-to-image' } };
+        status: 'idle', mode: direct || manualRef ? 'image-to-image' : 'text-to-image', inputAssets: manualRef && [manualRef] } };
     const graph = await store.updateCanvas(...ids, {
       nodes: [...sources, node], consistencyLock: { locked: !!lock, characterIds: [...lock] },
       edges: [...direct].map(source => ({ id: source, source, target: node.id, sourceHandle: 'out_image', targetHandle: 'ref_image' })),
     });
     const plan = falReferencePlan(graph, node, model, provider, entities, assets, {});
-    assert.deepEqual(plan, omitted.length ? { selected: first === 'S' ? 'S.png' : first, omitted } : undefined);
     assert.equal(posts.length, 0);
     await executor.runNode(...ids, node.id);
     const prompt = ['Ferry', ...[...lock].map(id => id + ': actor ' + id)].join('\n\n');
     assert.deepEqual(posts.splice(0), [JSON.stringify({ prompt, image_url: first && data(buffers[first]) })]);
+    assert.deepEqual(plan, omitted.length ? { selected: first === 'S' ? 'S.png' : first, omitted } : undefined);
+
+    if (manualRef === portrait) {
+      for (const targetHandle of ['first_frame', 'last_frame']) {
+        const edges = [{ id: 'frame', source: 'A', target: node.id, sourceHandle: 'out_image', targetHandle }];
+        assert.equal(falReferencePlan({ ...graph, edges }, node, model, provider, entities, assets, {}), undefined);
+      }
+      for (const patch of [{ sourceProjectId: 'elsewhere' }, { relativePath: 'assets/../outside.png' }]) {
+        const unsafe: CanvasNode = { ...node, data: { ...node.data, inputAssets: [portrait, { ...portrait, ...patch }] } };
+        assert.equal(falReferencePlan(graph, unsafe, model, provider, entities, assets, {}), undefined);
+      }
+      const foreign = assets.map(item => item === portrait ? { ...item, projectId: 'elsewhere' } : item);
+      assert.equal(falReferencePlan(graph, node, model, provider, entities, foreign, {}), undefined);
+    }
 
     if (model !== edit || direct || lock !== 'AB') continue;
     assert.equal(falReferencePlan(graph, node, model, provider, entities, assets, uncheckedMediaHealth), undefined);
@@ -83,10 +113,9 @@ test('Fal dock plan matches the serialized image request after validation and lo
     assert.equal(falReferencePlan(graph, node, model, provider, entities, [], {}), undefined);
     assert.equal(falReferencePlan(graph, node, model, provider, [...entities, entities[0]], assets, {}), undefined);
     assert.equal(falReferencePlan(graph, node, model, { ...provider, kind: 'atlascloud' }, entities, assets, {}), undefined);
-    const asset = assets.find(item => item.name === 'S.png')!;
-    const manual = { ...node, data: { ...node.data, inputAssets: [asset] } };
+    const manual = { ...node, data: { ...node.data, inputAssets: [endFrame] } };
     assert.deepEqual(falReferencePlan(graph, manual, model, provider, entities, assets, {}), { selected: 'S.png', omitted: ['A', 'B'] });
-    const mask = { relativePath: 'assets/mask.png', source: asset.relativePath, route: 'mask', imageCount: 1 };
+    const mask = { relativePath: 'assets/mask.png', source: endFrame.relativePath, route: 'mask', imageCount: 1 };
     const masked = { ...manual, data: { ...manual.data, imageMask: mask } };
     assert.equal(falReferencePlan(graph, masked, model, provider, entities, assets, {}), undefined);
     const path = entities[1].refAssetPath!;

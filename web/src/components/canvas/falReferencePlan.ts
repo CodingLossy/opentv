@@ -12,7 +12,7 @@ function localPath(path: string) {
 }
 
 function localImage(ref: AssetRef) {
-  return !ref.sourceProjectId && ref.role !== 'first_frame' && ref.role !== 'end_frame' && localPath(ref.relativePath);
+  return !ref.sourceProjectId && localPath(ref.relativePath);
 }
 
 export function falReferencePlan(
