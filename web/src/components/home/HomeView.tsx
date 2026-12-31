@@ -57,7 +57,7 @@ import {
 } from '../../utils/composerFiles';
 import { FeaturedTemplateWall } from './FeaturedTemplateWall';
 import { HomeImportMenu } from './HomeImportMenu';
-import { useHomePrompt } from './homePrompt';
+import { useHomePrompt, useStagedItems } from './homePrompt';
 import { HomeExamples } from './HomeExamples';
 import { HomeSeedanceBanner } from './HomeSeedanceBanner';
 import { ProjectListNotice } from './ProjectListNotice';
@@ -102,11 +102,11 @@ export function HomeView() {
   const clearPendingSkills = useSkillsStore((s) => s.clearPendingSkills);
   const trackSkillMarketplaceAction = useSkillsStore((s) => s.trackSkillMarketplaceAction);
 
-  const { drafts, scope, storageKey, startup } = useHomeDraftScope();
+  const { drafts, scope, promptScope, storageKey, startup } = useHomeDraftScope();
   // Show the submitted draft while setup awaits confirmation without copying it to the signed-in account.
   const setupPrompt = useAppStore(s => s.modal?.kind === 'provider-setup' && s.modal.pendingAction?.kind === 'home-launch'
     ? s.modal.pendingAction.draft.content : undefined);
-  const { prompt, setPrompt, captureSubmission } = useHomePrompt(drafts, scope, storageKey, startup);
+  const { prompt, setPrompt, captureSubmission, stage } = useHomePrompt(drafts, promptScope, storageKey, startup);
   const [draftTracking] = useState(createHomeDraftTracking);
   const composingRef = useRef<boolean>(false);
   const example = useExampleReplacement(scope, { title: '', text: prompt }, next => setPrompt(next.text));
@@ -115,14 +115,11 @@ export function HomeView() {
     const draftId = draftTracking.edit(scope, value, stagedFiles.length);
     if (draftId) trackDraftEdited('home_composer', 'text', { page: 'home', draft_id: draftId });
   };
-  const [files, updateFiles] = useState<Record<string, StagedLocalFile[]>>({});
+  const [files, setStagedFiles] = useStagedItems<StagedLocalFile>(scope, stage);
   const stagedFiles = files[scope] ?? [];
   useEffect(() => {
     draftTracking.filesChanged(scope, prompt, stagedFiles.length);
   }, [draftTracking, scope, prompt, stagedFiles.length]);
-  const setStagedFiles = useCallback((next: React.SetStateAction<StagedLocalFile[]>) => {
-    updateFiles(prev => ({ ...prev, [scope]: typeof next === 'function' ? next(prev[scope] ?? []) : next }));
-  }, [scope]);
   const [composerDragging, setComposerDragging] = useState(false);
   const [isImportDragOver, setIsImportDragOver] = useState(false);
   const [executionMode, setExecutionMode] = useState<AgentExecutionMode>('auto');
@@ -131,11 +128,8 @@ export function HomeView() {
   const permissionMode: AgentPermissionMode = localPermissionMode ?? userPermissionMode ?? 'auto';
   const setPermissionMode = setLocalPermissionMode;
   const [aspectRatio, setAspectRatio] = useState<AspectRatio>(() => defaultAspectRatio);
-  const [references, updateReferences] = useState<Record<string, MentionItem[]>>({});
+  const [references, setMentions] = useStagedItems<MentionItem>(scope, stage);
   const mentions = references[scope] ?? [];
-  const setMentions = useCallback((next: React.SetStateAction<MentionItem[]>) => {
-    updateReferences(prev => ({ ...prev, [scope]: typeof next === 'function' ? next(prev[scope] ?? []) : next }));
-  }, [scope]);
   const [mentionOpen, setMentionOpen] = useState(false);
   const [mentionTab, setMentionTab] = useState<'model' | 'file'>('model');
   const [slashOpen, setSlashOpen] = useState(false);

@@ -69,6 +69,26 @@ async function request(port: string, script?: string, flush = false) {
 
 const homeDraft = 'od.opentv.v1.homeDraft';
 
+// Only rewrite records in the format written by localPreferences. Ambiguous
+// or unreadable entries must remain recoverable on their original port.
+function readDrafts(value: string) {
+  try {
+    const entries = JSON.parse(value);
+    if (!Array.isArray(entries)) return;
+    const drafts = new Map<string, string>();
+    for (const entry of entries) {
+      if (!Array.isArray(entry) || entry.length !== 2) return;
+      const [key, text] = entry;
+      if (typeof key !== 'string' || !key.startsWith('homeDraft.') || typeof text !== 'string' || drafts.has(key)) return;
+      drafts.set(key, text);
+    }
+    return drafts;
+  } catch {
+    // fail-open: skip cleanup so the unreadable record stays on its original port.
+    return undefined;
+  }
+}
+
 // 0.1.3 never touched renderer-port. Its version-specific compile cache is
 // recreated on downgrade (old versions are pruned after a successful launch).
 // Use it only to gate discovery. Require a subsequent Chromium write too.
@@ -123,23 +143,23 @@ async function migrate({ profile, port: target, hadStorage, preferred }: Input) 
   if (!ports.size && !draft) return save('v2:' + target);
   const read = (port: string): Promise<[string, string][]> => request(port, 'Object.entries(localStorage)');
   const values = new Map<string, string>(known ? [] : await read(target));
-  const selectedTime = new Map<string, number>();
   const sources = [];
-  for (const [port, stamp] of ports) {
+  const partial = new Map<string, [string, string][]>();
+  for (const port of ports.keys()) {
     const entries = await read(port);
     if (!entries.length) continue;
     let conflict = false;
     for (const [key, value] of entries) {
       if (!values.has(key)) {
         values.set(key, value);
-        selectedTime.set(key, stamp);
-      } else if (values.get(key) !== value && (!stamp || (selectedTime.get(key) ?? 0) <= stamp)) {
-        // Priority chooses what to display, but only a strictly newer
-        // timestamp permits discarding a different value on another port.
+      } else if (values.get(key) !== value) {
+        // Origin timestamps rank ports, but cannot date individual drafts.
+        // Retire only sources whose entire contents reached the target.
         conflict = true;
       }
     }
     if (!conflict) sources.push(port);
+    else partial.set(port, entries);
   }
   // The signed-out composer stores an empty string on clear. Fill a gap only
   // after the active keys have been applied. Never retire the downgrade origin:
@@ -168,6 +188,34 @@ async function migrate({ profile, port: target, hadStorage, preferred }: Input) 
       if (!values.has(key)) localStorage.removeItem(key);
     }
   }`, true);
+  // Before committing the marker, remove verified duplicates from retained
+  // origins. Otherwise reusing one can resurrect a key later deleted on target.
+  if (partial.size) {
+    const saved = new Map(await read(target));
+    for (const [port, entries] of partial) {
+      const cleanup: [string, string, string | null][] = [];
+      for (const [key, value] of entries) {
+        const targetValue = saved.get(key);
+        if (targetValue === value) {
+          cleanup.push([key, value, null]);
+        } else if (key === homeDraft + 's' && targetValue) {
+          const source = readDrafts(value);
+          const destination = readDrafts(targetValue);
+          if (!source || !destination) continue;
+          const remaining = [...source].filter(([slot, text]) => destination.get(slot) !== text);
+          if (remaining.length < source.size) cleanup.push([key, value, remaining.length ? JSON.stringify(remaining) : null]);
+        }
+      }
+      if (!cleanup.length) continue;
+      await request(port, `{
+        for (const [key, value, remaining] of ${JSON.stringify(cleanup)}) {
+          if (localStorage.getItem(key) !== value) continue;
+          if (remaining === null) localStorage.removeItem(key);
+          else localStorage.setItem(key, remaining);
+        }
+      }`, true);
+    }
+  }
   if (sources.length) await save(['v2', target, ...sources].join(':'));
   await retire(target, sources);
 }

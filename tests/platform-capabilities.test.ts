@@ -944,6 +944,176 @@ test('standalone distinguishes automatic, user and hidden catalog refreshes', as
   assert.deepEqual(modes, ['automatic', 'manual', 'background']);
 });
 
+test('a locked keychain keeps startup writing separate from guest and workspace drafts across reopening', async t => {
+  const { store, apiUrl, vite } = await storeFixture(t);
+  const { homePrompt, startupHomePrompt } = await vite.ssrLoadModule('/src/components/home/homePrompt.ts');
+  const { localPreferences } = await vite.ssrLoadModule('/src/store/preferences.ts');
+  const locked: AccountStatus = { ...signedOut, credentialError: 'KEYCHAIN_UNAVAILABLE' };
+  const workspace = { ...signedIn, workspaceId: 'one' };
+  const pending = Promise.withResolvers<void>();
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    if (url === apiUrl('/account/status')) {
+      await pending.promise;
+      return Response.json({ account: locked });
+    }
+    if (url === apiUrl('/account/status?refresh=true')) return Response.json({ account: workspace });
+    return Response.json({ providers: [], projects: [], agents: [], tasks: [], templates: [], models: [] });
+  });
+  const state = store.useAppStore.getState;
+  const reopen = (account: AccountStatus) => homePrompt(localPreferences(), store.agentDraftScope(account), store.homeDraftKey(account));
+  reopen(signedOut).write('saved-guest');
+  reopen(workspace).write('private');
+  const complete = state().bootstrap();
+  await state().bootstrap('local');
+  startupHomePrompt(state().preferences, state().startupHomePrompt).write('unassigned');
+  pending.resolve();
+  await complete;
+  assert.equal(reopen(signedOut).read(), 'saved-guest');
+  const draft = reopen(state().accountStatus);
+  assert.equal(draft.read(), 'unassigned');
+  draft.write('unassigned more');
+  await state().refreshAccount(true);
+  assert.equal(reopen(state().accountStatus).read(), 'private');
+  assert.equal(reopen(signedOut).read(), 'saved-guest');
+  assert.equal(reopen(locked).read(), 'unassigned more');
+});
+
+test('Home keeps staged files and mentions with locked writing across guest confirmation', async t => {
+  const { store, vite } = await storeFixture(t);
+  const { useHomeDraftScope } = await vite.ssrLoadModule('/src/components/home/useHomeDraftScope.ts');
+  const { useHomePrompt } = await vite.ssrLoadModule('/src/components/home/homePrompt.ts');
+  t.mock.method(React, 'useSyncExternalStore', (_subscribe: unknown, read: () => unknown) => read());
+  function render(accountStatus: AccountStatus) {
+    store.useAppStore.setState({ accountStatus });
+    let result!: { scope: string; prompt: string; setPrompt(value: string): void };
+    function Probe() {
+      const { drafts, scope, promptScope, storageKey, startup } = useHomeDraftScope();
+      result = { scope, ...useHomePrompt(drafts, promptScope, storageKey, startup) };
+      return null;
+    }
+    renderToStaticMarkup(React.createElement(Probe));
+    return result;
+  }
+
+  const locked: AccountStatus = { ...signedOut, credentialError: 'KEYCHAIN_UNAVAILABLE' };
+  store.useAppStore.getState().preferences.set('homeDraft', 'saved guest');
+  const draft = render(locked);
+  draft.setPrompt('locked text');
+  // HomeView indexes both in-memory collections by the composer scope.
+  const file = new File(['fixture'], 'reference.txt');
+  const mention = { kind: 'model', id: 'fixture' };
+  const files = { [draft.scope]: [file] };
+  const references = { [draft.scope]: [mention] };
+  const guest = render(signedOut);
+  assert.equal(guest.prompt, 'saved guest');
+  assert.equal(files[guest.scope], undefined);
+  assert.equal(references[guest.scope], undefined);
+  const restored = render(locked);
+  assert.equal(restored.prompt, 'locked text');
+  assert.equal(files[restored.scope][0], file);
+  assert.equal(references[restored.scope][0], mention);
+});
+
+for (const scenario of ['locked', 'attachment only', 'workspace', 'guest']) test(`Home submits startup references with their resolved draft: ${scenario}`, async t => {
+  const { store, vite } = await storeFixture(t);
+  const { useHomeDraftScope } = await vite.ssrLoadModule('/src/components/home/useHomeDraftScope.ts');
+  const { useHomePrompt, useStagedItems } = await vite.ssrLoadModule('/src/components/home/homePrompt.ts');
+  const { api } = await vite.ssrLoadModule('/src/api/client.ts');
+  t.mock.method(React, 'useSyncExternalStore', (_subscribe: unknown, read: () => unknown) => read());
+  const state = store.useAppStore.getState;
+  const locked = { ...signedOut, credentialError: 'KEYCHAIN_UNAVAILABLE' };
+  const owner = scenario === 'workspace' ? signedIn : scenario === 'guest' ? signedOut : locked;
+  const text = scenario === 'attachment only' ? '' : 'prompt @model';
+  const file = new File(['fixture'], 'reference.txt');
+  const mentions = text ? [{ kind: 'model', id: 'fixture' }] : [];
+  const statuses = [null, owner, ...[locked, signedIn, signedOut].filter(status => status !== owner), owner];
+  state().preferences.set('homeDraft', 'saved guest');
+  const sent = t.mock.fn();
+  store.useAppStore.setState({ loadSessions: async () => {}, refreshProjectAssets: async () => {}, startAgentTurn: sent });
+  t.mock.method(api, 'createProject', async () => ({ project: { id: 'p' }, canvas: { id: 'c' } }));
+  const asset = { id: 'uploaded' };
+  let fail = !text;
+  t.mock.method(api, 'uploadAsset', async (_id: string, uploaded: File) => {
+    assert.equal(uploaded, file);
+    if (fail) throw new Error('upload failed');
+    return asset;
+  });
+  let failed: Promise<void> | undefined;
+  let submit!: () => Promise<unknown>;
+  let clearPending!: () => boolean;
+  // Render-phase updates keep the same mounted composer through the handoff.
+  function Probe() {
+    const [step, advance] = React.useState(-1);
+    const { drafts, scope, promptScope, storageKey, startup } = useHomeDraftScope();
+    const { prompt, setPrompt, stage, captureSubmission } = useHomePrompt(drafts, promptScope, storageKey, startup);
+    const [files, setFiles] = useStagedItems(scope, stage);
+    const [references, setMentions] = useStagedItems(scope, stage);
+    if (step === -1) {
+      if (text) setPrompt(text);
+      setFiles([file]);
+      if (mentions.length) setMentions(mentions);
+      advance(0);
+      return null;
+    }
+    submit = () => state().createProject({
+      name: 'fixture', launchAgent: true, agentPrompt: prompt, initialFiles: files[scope], mentions: references[scope],
+    });
+    if (!step) {
+      clearPending = captureSubmission();
+      if (fail) failed = assert.rejects(submit(), /upload failed/);
+      if (owner.signedIn) startup.save?.(owner);
+    } else if (statuses[step] === owner) {
+      assert.equal(prompt, text);
+      assert.deepEqual(files[scope], [file]);
+      assert.deepEqual(references[scope] ?? [], mentions);
+      if (step === 1 && !fail) {
+        setFiles((prev: File[]) => [...prev, new File(['second'], 'second.txt')]);
+        assert.equal(clearPending(), false, 'an older submission cannot clear a later attachment');
+        setFiles([file]);
+      }
+    } else {
+      assert.equal(prompt, statuses[step] === signedOut ? 'saved guest' : '');
+      assert.equal(files[scope], undefined);
+      assert.equal(references[scope], undefined);
+    }
+    if (step + 1 < statuses.length) {
+      store.useAppStore.setState({ accountStatus: statuses[step + 1], startupHomePrompt: {} });
+      advance(step + 1);
+    }
+    return null;
+  }
+  renderToStaticMarkup(React.createElement(Probe));
+  await failed;
+  fail = false;
+  await submit();
+  assert.equal(sent.mock.callCount(), 1);
+  const payload = sent.mock.calls[0].arguments[2];
+  assert.equal(payload.content, text);
+  assert.deepEqual(payload.attachments, [asset]);
+  assert.deepEqual(payload.mentions, text ? mentions : undefined);
+});
+
+test('another locked startup preserves unseen writing and isolates failed writes from guests', async t => {
+  const { store, vite } = await storeFixture(t);
+  const { homePrompt, startupHomePrompt } = await vite.ssrLoadModule('/src/components/home/homePrompt.ts');
+  const locked: AccountStatus = { ...signedOut, credentialError: 'KEYCHAIN_UNAVAILABLE' };
+  const { preferences } = store.useAppStore.getState();
+  const recovery = homePrompt(preferences, 'local', store.homeDraftKey(locked));
+  const guest = homePrompt(preferences, 'local', store.homeDraftKey(signedOut));
+  guest.write('guest');
+  recovery.write('previous');
+  for (const value of ['', 'next']) {
+    const startup: { save?: (owner: AccountStatus) => void } = {};
+    startupHomePrompt(preferences, startup).write(value);
+    startup.save?.(locked);
+    assert.equal(recovery.read(), value ? 'previous\n\nnext' : 'previous');
+  }
+  t.mock.method(preferences, 'set', () => { throw new Error('storage full'); });
+  recovery.write('in memory');
+  assert.equal(recovery.read(), 'in memory');
+  assert.equal(guest.read(), 'guest');
+});
+
 test('retry after failed startup saves the latest signed-out Home edit, including a clear', async t => {
   const { store, apiUrl, vite } = await storeFixture(t);
   const { startupHomePrompt } = await vite.ssrLoadModule('/src/components/home/homePrompt.ts');
