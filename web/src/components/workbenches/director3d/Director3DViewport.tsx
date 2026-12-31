@@ -20,13 +20,13 @@ import {
 } from './mannequin';
 import {
   ASPECT_RATIO_OPTIONS,
-  createCameraMarkerMesh,
   createProceduralPropMesh,
   focalLengthToFov,
   fovToFocalLength,
   type DirectorAspectRatio,
   type DirectorLightingPreset,
 } from './sceneBuilder';
+import { cancelCameraDrag, syncCameraMarkers } from './cameraMarkers';
 
 export type DirectorViewMode = 'director' | 'camera';
 export type DirectorTransformMode = 'translate' | 'rotate' | 'scale';
@@ -43,6 +43,7 @@ export interface Stage3DCameraPose {
 }
 
 export interface Director3DViewportController {
+  cancelCameraDrag: () => void;
   captureView: (options?: {
     pose?: Stage3DCameraPose;
     aspectRatio?: DirectorAspectRatio;
@@ -1139,19 +1140,14 @@ export const Director3DViewport = React.forwardRef<
       const engine = engineRef.current;
       if (!engine) return;
 
-      while (engine.camerasGroup.children.length > 0) {
-        const child = engine.camerasGroup.children[0];
-        engine.camerasGroup.remove(child);
-        disposeObject3D(child);
-      }
-
       engine.camerasGroup.visible = viewMode === 'director';
-      for (const pin of cameras) {
-        const isActive = pin.id === activeCamera?.id;
-        const isSel = selectedEntity?.kind === 'camera' && selectedEntity.id === pin.id;
-        engine.camerasGroup.add(createCameraMarkerMesh(pin, isActive, isSel));
-      }
-
+      syncCameraMarkers(
+        engine.camerasGroup,
+        engine.transform,
+        cameras,
+        activeCamera?.id,
+        selectedEntity?.kind === 'camera' ? selectedEntity.id : undefined,
+      );
       engine.syncTransformAttachment();
     }, [cameras, activeCamera?.id, selectedEntity, viewMode]);
 
@@ -1202,6 +1198,7 @@ export const Director3DViewport = React.forwardRef<
     useImperativeHandle(
       ref,
       () => ({
+        cancelCameraDrag: () => cancelCameraDrag(engineRef.current?.transform),
         async captureView(options) {
           const engine = engineRef.current;
           if (!engine) return null;

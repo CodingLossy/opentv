@@ -8,7 +8,7 @@ const retryDelays = [25, 50, 100, 200, 400, 800];
 export async function renameWithRetry(
   source: string,
   target: string,
-  guards?: { verifySource?: () => Promise<void>; beforeRename?: () => Promise<void>; assertLocked: () => void },
+  guards?: { verifySource?: () => Promise<void>; beforeRename?: () => Promise<void>; assertLocked: () => Promise<boolean> | void },
 ): Promise<void> {
   let firstError: unknown;
   async function waitForRetry(error: unknown, attempt: number) {
@@ -34,7 +34,10 @@ export async function renameWithRetry(
     // Revalidate after every wait. Guard failures must never be retried.
     if (guards) {
       await guards.beforeRename?.();
-      guards.assertLocked();
+      const locked = guards.assertLocked();
+      if (locked && await locked) {
+        await guards.beforeRename?.();
+      }
     }
     try {
       return await fs.rename(source, target);

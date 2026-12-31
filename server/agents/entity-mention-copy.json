@@ -7,5 +7,7 @@
   "ambiguousPrefix": "- 提及角色/场景资产 @entity:",
   "ambiguousSuffix": " 存在多个匹配（ambiguous）：",
   "ambiguousGuidance": "。请先让创作者确认要使用的角色，不要自行猜测。",
-  "namesSeparator": "、"
+  "namesSeparator": "、",
+  "candidateWithVoice": "{name}（音色：{voice}）",
+  "candidateNoVoice": "{name}（无音色）"
 }

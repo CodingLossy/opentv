@@ -230,6 +230,8 @@ export class DesktopSidecarManager {
 
   get intentionalStop() { return this.stopping; }
 
+  reportReady() { this.diagnostics?.ready(); }
+
   async healthy() {
     if (!this.isRunning()) return false;
     const { origin, child } = this;
@@ -433,7 +435,6 @@ export class DesktopSidecarManager {
       this.sessionToken = result.apiToken;
       this.lastPort = Number(new URL(result.url).port);
       ready = true;
-      this.diagnostics?.ready();
     } catch (error) {
       // A later IPC error or shutdown deadline must not replace the first failure.
       try {

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Button } from 'open-design-ui/button';
-import { ambiguousLockCharacters } from '@shared/entity-references';
+import { ambiguousCandidateLabel, ambiguousLockCharacters } from '@shared/entity-references';
 import { useAppStore } from '@/store/useAppStore';
 import { useI18n } from '@/store/useI18n';
 import { recoverAmbiguousCharacterLock } from '@/store/characterLockRecovery';
@@ -21,7 +21,12 @@ export function CharacterLockAmbiguity({ canvas, node, entities }: {
   const groups = ambiguousLockCharacters(canvas, entities, node.id);
   if (groups.length === 0) return null;
 
-  const choose = async (characterId: string, entity: StoryEntity, index: number, all: boolean) => {
+  const labelFormat = {
+    withVoice: copy.characterLockCandidateVoice,
+    withoutVoice: copy.characterLockCandidateNoVoice,
+  };
+
+  const choose = async (characterId: string, entity: StoryEntity, index: number, label: string, all: boolean) => {
     if (pending) return;
     setPending(`${characterId}:${index}`);
     try {
@@ -34,7 +39,7 @@ export function CharacterLockAmbiguity({ canvas, node, entities }: {
         nodeId: node.id,
         updateProject,
         confirmProject: all ? () => useAppStore.getState().requestConfirmation(
-          copy.characterLockConfirm(entity.name, characterId),
+          copy.characterLockConfirm(label, characterId),
         ) : undefined,
       });
       if (resolved) pushToast(copy.characterLockUpdated, 'success');
@@ -50,26 +55,32 @@ export function CharacterLockAmbiguity({ canvas, node, entities }: {
         <label><input type="checkbox" checked={projectWide} disabled={Boolean(pending)}
           onChange={event => setProjectWide(event.target.checked)} /> {copy.characterLockProject}</label>
       )}
-      {groups.map(group => (
-        <div key={group.id} className="otv-dock-status-banner-actions" data-testid={`character-lock-group-${group.id}`}>
-          <span>{group.id}</span>
-          {group.matches.map(match => (
-            <Button
-              key={`${match.entity.id}:${match.index}`}
-              type="button"
-              variant="outline"
-              size="xs"
-              data-testid={`character-lock-candidate-${group.id}-${match.index}`}
-              aria-label={copy.characterLockUse(match.entity.name)}
-              loading={pending === `${group.id}:${match.index}`}
-              disabled={Boolean(pending)}
-              onClick={() => void choose(group.id, match.entity, match.index, projectWide && !match.entity.lockRecovery)}
-            >
-              {match.entity.name}
-            </Button>
-          ))}
-        </div>
-      ))}
+      {groups.map(group => {
+        const canApplyProjectWide = projectWide && group.matches.every(item => !item.entity.lockRecovery);
+        return (
+          <div key={group.id} className="otv-dock-status-banner-actions" data-testid={`character-lock-group-${group.id}`}>
+            <span>{group.id}</span>
+            {group.matches.map(match => {
+              const label = ambiguousCandidateLabel(match.entity, group.matches, labelFormat);
+              return (
+                <Button
+                  key={`${match.entity.id}:${match.index}`}
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  data-testid={`character-lock-candidate-${group.id}-${match.index}`}
+                  aria-label={copy.characterLockUse(label)}
+                  loading={pending === `${group.id}:${match.index}`}
+                  disabled={Boolean(pending)}
+                  onClick={() => void choose(group.id, match.entity, match.index, label, canApplyProjectWide)}
+                >
+                  {label}
+                </Button>
+              );
+            })}
+          </div>
+        );
+      })}
     </div>
   );
 }

@@ -426,6 +426,8 @@ export const zh = {
     characterLockProject: '应用到所有画布的全部镜头',
     characterLockConfirm: (name: string, id: string) => `确定为项目所有画布中锁定「${id}」的镜头统一使用「${name}」吗？其他同 ID 角色将保留素材并使用新 ID，不再逐个镜头确认。`,
     characterLockUse: (name: string) => `使用 ${name}`,
+    characterLockCandidateVoice: (name: string, voice: string) => `${name}（音色：${voice}）`,
+    characterLockCandidateNoVoice: (name: string) => `${name}（无音色）`,
     characterLockUpdated: '已解决角色锁定。',
     nodeList: '节点列表',
     materialSquare: '素材广场',

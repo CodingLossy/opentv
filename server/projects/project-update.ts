@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { entitiesForId, lockCandidateKey, resolveDuplicateEntityId, type CharacterLockRepair } from '../../shared/entity-references.ts';
+import {
+  entitiesForId, resolveDuplicateEntityId, selectLockRepairCandidate, type CharacterLockRepair,
+} from '../../shared/entity-references.ts';
 import { NodeValidationError } from '../../shared/node-validation.ts';
 import type { CanvasDocument, ProjectMetadata, StoryEntity } from '../../shared/types.ts';
 import type { ProjectStore } from './store.ts';
@@ -21,20 +23,18 @@ export async function applyProjectUpdate(store: ProjectStore, projectId: string,
 }
 
 export function repairCharacterLock(canvas: CanvasDocument, entities: StoryEntity[] = [], repair: CharacterLockRepair) {
-  const { canvasId, nodeId, characterId, selected, candidates, scope } = repair;
+  const { canvasId, nodeId, characterId, scope } = repair;
   const node = canvas.nodes.find(item => item.id === nodeId);
   const lock = canvas.consistencyLock;
   const matches = entitiesForId(entities, characterId, canvasId, nodeId);
-  const choices = matches.filter(({ entity }) => lockCandidateKey(entity) === selected);
-  const keys = matches.map(({ entity }) => lockCandidateKey(entity)).sort();
+  const chosen = selectLockRepairCandidate(matches, repair, entities);
   if (canvas.id !== canvasId || (node?.type !== 'image' && node?.type !== 'video') ||
       !lock?.locked || !lock.characterIds?.includes(characterId) || matches.length < 2 ||
-      choices.length !== 1 || JSON.stringify(keys) !== JSON.stringify(candidates) ||
-      (scope !== 'shot' && scope !== 'project')) {
+      !chosen || (scope !== 'shot' && scope !== 'project')) {
     staleChoice();
   }
 
-  const { index } = choices[0];
+  const { index } = chosen;
   const shot = { canvasId, nodeId };
   if (matches.every(match => !match.entity.lockRecovery)) {
     const result = resolveDuplicateEntityId(entities, characterId, index, scope === 'shot' ? shot : undefined);

@@ -158,10 +158,10 @@ const { metafile } = await build({
   outExtension: { '.js': '.mjs' },
   format: 'esm',
   splitting: true,
-  // The UMD factory hides relative require calls from esbuild.
   alias: {
+    // The UMD factory hides relative require calls from esbuild.
     'jsonc-parser': 'jsonc-parser/lib/esm/main.js',
-    // Pi's frontmatter parser otherwise bundles a second copy of YAML alongside the server's.
+    // Pi only uses parse for frontmatter. Share the server's YAML parser instead of bundling two patch versions.
     yaml: fileURLToPath(import.meta.resolve('yaml')),
   },
   // Use pi's embedded module loader and jiti/static, which bundles Babel

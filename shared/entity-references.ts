@@ -42,12 +42,12 @@ function compareMatches(left: EntityReferenceMatch, right: EntityReferenceMatch)
   const b = right.entity;
   return compareText(a.name, b.name)
     || compareText(a.kind, b.kind)
-    || compareText(a.id, b.id)
     || compareText(a.description, b.description)
     || compareText(a.visualPrompt, b.visualPrompt)
     || compareText(a.voiceId, b.voiceId)
     || compareText(a.refNodeId, b.refNodeId)
-    || compareText(a.refAssetPath, b.refAssetPath);
+    || compareText(a.refAssetPath, b.refAssetPath)
+    || compareText(a.id, b.id);
 }
 
 function matchesFor(entities: readonly StoryEntity[], predicate: (entity: StoryEntity) => boolean) {
@@ -120,7 +120,12 @@ export interface CharacterLockRepair {
   nodeId: string;
   characterId: string;
   selected: string;
+  selectedEntityId?: string;
+  selectedVoiceId?: string;
   candidates: string[];
+  /** Voices in saved cast order, before the picker sorts its labels. */
+  candidateVoices?: string[];
+  castIds?: string[];
   scope: 'shot' | 'project';
 }
 
@@ -128,6 +133,61 @@ export interface CharacterLockRepair {
 // identifies the group, so only compare the visual identity within that group.
 export function lockCandidateKey({ kind, name, description, visualPrompt, refAssetPath, refNodeId }: StoryEntity) {
   return JSON.stringify([kind, name, description, visualPrompt, refAssetPath, refNodeId]);
+}
+
+export function lockCandidateVoice(entity: Pick<StoryEntity, 'voiceId'>): string {
+  return entity.voiceId?.trim() ?? '';
+}
+
+export function selectLockRepairCandidate(
+  matches: readonly EntityReferenceMatch[],
+  repair: CharacterLockRepair,
+  entities: readonly StoryEntity[],
+): EntityReferenceMatch | null {
+  const keys = matches.map(({ entity }) => lockCandidateKey(entity)).sort();
+  if (JSON.stringify(keys) !== JSON.stringify(repair.candidates)) return null;
+
+  const visualChoices = matches.filter(({ entity }) => lockCandidateKey(entity) === repair.selected);
+  // Once a shot has allocated distinct IDs, a voice can move between characters.
+  if (repair.selectedEntityId !== undefined) {
+    const byId = visualChoices.filter(({ entity }) => entity.id === repair.selectedEntityId);
+    return byId.length === 1 ? byId[0] : null;
+  }
+  if (visualChoices.length === 1) return visualChoices[0];
+  if (visualChoices.length < 2 || typeof repair.selectedVoiceId !== 'string') return null;
+
+  const selectedVoice = repair.selectedVoiceId.trim();
+  if (!Array.isArray(repair.candidateVoices) || !repair.candidateVoices.every(voice => typeof voice === 'string')) {
+    return null;
+  }
+  const expectedVoices = repair.candidateVoices.map(voice => voice.trim());
+  if (expectedVoices.length !== visualChoices.length) return null;
+  if (expectedVoices.filter(voice => voice === selectedVoice).length !== 1) return null;
+
+  // Moving an unrelated character while swapping duplicate voices can produce the
+  // same ID sequence as reversing the whole cast, so require exact saved cast order.
+  const ids = repair.castIds;
+  if (!Array.isArray(ids) || ids.length !== entities.length || ids.some((id, i) => id !== entities[i].id)) {
+    return null;
+  }
+  visualChoices.sort((a, b) => a.index - b.index);
+  const selectedPos = expectedVoices.indexOf(selectedVoice);
+
+  const exactVoiceChoices = visualChoices.filter(({ entity }) => lockCandidateVoice(entity) === selectedVoice);
+  if (exactVoiceChoices.length === 1) {
+    return visualChoices[selectedPos] === exactVoiceChoices[0] ? exactVoiceChoices[0] : null;
+  }
+  if (exactVoiceChoices.length > 1) return null;
+
+  // The selected candidate's voice changed concurrently. Match only when every
+  // other candidate at its original position still has its expected voice.
+  for (let i = 0; i < expectedVoices.length; i++) {
+    if (i === selectedPos) continue;
+    if (lockCandidateVoice(visualChoices[i].entity) !== expectedVoices[i]) return null;
+  }
+  const chosen = visualChoices[selectedPos];
+  if (expectedVoices.includes(lockCandidateVoice(chosen.entity))) return null;
+  return chosen;
 }
 
 function defaultEntityId() {
@@ -210,6 +270,30 @@ function characterLabel(entity: StoryEntity) {
   return entity.name?.trim() || entity.id;
 }
 
+export interface CandidateLabelFormatter {
+  withVoice: (name: string, voice: string) => string;
+  withoutVoice: (name: string) => string;
+}
+
+const DEFAULT_CANDIDATE_LABEL_FORMATTER: CandidateLabelFormatter = {
+  withVoice: (name, voice) => `${name} (voice: ${voice})`,
+  withoutVoice: name => `${name} (no voice)`,
+};
+
+export function ambiguousCandidateLabel(
+  entity: StoryEntity,
+  matches: readonly EntityReferenceMatch[],
+  format: CandidateLabelFormatter = DEFAULT_CANDIDATE_LABEL_FORMATTER,
+): string {
+  const name = characterLabel(entity);
+  const sameName = matches.filter(match => characterLabel(match.entity) === name);
+  if (sameName.length <= 1) return name;
+  const distinctVoices = new Set(sameName.map(match => lockCandidateVoice(match.entity)));
+  if (distinctVoices.size <= 1) return name;
+  const voice = lockCandidateVoice(entity);
+  return voice ? format.withVoice(name, voice) : format.withoutVoice(name);
+}
+
 export function consistencyCharacterAmbiguityIssue(
   canvas: CanvasDocument | undefined,
   node: CanvasNode,
@@ -220,8 +304,13 @@ export function consistencyCharacterAmbiguityIssue(
   const ambiguous = ambiguousLockCharacters(canvas, entities, node.id);
   if (ambiguous.length === 0) return null;
   const copy = ambiguityLocaleCopy[locale] ?? characterAmbiguityCopy.en;
+  const format: CandidateLabelFormatter = {
+    withVoice: (name, voice) => copy.candidateWithVoice.replace('{name}', name).replace('{voice}', voice),
+    withoutVoice: name => copy.candidateNoVoice.replace('{name}', name),
+  };
   const details = ambiguous.map(({ id, matches }) => {
-    const names = [...new Set(matches.map(({ entity }) => characterLabel(entity)))].join(copy.namesSeparator);
+    const names = [...new Set(matches.map(({ entity }) => ambiguousCandidateLabel(entity, matches, format)))]
+      .join(copy.namesSeparator);
     return copy.match.replace('{id}', id).replace('{names}', names);
   });
   return {

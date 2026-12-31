@@ -171,10 +171,13 @@ test('a same-size edit during the first backup read stops rollback even with unc
   t.mock.method(fs, 'open', async (...args: Parameters<typeof open>) => {
     const handle = await open(...args);
     if (args[0] === first) {
-      const truncate = handle.truncate.bind(handle);
-      t.mock.method(handle, 'truncate', async (length: number) => {
-        await truncate(length);
-        await handle.utimes(stamp, stamp);
+      const write = handle.write.bind(handle);
+      t.mock.method(handle, 'write', async (data: Buffer, offset: number, length: number, position: number) => {
+        const res = await write(data, offset, length, position);
+        if (data === clips[0] && offset + res.bytesWritten === clips[0].length) {
+          await handle.utimes(stamp, stamp);
+        }
+        return res;
       });
     }
     if (String(args[0]).endsWith('.old')) {
@@ -610,7 +613,8 @@ test('rollback preserves an append between truncation and the final metadata che
   const dir = await fs.realpath(await mkdtemp(join(tmpdir(), 'local append-')));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const first = join(dir, 'take.mp4'), second = join(dir, 'take-2.mp4');
-  await writeFile(first, 'original');
+  const original = Buffer.from('original'.padEnd(clips[0].length + 16, '!'));
+  await writeFile(first, original);
   const sample = await fs.open(first, 'r');
   const proto = Object.getPrototypeOf(sample);
   await sample.close();
@@ -634,7 +638,7 @@ test('rollback preserves an append between truncation and the final metadata che
   assert.match(error.message, /backups/);
   const stage = (await readdir(dir)).find(name => name.startsWith('.opentv-media-'));
   assert.ok(stage);
-  assert.equal(await readFile(join(dir, stage, '0.old'), 'utf8'), 'original');
+  assert.deepEqual(await readFile(join(dir, stage, '0.old')), original);
 });
 
 for (const code of ['EBUSY', 'EACCES', 'EPERM']) {

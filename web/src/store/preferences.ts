@@ -10,6 +10,8 @@ export interface Preferences {
   hasStoredData?(): boolean;
   get(key: string): string | null;
   set(key: string, value: string): void;
+  /** The Home drafts stored now, by key. */
+  snapshotDrafts?(): (key: string) => string | null;
 }
 
 function legacyCandidateKeys(key: string): string[] {
@@ -84,6 +86,11 @@ export function localPreferences(storage?: Pick<Storage, 'getItem' | 'setItem' |
       else drafts.delete(key);
       if (drafts.size) target.setItem(draftRecord, JSON.stringify([...drafts]));
       else target.removeItem(draftRecord);
+    },
+    snapshotDrafts() {
+      const local = this.get('homeDraft');
+      const drafts = readDrafts();
+      return key => (key === 'homeDraft' ? local : drafts.get(key)) ?? null;
     },
   };
 }

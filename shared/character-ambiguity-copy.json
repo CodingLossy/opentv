@@ -5,7 +5,9 @@
     "match": "ID「{id}」匹配：{names}",
     "namesSeparator": "、",
     "detailSeparator": "；",
-    "detailSuffix": "）"
+    "detailSuffix": "）",
+    "candidateWithVoice": "{name}（音色：{voice}）",
+    "candidateNoVoice": "{name}（无音色）"
   },
   "en": {
     "base": "The character consistency lock matches multiple characters. Choose a character for this shot or remove the ambiguous reference before running.",
@@ -13,6 +15,8 @@
     "match": "ID \"{id}\" matches: {names}",
     "namesSeparator": ", ",
     "detailSeparator": "; ",
-    "detailSuffix": ")"
+    "detailSuffix": ")",
+    "candidateWithVoice": "{name} (voice: {voice})",
+    "candidateNoVoice": "{name} (no voice)"
   }
 }

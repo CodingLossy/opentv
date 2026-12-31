@@ -944,6 +944,109 @@ test('standalone distinguishes automatic, user and hidden catalog refreshes', as
   assert.deepEqual(modes, ['automatic', 'manual', 'background']);
 });
 
+test('retry after failed startup saves the latest signed-out Home edit, including a clear', async t => {
+  const { store, apiUrl, vite } = await storeFixture(t);
+  const { startupHomePrompt } = await vite.ssrLoadModule('/src/components/home/homePrompt.ts');
+  const retry = Promise.withResolvers<void>();
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    if (url === apiUrl('/account/status')) return new Response(null, { status: 503 });
+    if (url === apiUrl('/account/status?refresh=true')) {
+      await retry.promise;
+      return Response.json({ account: signedOut });
+    }
+    return Response.json({ providers: [], projects: [], agents: [], tasks: [], templates: [], models: [] });
+  });
+  const state = store.useAppStore.getState;
+  const { preferences, startupHomePrompt: startup } = state();
+  preferences.set(store.homeDraftKey(signedOut), 'previous');
+  await state().bootstrap();
+  assert.equal(state().accountStatus, null);
+  const draft = startupHomePrompt(preferences, startup);
+  draft.write('replacement');
+  const complete = state().syncAccountOnReturn();
+  draft.write('');
+  retry.resolve();
+  await complete;
+  assert.equal(state().accountStatus.signedIn, false);
+  assert.equal(preferences.get(store.homeDraftKey(signedOut)), '');
+});
+
+test('late startup cannot replace a newer edit after focus resolves the local draft', async t => {
+  const { store, apiUrl, vite } = await storeFixture(t);
+  const { homePrompt, startupHomePrompt } = await vite.ssrLoadModule('/src/components/home/homePrompt.ts');
+  const pending = Promise.withResolvers<void>();
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    if (url === apiUrl('/account/status')) {
+      await pending.promise;
+      return Response.json({ account: signedIn });
+    }
+    if (url === apiUrl('/account/status?refresh=true')) return Response.json({ account: signedOut });
+    return Response.json({ providers: [], projects: [], agents: [], tasks: [], templates: [], models: [] });
+  });
+  const state = store.useAppStore.getState;
+  const { preferences, startupHomePrompt: startup } = state();
+  const local = homePrompt(preferences, store.agentDraftScope(signedOut), store.homeDraftKey(signedOut));
+  local.write('previous');
+  preferences.set(store.homeDraftKey(signedIn), 'private');
+  const complete = state().bootstrap();
+  await state().bootstrap('local');
+  startupHomePrompt(preferences, startup).write('replacement');
+  await state().syncAccountOnReturn();
+  assert.equal(local.read(), 'replacement');
+  local.write('newer');
+  pending.resolve();
+  await complete;
+  assert.equal(state().accountStatus.signedIn, false);
+  assert.equal(local.read(), 'newer');
+  assert.equal(preferences.get(store.homeDraftKey(signedIn)), 'private');
+});
+
+test('a superseded startup lookup cannot assign a Home edit to either workspace', async t => {
+  const { store, apiUrl, vite } = await storeFixture(t);
+  const { startupHomePrompt } = await vite.ssrLoadModule('/src/components/home/homePrompt.ts');
+  const original = { ...signedIn, workspaceId: 'one' };
+  const current = { ...signedIn, workspaceId: 'two' };
+  const peer = Promise.withResolvers<void>();
+  let retryProjects = false;
+  const pending = Promise.withResolvers<void>();
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    if (url === apiUrl('/account/status')) {
+      await pending.promise;
+      return Response.json({ account: original });
+    }
+    if (url === apiUrl('/account/status?refresh=true')) {
+      await peer.promise;
+      return Response.json({ account: current });
+    }
+    if (url.startsWith(apiUrl('/projects'))) {
+      return retryProjects
+        ? Response.json({ projects: [], draftScope: store.agentDraftScope(current) })
+        : new Response(null, { status: 503 });
+    }
+    return Response.json({ providers: [], projects: [], agents: [], tasks: [], templates: [], models: [] });
+  });
+  const state = store.useAppStore.getState;
+  const { preferences } = state();
+  preferences.set(store.homeDraftKey(signedOut), 'guest');
+  preferences.set(store.homeDraftKey(original), 'original');
+  preferences.set(store.homeDraftKey(current), 'current');
+  const complete = state().bootstrap();
+  await state().bootstrap('local');
+  startupHomePrompt(preferences, state().startupHomePrompt).write('unassigned');
+  const refresh = state().refreshAccount(true, { skipModels: true, fromOtherTab: true });
+  retryProjects = true;
+  await state().refreshProjects();
+  assert.equal(state().startupDraftScope, store.agentDraftScope(current));
+  peer.resolve();
+  await refresh;
+  pending.resolve();
+  await complete;
+  assert.equal(state().accountStatus.workspaceId, 'two');
+  assert.equal(preferences.get(store.homeDraftKey(original)), 'original');
+  assert.equal(preferences.get(store.homeDraftKey(current)), 'current');
+  assert.equal(preferences.get(store.homeDraftKey(signedOut)), 'guest');
+});
+
 test('late account bootstrap cannot restore telemetry after a local opt-out', async t => {
   const { vite, store, apiUrl } = await storeFixture(t);
   const tracking = await vite.ssrLoadModule('/src/tracking/tracert.ts');

@@ -1,5 +1,5 @@
 import { assessPortraitInput } from '../../shared/portrait-policy.ts';
-import { resolveEntityById } from '../../shared/entity-references.ts';
+import { ambiguousCandidateLabel, resolveEntityById } from '../../shared/entity-references.ts';
 import type { AgentExplicitSettings, AgentMessage, CanvasDocument, ProjectMetadata } from '../../shared/types.ts';
 
 export const TURN_GUIDANCE = [
@@ -83,7 +83,8 @@ export function buildTurnContext(input: {
     if (resolution.status === 'ambiguous') {
       return {
         id, ambiguous: true,
-        candidates: [...new Set(resolution.matches.map(({ entity }) => entity.name?.trim() || entity.id))],
+        candidates: [...new Set(resolution.matches.map(({ entity }) =>
+          ambiguousCandidateLabel(entity, resolution.matches)))],
       };
     }
     return { id, name: undefined };

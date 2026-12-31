@@ -427,6 +427,8 @@ export const en = {
     characterLockProject: 'Apply to every shot on every canvas',
     characterLockConfirm: (name: string, id: string) => `Use ${name} for every shot locked to “${id}” on every canvas in this project? All other characters sharing this ID will keep their assets under new IDs. This skips individual shot choices.`,
     characterLockUse: (name: string) => `Use ${name}`,
+    characterLockCandidateVoice: (name: string, voice: string) => `${name} (voice: ${voice})`,
+    characterLockCandidateNoVoice: (name: string) => `${name} (no voice)`,
     characterLockUpdated: 'Character lock resolved.',
     nodeList: 'Nodes',
     materialSquare: 'Materials',

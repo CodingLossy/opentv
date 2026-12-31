@@ -796,3 +796,423 @@ test('capacity wait behind two stalled saves does not exhaust a third save desti
   await Promise.all([p1, p2, p3]);
   assert.equal(entered3, true);
 });
+
+test('second-write failure under ulimit -n 64 with extra reserved descriptors restores both originals and retry succeeds', {
+  skip: process.platform === 'win32',
+}, async t => {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), 'media fd-rollback-pressure-')));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const childScript = `
+    import assert from 'node:assert/strict';
+    import fs, { readdir, readFile, writeFile } from 'node:fs/promises';
+    import { mock } from 'node:test';
+    import { join } from 'node:path';
+    import { saveLocalMedia } from './server/providers/local-media-save.ts';
+    import { makeValidPng } from './tests/fixtures/media.ts';
+
+    const dir = process.argv[1];
+    const first = join(dir, 'take.png');
+    const second = join(dir, 'take-2.png');
+    const original = makeValidPng(0);
+    const updated = {
+      modelId: 'local',
+      providerId: 'local',
+      outputs: [
+        { buffer: makeValidPng(1), mimeType: 'image/png' },
+        { buffer: makeValidPng(2), mimeType: 'image/png' },
+      ],
+    };
+    await writeFile(first, original);
+    await writeFile(second, original);
+
+    const sample = await fs.open(first);
+    const proto = Object.getPrototypeOf(sample);
+    await sample.close();
+    const { write } = proto;
+    const reserved = [];
+    let failedOnce = false;
+    mock.method(proto, 'write', async function(data, ...args) {
+      if (!failedOnce && Buffer.isBuffer(data) && data.equals(updated.outputs[1].buffer)) {
+        failedOnce = true;
+        // Consume every remaining descriptor before forcing the second write to fail.
+        for (;;) {
+          try {
+            reserved.push(await fs.open(first, 'r'));
+          } catch (error) {
+            if (error?.code === 'EMFILE' || error?.code === 'ENFILE') break;
+            throw error;
+          }
+        }
+        throw Object.assign(new Error('write failed'), { code: 'EIO' });
+      }
+      return write.call(this, data, ...args);
+    });
+
+    let failure;
+    try {
+      await assert.rejects(
+        saveLocalMedia(updated, first).catch(error => {
+          failure = error;
+          throw error;
+        }),
+        error => {
+          assert.equal(error?.code, 'EIO');
+          assert.doesNotMatch(error?.message ?? '', /rollback failed/i);
+          return true;
+        },
+      );
+    } finally {
+      for (const handle of reserved.splice(0)) {
+        await handle.close().catch(() => {});
+      }
+    }
+    assert.equal(failedOnce, true);
+    assert.deepEqual(await readFile(first), original);
+    assert.deepEqual(await readFile(second), original);
+    assert.deepEqual((await readdir(dir)).sort(), ['take-2.png', 'take.png']);
+
+    assert.ok(failure?.retrySave);
+    await failure.retrySave();
+    assert.deepEqual(await readFile(first), updated.outputs[0].buffer);
+    assert.deepEqual(await readFile(second), updated.outputs[1].buffer);
+    assert.deepEqual((await readdir(dir)).sort(), ['take-2.png', 'take.png']);
+  `;
+  const run = promisify(execFile);
+  await run('sh', [
+    '-c',
+    'ulimit -n 64 && exec "$0" --experimental-strip-types --input-type=module -e "$1" "$2"',
+    process.execPath,
+    childScript,
+    dir,
+  ], { timeout: 30_000 });
+});
+
+for (const mode of ['second-write-eio', 'second-open-emfile', 'second-partial-write-eio'] as const) {
+  test(`rollback restores both existing files when descriptors run out (${mode}) and retry succeeds`, async t => {
+    const dir = await realpath(await mkdtemp(join(tmpdir(), `media emfile-${mode}-`)));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const childScript = `
+      import assert from 'node:assert/strict';
+      import fs, { readdir, readFile, writeFile } from 'node:fs/promises';
+      import { syncBuiltinESMExports } from 'node:module';
+      import { mock } from 'node:test';
+      import { join } from 'node:path';
+      import { saveLocalMedia } from './server/providers/local-media-save.ts';
+      import { makeValidPng } from './tests/fixtures/media.ts';
+
+      const [dir, mode] = process.argv.slice(1);
+      const first = join(dir, 'take.png');
+      const second = join(dir, 'take-2.png');
+      const original = makeValidPng(0);
+      const updated = {
+        modelId: 'local',
+        providerId: 'local',
+        outputs: [
+          { buffer: makeValidPng(1), mimeType: 'image/png' },
+          { buffer: makeValidPng(2), mimeType: 'image/png' },
+        ],
+      };
+      await writeFile(first, original);
+      await writeFile(second, original);
+
+      const sample = await fs.open(first, 'r');
+      const proto = Object.getPrototypeOf(sample);
+      await sample.close();
+
+      let openCount = 0;
+      let maxOpenFds = Number.POSITIVE_INFINITY;
+      let firstWritten = false;
+      let failedOnce = false;
+
+      const realOpen = fs.open;
+      mock.method(fs, 'open', async function(target, flags, ...rest) {
+        if (mode === 'second-open-emfile' && firstWritten && !failedOnce && target === second) {
+          failedOnce = true;
+          // Exhaust all remaining free descriptors right before opening the second destination.
+          maxOpenFds = openCount;
+        }
+        if (openCount >= maxOpenFds) {
+          throw Object.assign(new Error('too many open files'), { code: 'EMFILE' });
+        }
+        openCount += 1;
+        try {
+          const handle = await realOpen.call(this, target, flags, ...rest);
+          const realClose = handle.close.bind(handle);
+          let closed = false;
+          handle.close = async () => {
+            try {
+              return await realClose();
+            } finally {
+              if (!closed) {
+                closed = true;
+                openCount -= 1;
+              }
+            }
+          };
+          return handle;
+        } catch (error) {
+          openCount -= 1;
+          throw error;
+        }
+      });
+      syncBuiltinESMExports();
+
+      const { write } = proto;
+      mock.method(proto, 'write', async function(data, offset, length, position) {
+        if (Buffer.isBuffer(data) && data.equals(updated.outputs[0].buffer)) {
+          const res = await write.call(this, data, offset, length, position);
+          firstWritten = true;
+          return res;
+        }
+        if (!failedOnce && Buffer.isBuffer(data) && data.equals(updated.outputs[1].buffer)) {
+          if (mode === 'second-partial-write-eio' && offset === 0) {
+            return write.call(this, data, 0, Math.max(1, data.length - 8), position);
+          }
+          if (mode === 'second-write-eio' || mode === 'second-partial-write-eio') {
+            failedOnce = true;
+            // Exhaust all remaining free descriptors while the second target handle is open.
+            maxOpenFds = mode === 'second-partial-write-eio' ? 1 : openCount;
+            throw Object.assign(new Error('write failed'), { code: 'EIO' });
+          }
+        }
+        return write.call(this, data, offset, length, position);
+      });
+
+      const expectedCode = mode === 'second-open-emfile' ? 'EMFILE' : 'EIO';
+      let failure;
+      await assert.rejects(
+        saveLocalMedia(updated, first).catch(error => {
+          failure = error;
+          throw error;
+        }),
+        error => {
+          assert.equal(error?.code, expectedCode);
+          assert.doesNotMatch(error?.message ?? '', /rollback failed/i);
+          return true;
+        },
+      );
+      assert.equal(failedOnce, true);
+
+      // Capacity returns before reading back and retrying.
+      maxOpenFds = Number.POSITIVE_INFINITY;
+      assert.equal(openCount, 0);
+      assert.deepEqual(await readFile(first), original);
+      assert.deepEqual(await readFile(second), original);
+      assert.deepEqual((await readdir(dir)).sort(), ['take-2.png', 'take.png']);
+
+      assert.ok(failure?.retrySave);
+      await failure.retrySave();
+      assert.deepEqual(await readFile(first), updated.outputs[0].buffer);
+      assert.deepEqual(await readFile(second), updated.outputs[1].buffer);
+      assert.deepEqual((await readdir(dir)).sort(), ['take-2.png', 'take.png']);
+    `;
+    const run = promisify(execFile);
+    await run(process.execPath, [
+      '--experimental-strip-types',
+      '--input-type=module',
+      '-e',
+      childScript,
+      dir,
+      mode,
+    ], { timeout: 15_000 });
+  });
+}
+
+test('single-descriptor rollback still preserves concurrent external edits and backups', async t => {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), 'media emfile-edit-')));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const childScript = `
+    import assert from 'node:assert/strict';
+    import fs, { readdir, readFile, writeFile } from 'node:fs/promises';
+    import { syncBuiltinESMExports } from 'node:module';
+    import { mock } from 'node:test';
+    import { join } from 'node:path';
+    import { saveLocalMedia } from './server/providers/local-media-save.ts';
+    import { makeValidPng } from './tests/fixtures/media.ts';
+
+    const dir = process.argv[1];
+    const first = join(dir, 'take.png');
+    const second = join(dir, 'take-2.png');
+    const original = makeValidPng(0);
+    const userEdit = makeValidPng(99);
+    const updated = {
+      modelId: 'local',
+      providerId: 'local',
+      outputs: [
+        { buffer: makeValidPng(1), mimeType: 'image/png' },
+        { buffer: makeValidPng(2), mimeType: 'image/png' },
+      ],
+    };
+    await writeFile(first, original);
+    await writeFile(second, original);
+
+    const sample = await fs.open(first, 'r');
+    const proto = Object.getPrototypeOf(sample);
+    await sample.close();
+
+    let openCount = 0;
+    let maxOpenFds = Number.POSITIVE_INFINITY;
+    let firstWritten = false;
+    let failedOnce = false;
+    let firstReopenedForRollback = false;
+    const realOpen = fs.open;
+    mock.method(fs, 'open', async function(target, flags, ...rest) {
+      if (firstWritten && !failedOnce && target === second) {
+        failedOnce = true;
+        // Simulate another editor modifying the first file before rollback runs under 1-FD pressure.
+        await writeFile(first, userEdit);
+        maxOpenFds = openCount;
+      }
+      if (openCount >= maxOpenFds) {
+        throw Object.assign(new Error('too many open files'), { code: 'EMFILE' });
+      }
+      if (failedOnce && target === first) firstReopenedForRollback = true;
+      openCount += 1;
+      try {
+        const handle = await realOpen.call(this, target, flags, ...rest);
+        const realClose = handle.close.bind(handle);
+        let closed = false;
+        handle.close = async () => {
+          try {
+            return await realClose();
+          } finally {
+            if (!closed) {
+              closed = true;
+              openCount -= 1;
+            }
+          }
+        };
+        return handle;
+      } catch (error) {
+        openCount -= 1;
+        throw error;
+      }
+    });
+    syncBuiltinESMExports();
+
+    const { write } = proto;
+    mock.method(proto, 'write', async function(data, ...args) {
+      const res = await write.call(this, data, ...args);
+      if (Buffer.isBuffer(data) && data.equals(updated.outputs[0].buffer)) firstWritten = true;
+      return res;
+    });
+
+    await assert.rejects(
+      saveLocalMedia(updated, first),
+      error => {
+        assert.equal(error?.code, 'EMFILE');
+        assert.match(error?.message ?? '', /rollback failed.*backups/i);
+        return true;
+      },
+    );
+    maxOpenFds = Number.POSITIVE_INFINITY;
+    assert.equal(firstReopenedForRollback, true);
+    assert.equal(openCount, 0);
+    assert.deepEqual(await readFile(first), userEdit);
+    assert.deepEqual(await readFile(second), original);
+    const stage = (await readdir(dir)).find(name => name.startsWith('.opentv-media-'));
+    assert.ok(stage);
+    assert.deepEqual(await readFile(join(dir, stage, '0.old')), original);
+  `;
+  const run = promisify(execFile);
+  await run(process.execPath, [
+    '--experimental-strip-types',
+    '--input-type=module',
+    '-e',
+    childScript,
+    dir,
+  ], { timeout: 15_000 });
+});
+
+test('lock acquisition retries EMFILE only while another in-process batch holds cross-process locks', {
+  skip: process.platform !== 'linux' && process.platform !== 'win32',
+}, async t => {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), 'media lock-emfile-')));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const childScript = `
+    import assert from 'node:assert/strict';
+    import net from 'node:net';
+    import { syncBuiltinESMExports } from 'node:module';
+    import { mock } from 'node:test';
+    import { setTimeout as delay } from 'node:timers/promises';
+    import { withCrossProcessMediaLocks } from './server/providers/local-media-locks.ts';
+
+    const realCreateServer = net.createServer;
+    let activeServers = 0;
+    let failWhenActive = 0;
+    let emfileCount = 0;
+    mock.method(net, 'createServer', function(...args) {
+      const server = realCreateServer.apply(this, args);
+      const realListen = server.listen.bind(server);
+      const realClose = server.close.bind(server);
+      let listening = false;
+      server.listen = function(...listenArgs) {
+        if (failWhenActive > 0 && activeServers >= failWhenActive) {
+          emfileCount += 1;
+          queueMicrotask(() => {
+            server.emit('error', Object.assign(new Error('too many open files'), { code: 'EMFILE' }));
+          });
+          return server;
+        }
+        const cb = typeof listenArgs.at(-1) === 'function' ? listenArgs.pop() : undefined;
+        return realListen(...listenArgs, () => {
+          listening = true;
+          activeServers += 1;
+          cb?.();
+        });
+      };
+      server.close = function(cb) {
+        return realClose(err => {
+          if (listening) {
+            listening = false;
+            activeServers -= 1;
+          }
+          cb?.(err);
+        });
+      };
+      return server;
+    });
+    syncBuiltinESMExports();
+
+    // Limit to 3 IPC sockets: batch 1 takes 2 locks; batch 2 hits EMFILE on its 2nd lock,
+    // releases its partial lock, waits for batch 1 to finish, and then succeeds.
+    failWhenActive = 3;
+    const held1 = Promise.withResolvers();
+    const release1 = Promise.withResolvers();
+    const p1 = withCrossProcessMediaLocks(['dir:em-1', 'inode:em-1'], performance.now() + 2000, async () => {
+      held1.resolve();
+      await release1.promise;
+    }, { backend: 'ipc' });
+    await held1.promise;
+
+    let entered2 = false;
+    const p2 = withCrossProcessMediaLocks(['dir:em-2', 'inode:em-2'], performance.now() + 2000, async () => {
+      entered2 = true;
+    }, { backend: 'ipc' });
+
+    await delay(80);
+    assert.ok(emfileCount >= 1);
+    assert.equal(entered2, false);
+    release1.resolve();
+    await Promise.all([p1, p2]);
+    assert.equal(entered2, true);
+    assert.equal(activeServers, 0);
+
+    // When no other in-process batch holds locks, EMFILE must fail fast instead of waiting for the deadline.
+    failWhenActive = 1;
+    const startedAt = performance.now();
+    await assert.rejects(
+      withCrossProcessMediaLocks(['dir:em-3', 'inode:em-3'], performance.now() + 5000, async () => {}, { backend: 'ipc' }),
+      { code: 'EMFILE' },
+    );
+    assert.ok(performance.now() - startedAt < 1000);
+    assert.equal(activeServers, 0);
+  `;
+  const run = promisify(execFile);
+  await run(process.execPath, [
+    '--experimental-strip-types',
+    '--input-type=module',
+    '-e',
+    childScript,
+  ], { timeout: 15_000 });
+});

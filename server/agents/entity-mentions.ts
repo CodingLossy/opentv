@@ -1,4 +1,4 @@
-import { resolveEntityReference } from '../../shared/entity-references.ts';
+import { ambiguousCandidateLabel, resolveEntityReference } from '../../shared/entity-references.ts';
 import type { StoryEntity } from '../../shared/types.ts';
 import copy from './entity-mention-copy.json' with { type: 'json' };
 
@@ -23,7 +23,12 @@ export function entityMentionContext(
     const key = `ambiguous:${resolution.matches.map(({ index }) => index).join(',')}`;
     if (seen.has(key)) return null;
     seen.add(key);
-    const names = [...new Set(resolution.matches.map(({ entity }) => entity.name?.trim() || entity.id))].join(copy.namesSeparator);
+    const format = {
+      withVoice: (name: string, voice: string) => copy.candidateWithVoice.replace('{name}', name).replace('{voice}', voice),
+      withoutVoice: (name: string) => copy.candidateNoVoice.replace('{name}', name),
+    };
+    const names = [...new Set(resolution.matches.map(({ entity }) =>
+      ambiguousCandidateLabel(entity, resolution.matches, format)))].join(copy.namesSeparator);
     const mentionLabel = label && label !== entityRef ? ` "${label}"` : '';
     return `${copy.ambiguousPrefix}${entityRef}${mentionLabel}${copy.ambiguousSuffix}${names}${copy.ambiguousGuidance}`;
   }

@@ -4,7 +4,10 @@ import { agentDraftScope, homeDraftKey, useAppStore } from '../../store/useAppSt
 export function useHomeDraftScope() {
   const account = useAppStore(s => s.accountStatus);
   const drafts = useAppStore(s => s.preferences);
-  const startup = useAppStore(s => s.startupDraftScope);
-  if (account || !startup) return { drafts, scope: agentDraftScope(account), storageKey: homeDraftKey(account) };
-  return { drafts, scope: startup, storageKey: startup === 'local' ? 'homeDraft' : 'homeDraft.' + startup };
+  const scope = useAppStore(s => s.startupDraftScope);
+  const startup = useAppStore(s => s.startupHomePrompt);
+  if (account || !scope) {
+    return { drafts, scope: agentDraftScope(account), storageKey: homeDraftKey(account), startup: account ? undefined : startup };
+  }
+  return { drafts, scope, storageKey: scope === 'local' ? 'homeDraft' : 'homeDraft.' + scope };
 }

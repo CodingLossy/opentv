@@ -116,7 +116,7 @@ function supervise(t, overrides = {}) {
 
 test('three consecutive missed probes restart once and ignore stale exit/probe races', async t => {
   const pending = Promise.withResolvers();
-  const results = [false, false, true, false, false, false, pending.promise];
+  const results = [false, false, true, false, false, false, true, pending.promise];
   const { manager, service, trace, tick } = supervise(t, { async healthy() { return results.shift(); } });
   await service.start();
   for (let n = 0; n < 5; n++) await tick(15_000);
@@ -134,6 +134,72 @@ test('three consecutive missed probes restart once and ignore stale exit/probe r
   await tick(15_000);
   assert.deepEqual(trace.slice(5), ['exit', 'stop', 'start', 'http://localhost']);
   await service.stop();
+});
+
+test('a replacement healthy after 40 seconds recovers on the third scheduled probe', async t => {
+  const { manager, service, trace, tick } = supervise(t);
+  await service.start();
+  for (let i = 0; i < 3; i++) await tick(15_000);
+  const probes = [];
+  const replacement = Date.now() + 1_000;
+  manager.healthy = async () => {
+    const elapsed = Date.now() - replacement;
+    probes.push(elapsed);
+    return elapsed >= 40_000;
+  };
+  await tick(1_000);
+  for (let i = 0; i < 3; i++) await tick(15_000);
+  assert.deepEqual(trace, ['start', 'health', 'stop', 'start', 'http://localhost']);
+  assert.deepEqual(probes, [0, 15_000, 30_000, 45_000]);
+  await service.stop();
+});
+
+test('a replacement exiting between probes starts the next backoff immediately', async t => {
+  const { manager, service, trace, tick } = supervise(t);
+  await service.start();
+  for (let i = 0; i < 3; i++) await tick(15_000);
+  await tick(1_000);
+  await tick(1_000);
+  manager.isRunning = () => false;
+  manager.onUnexpectedExit();
+  await tick(1_999);
+  assert.deepEqual(trace, ['start', 'health', 'stop', 'start', 'stop']);
+  manager.isRunning = () => true;
+  manager.healthy = async () => true;
+  await tick(1);
+  assert.deepEqual(trace.slice(5), ['start', 'http://localhost']);
+  await service.stop();
+});
+
+test('IPC-ready replacements that keep missing probes exhaust one outage across restart windows', async t => {
+  const { manager, service, trace, tick } = supervise(t);
+  manager.reportReady = () => trace.push('ready');
+  await service.start();
+  for (let i = 0; i < 20; i++) await tick(15_000);
+  assert.equal(service.paused, true);
+  assert.deepEqual(trace, ['start', 'ready', 'health', 'stop', 'start', 'stop', 'start', 'stop', 'start', 'stop', 'paused']);
+  manager.healthy = async () => true;
+  await service.retry();
+  assert.deepEqual(trace.slice(-2), ['start', 'ready']);
+  assert.equal(service.url, 'http://localhost');
+  await service.stop();
+});
+
+for (const action of ['stop', 'restore']) test(`${action} supersedes an outstanding replacement probe`, async t => {
+  const probe = Promise.withResolvers();
+  const { manager, service, trace, tick } = supervise(t);
+  await service.start();
+  for (let i = 0; i < 3; i++) await tick(15_000);
+  manager.healthy = () => probe.promise;
+  await tick(1_000);
+  assert.equal(service.url, undefined);
+  manager.healthy = async () => true;
+  await service[action]();
+  probe.resolve(true);
+  await tick(60_000);
+  assert.deepEqual(trace.slice(4), action === 'stop' ? ['stop'] : ['start', 'http://localhost']);
+  assert.equal(service.url, action === 'stop' ? undefined : 'http://localhost');
+  if (action === 'restore') await service.stop();
 });
 
 test('backoff uses a rolling restart budget and explicit retry rearms supervision', async t => {
@@ -543,7 +609,7 @@ test('recoverable renderer failures go to the shared reporter once per crash', a
   assert.deepEqual(f.captured.slice(3), [['export', undefined, page], ['logs']]);
 });
 
-test('three missed probes record one unhealthy service before restarting it', async t => {
+test('three missed probes record one outage until the replacement responds, keeping the editor loaded', async t => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
   const f = await recoveryFixture(t);
   f.manager.healthy = async () => false;
@@ -552,7 +618,14 @@ test('three missed probes record one unhealthy service before restarting it', as
     await settle();
   }
   assert.deepEqual(f.captured, [['health']]);
+  const probe = Promise.withResolvers();
+  f.manager.healthy = () => probe.promise;
   t.mock.timers.tick(1_000);
+  await settle();
+  assert.deepEqual(f.trace, []);
+  assert.equal(f.recovery.canFlush(), true);
+  f.win.loadURL = assert.fail;
+  probe.resolve(true);
   await settle();
   assert.deepEqual(f.trace, ['opentv:service-recovered']);
 });

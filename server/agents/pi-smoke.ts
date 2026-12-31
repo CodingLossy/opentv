@@ -7,9 +7,11 @@ import { isAbsolute, relative, sep } from 'node:path';
 export async function runPiSmoke(): Promise<void> {
   const { InMemoryCredentialStore, InMemoryModelsStore } = await import('@earendil-works/pi-ai');
   const {
-    createAgentSession, DefaultResourceLoader, ModelRuntime, resizeImage, SessionManager, SettingsManager, VERSION,
+    createAgentSession, DefaultResourceLoader, ModelRuntime, parseFrontmatter, resizeImage, SessionManager, SettingsManager, VERSION,
   } = await import('@earendil-works/pi-coding-agent');
   assert.equal(VERSION, '1.10.0');
+  const { frontmatter } = parseFrontmatter("---\nname: &name sample\nlabel: *name\ndescription: 'two\n  lines'\n---\n");
+  assert.deepEqual(frontmatter, { name: 'sample', label: 'sample', description: 'two lines' });
 
   const modules = await realpath(new URL('../../node_modules/', import.meta.url));
   const photon = await realpath(createRequire(import.meta.url).resolve('@silvia-odwyer/photon-node'));

@@ -1,10 +1,10 @@
 import * as z from 'zod';
 import { workflowLevels, withReferenceDependencies } from '../../shared/canvas-inputs.ts';
-import { compatibleVideoModel } from '../../shared/media-model.ts';
+import { isArkProvider } from '../../shared/compatible-provider.ts';
+import { compatibleVideoModel, matchMedia } from '../../shared/media-model.ts';
 import { isTemplateMedia, mediaHealthKey, type MediaHealthSource } from '../../shared/media-refs.ts';
-import { matchMedia } from '../../shared/media-model.ts';
 import { isModelAvailable, matchOpenDesignModel } from '../../shared/model-capabilities.ts';
-import { resolveModelAlias } from '../../shared/model-presets.ts';
+import { findCuratedModel, resolveModelAlias } from '../../shared/model-presets.ts';
 import {
   canvasMediaInputs,
   getOrderedIncomingEntries,
@@ -23,6 +23,7 @@ import type {
   ModelDescriptor,
   ModelModality,
   NodeType,
+  ProviderConfig,
   StoryEntity,
 } from '../../shared/types.ts';
 import { parseWorkflowScope } from '../../shared/workflow-scope.ts';
@@ -112,6 +113,7 @@ export interface ValidateCanvasOptions {
   nodeIds?: readonly string[];
   locale?: NodeValidationLocale;
   models?: readonly ModelDescriptor[];
+  providers?: readonly ProviderConfig[];
   catalogWarnings?: readonly ModelCatalogWarning[];
   mediaHealth?: MediaHealthSource;
   checkModels?: boolean;
@@ -176,11 +178,40 @@ function findCycleNodeIds(canvas: CanvasDocument, nodes: readonly CanvasNode[]):
   return nodes.filter((node) => inCycle.has(node.id)).map((node) => node.id);
 }
 
+const BUILTIN_MODEL_PREFIX_RE = /^(local\/|opendesign:|fal:|wavespeed:|imagineart:)/;
+
+function isCompatibleProviderId(
+  id: string,
+  models: readonly ModelDescriptor[],
+  providers?: readonly ProviderConfig[],
+): boolean {
+  return (
+    isArkProvider(id, '') ||
+    Boolean(providers?.some((p) => p.id === id && p.kind === 'openai-compatible')) ||
+    models.some((m) => m.providerId === id && m.providerKind === 'openai-compatible')
+  );
+}
+
+function compatiblePrefixForModel(
+  trimmedModelId: string,
+  modality: ModelModality,
+  models: readonly ModelDescriptor[],
+  providers?: readonly ProviderConfig[],
+  pinnedCompatible = false,
+): string | undefined {
+  if (!trimmedModelId.includes('/')) return undefined;
+  if (!pinnedCompatible && findCuratedModel(trimmedModelId)?.modality === modality) return undefined;
+  if (BUILTIN_MODEL_PREFIX_RE.test(trimmedModelId)) return undefined;
+  const channel = trimmedModelId.split('/', 1)[0];
+  return channel && isCompatibleProviderId(channel, models, providers) ? channel : undefined;
+}
+
 function matchCatalogModel(
   models: readonly ModelDescriptor[],
   rawModelId: string,
   modality: ModelModality,
   providerId?: string,
+  providers?: readonly ProviderConfig[],
 ): ModelDescriptor | undefined {
   const trimmed = rawModelId.trim();
   if (!trimmed) return undefined;
@@ -188,6 +219,26 @@ function matchCatalogModel(
   const byModality = models.filter(
     (entry) => entry.modality === modality && (!providerId || entry.providerId === providerId),
   );
+  const pinnedCompatible = Boolean(providerId && isCompatibleProviderId(providerId, models, providers));
+  if (trimmed.startsWith('opendesign:') && !(modality !== 'text' && pinnedCompatible)) {
+    const account = byModality.filter(m => m.providerKind === 'opendesign-account');
+    if (!account.length) return undefined;
+    const exactAccount = account.filter(m => m.id === trimmed);
+    if (exactAccount.length) {
+      return exactAccount.find(isModelAvailable) ?? exactAccount[0];
+    }
+    const lowerTrimmed = trimmed.toLowerCase();
+    if (modality !== 'text') {
+      const aliasAccount = account.find(m => m.aliases?.some(alias => alias.toLowerCase() === lowerTrimmed));
+      if (aliasAccount) return aliasAccount;
+    }
+    const directAccount = account.filter(m => m.id.toLowerCase() === lowerTrimmed);
+    if (directAccount.length) {
+      return directAccount.find(isModelAvailable) ?? directAccount[0];
+    }
+    return undefined;
+  }
+
   // Catalog presence does not require a unique dispatch route.
   const exact = (id: string) => {
     const matches = byModality.filter(m => m.id === id);
@@ -195,28 +246,59 @@ function matchCatalogModel(
   };
   const literal = exact(trimmed);
   if (literal) return literal;
-  if (modality !== 'text') {
-    const compatible = (id: string) => models.some(m => m.providerId === id && m.providerKind === 'openai-compatible');
-    const channel = trimmed.includes('/') ? trimmed.split('/', 1)[0] : undefined;
-    const prefix = channel && compatible(channel) ? channel : undefined;
+
+  const prefix = compatiblePrefixForModel(trimmed, modality, models, providers, pinnedCompatible);
+  if (modality !== 'text' && (prefix || pinnedCompatible)) {
     // Explicit compatible routes use the provider's own IDs and aliases, even for preset names.
-    if (prefix || (providerId && compatible(providerId))) {
-      return matchMedia(models, modality, { model: trimmed, providerId, prefix }).entry;
-    }
+    return matchMedia(models, modality, { model: trimmed, providerId, prefix }).entry;
   }
 
-  // Prefer IDs over aliases. Ambiguous matches must not fall through to a fuzzy account match.
+  // Prefer IDs over aliases. Ambiguous media aliases must not fall through to a fuzzy account match.
   const names = [...new Set([trimmed, resolved])];
   const preset = resolved !== trimmed ? exact(resolved) : undefined;
   if (preset) return preset;
+
+  const isCuratedForModality = findCuratedModel(trimmed)?.modality === modality;
+  const strictMediaAlias = modality !== 'text' && !isCuratedForModality && !BUILTIN_MODEL_PREFIX_RE.test(trimmed);
   const lookup = names.find(name => {
     const lower = name.toLowerCase();
     return byModality.some(m => m.aliases?.some(alias => alias.toLowerCase() === lower));
   });
-  if (lookup) return matchMedia(byModality, modality, { model: lookup, providerId }).entry;
+  if (lookup) {
+    if (strictMediaAlias) {
+      return matchMedia(byModality, modality, { model: lookup, providerId }).entry;
+    }
+    const lower = lookup.toLowerCase();
+    return byModality.find(m => m.aliases?.some(alias => alias.toLowerCase() === lower));
+  }
+
+  // A compatible provider prefix must not fall through to fuzzy OpenDesign slug matching.
+  if (prefix) return undefined;
 
   const account = byModality.filter(m => m.providerKind === 'opendesign-account');
-  return matchOpenDesignModel(trimmed, resolved, modality, account);
+  if (!account.length) return undefined;
+  const lowerTrimmed = trimmed.toLowerCase();
+  const directTarget = lowerTrimmed.startsWith('opendesign:') ? lowerTrimmed : `opendesign:${lowerTrimmed}`;
+  const directAccount = account.filter(m => m.id.toLowerCase() === directTarget);
+  if (directAccount.length) {
+    return directAccount.find(isModelAvailable) ?? directAccount[0];
+  }
+  const legacyAccountAlias = modality === 'audio' && lowerTrimmed === 'elevenlabs/v3/text-to-speech';
+  if (!isCuratedForModality && !legacyAccountAlias) return undefined;
+  const availableAccount = matchOpenDesignModel(trimmed, resolved, modality, account);
+  if (availableAccount) return availableAccount;
+  if (!isCuratedForModality) return undefined;
+  const unavailableAccount = account.filter(m => !isModelAvailable(m));
+  if (!unavailableAccount.length) return undefined;
+  const disabledAccount = matchOpenDesignModel(
+    trimmed,
+    resolved,
+    modality,
+    unavailableAccount.map(m => ({ ...m, available: true })),
+  );
+  return disabledAccount
+    ? unavailableAccount.find(m => m.id === disabledAccount.id) ?? disabledAccount
+    : undefined;
 }
 
 export function collectWorkflowConsumedMediaRefs(
@@ -273,7 +355,7 @@ function isCatalogFailureWarning(warning: ModelCatalogWarning): boolean {
 export async function validateCanvasWorkflow(
   options: ValidateCanvasOptions,
 ): Promise<CanvasValidationReport> {
-  const { canvas, entities, nodeIds, models, catalogWarnings, mediaHealth } = options;
+  const { canvas, entities, nodeIds, models, providers, catalogWarnings, mediaHealth } = options;
   const locale: NodeValidationLocale = options.locale ?? 'en-US';
   const issues: CanvasValidationItem[] = [];
   const warnings: CanvasValidationItem[] = [];
@@ -373,16 +455,73 @@ export async function validateCanvasWorkflow(
     }
   }
 
-  if (options.checkModels !== false && models) {
+  const disabledProviders = new Map<string, ProviderConfig>(
+    (providers ?? []).filter((p) => !p.enabled).map((p) => [p.id, p]),
+  );
+  const activeModels =
+    models && disabledProviders.size
+      ? models.filter((m) => !disabledProviders.has(m.providerId))
+      : models;
+
+  if (options.checkModels !== false && activeModels) {
     for (const node of executableNodes) {
       const boundModel = node.data.model?.trim();
       const modality = modalityForNodeType(node.type);
-      if (!boundModel || !modality) continue;
-      const matched = matchCatalogModel(models, boundModel, modality, node.data.providerId);
+      if (!modality) continue;
+      const pinnedId = node.data.providerId?.trim() || undefined;
+      if (!boundModel) {
+        const isStaticText = node.type === 'text' && node.data.mode?.trim().toLowerCase() !== 'llm';
+        const pinnedDisabled = !isStaticText && pinnedId ? disabledProviders.get(pinnedId) : undefined;
+        if (pinnedDisabled && pinnedDisabled.kind !== 'atlascloud') {
+          warnings.push({
+            severity: 'warning',
+            code: 'model_unavailable',
+            nodeId: node.id,
+            nodeType: node.type,
+            providerId: pinnedDisabled.id,
+            message: `Node "${node.data.label?.trim() || node.id}" targets disabled provider "${pinnedDisabled.id}".`,
+          });
+        }
+        continue;
+      }
+
+      const pinnedDisabled = pinnedId ? disabledProviders.get(pinnedId) : undefined;
+      if (pinnedDisabled && pinnedDisabled.kind !== 'atlascloud') {
+        warnings.push({
+          severity: 'warning',
+          code: 'model_unavailable',
+          nodeId: node.id,
+          nodeType: node.type,
+          modelId: boundModel,
+          providerId: pinnedDisabled.id,
+          message: `Node "${node.data.label?.trim() || node.id}" binds model "${boundModel}" on disabled provider "${pinnedDisabled.id}".`,
+        });
+        continue;
+      }
+
+      const matched = matchCatalogModel(activeModels, boundModel, modality, pinnedId, providers);
       if (!matched) {
-        const providerFailed = node.data.providerId
-          ? failedCatalogProviders.has(node.data.providerId)
-          : failedCatalogProviders.size > 0;
+        const prefix = !pinnedId
+          ? compatiblePrefixForModel(boundModel, modality, activeModels, providers)
+          : undefined;
+        const prefixDisabled = prefix ? disabledProviders.get(prefix) : undefined;
+        if (prefixDisabled) {
+          warnings.push({
+            severity: 'warning',
+            code: 'model_unavailable',
+            nodeId: node.id,
+            nodeType: node.type,
+            modelId: boundModel,
+            providerId: prefixDisabled.id,
+            message: `Node "${node.data.label?.trim() || node.id}" binds model "${boundModel}" on disabled provider "${prefixDisabled.id}".`,
+          });
+          continue;
+        }
+        const providerFailed = pinnedId
+          ? failedCatalogProviders.has(pinnedId)
+          : prefix
+            ? failedCatalogProviders.has(prefix)
+            : failedCatalogProviders.size > 0;
         if (hasGlobalCatalogFailure || failedCatalogModalities.has(modality) || providerFailed) {
           continue;
         }
@@ -457,9 +596,12 @@ export function createValidateCanvasMcpTools(
           deps.state.currentCanvasId = canvas.id;
         }
 
-        const { models, warnings: catalogWarnings } = await deps.providers.listModelsWithWarnings({
-          signal: deps.signal,
-        });
+        const [providers, { models, warnings: catalogWarnings }] = await Promise.all([
+          deps.providers.listProviders(),
+          deps.providers.listModelsWithWarnings({
+            signal: deps.signal,
+          }),
+        ]);
         // Resolve unpinned and AtlasCloud frame routes on this validation snapshot only.
         for (const node of canvas.nodes) {
           const { providerId, model, mode } = node.data;
@@ -498,6 +640,7 @@ export function createValidateCanvasMcpTools(
           nodeIds,
           locale: resolveValidationLocale(deps.locale),
           models,
+          providers,
           catalogWarnings,
           mediaHealth: ref => mediaHealth[inputHealthKey(ref)],
           checkModels: args.checkModels !== false,
