@@ -15,6 +15,7 @@ export interface FalOrderState {
   replaces?: string;
   submittedAt?: number;
   inputDigest?: string;
+  retryDigest?: string;
   selectionAtSubmit?: string;
   route?: { statusPath: string; resultPath: string };
   expectedOutputCount?: number;

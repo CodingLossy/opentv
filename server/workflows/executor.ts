@@ -110,6 +110,7 @@ export type ProviderGatewayLike = AudioModelSource & GenerationGateway;
 export interface RunNodeOptions extends ExecutionOptions {
   videoReservations?: import('./video-reservation.ts').WorkflowReservations;
   onFalOrder?: () => void;
+  falRetry?: import('./fal-recovery.ts').FalRetry;
   editSources?: Map<string, Blob>;
   externalMcp?: boolean;
   confirmedVideoOrderId?: string;
@@ -1693,7 +1694,7 @@ export class WorkflowExecutor {
   }
 
   private async restoreVideoOrder(project: ProjectMetadata, order: VideoOrder, revision: ExecutionRevision,
-    canAccessProject?: ProjectAccess, signal?: AbortSignal, workflow?: { jobId?: string; continueAfterFailure: boolean; manual: boolean; locale?: string; lookup?: ExecutionReceipt }) {
+    canAccessProject?: ProjectAccess, signal?: AbortSignal, workflow?: { jobId?: string; continueAfterFailure: boolean; manual: boolean; locale?: string; lookup?: ExecutionReceipt; falRetry?: RunNodeOptions['falRetry'] }) {
     if (!this.providers.recoverVideo) throw new NodeValidationError('Video recovery unavailable / 暂时无法查询视频订单');
     const { canvasId, nodeId } = order;
     const projectId = project.id;
@@ -1703,7 +1704,7 @@ export class WorkflowExecutor {
     if (order.fal || order.compatible?.protocol === 'fal-video') {
       return restoreFalOrder(this.store, this.providers, project, order, revision, this.setNodeStatus.bind(this),
         async updated => (await this.propagateDownstreamStale(projectId, updated, nodeId, 'Recovered video', revision)).canvas,
-        canAccessProject, signal, workflow?.lookup);
+        canAccessProject, signal, workflow?.lookup, workflow?.falRetry);
     }
     const { buffer, attached, failureMessage } = await loadVideoResult(this.store, projectId, order,
       this.providers.recoverVideo.bind(this.providers), this.jobs.get(order.jobId ?? order.id)?.videoTask, !!workflow?.manual, signal, workflow?.locale);
@@ -1988,6 +1989,7 @@ export class WorkflowExecutor {
       pendingStale = false;
       const label = updated.nodes.find(n => n.id === nodeId)?.data.label || effectiveNode.type;
       const result = await this.propagateDownstreamStale(project.id, updated, nodeId, `上游节点「${label}」已更新`, revision, runId);
+      options.falRetry?.mark(result.canvas, result.staleIds);
       if (result.staleIds.length) emitEvent({
         type: 'canvas:updated', projectId: project.id, canvasId: updated.id, payload: { canvas: result.canvas },
       });
@@ -2035,6 +2037,12 @@ export class WorkflowExecutor {
         if (this.store.mediaBatches) project = latest;
         const order = deliveryOrder(latest, canvas.id, nodeId, this.store.mediaBatches);
         const reserved = releaseVideo || options.videoReservations?.has(nodeId);
+        if (reserved && !order && options.falRetry?.has(nodeId)) {
+          started = false;
+          const saved = await options.falRetry.reuse(latest, nodeId, reviewInputs, this.setNodeStatus.bind(this), revision);
+          if (saved) return { node: saved.node, canvas: saved.canvas, job: this.upsertJob({ ...job, videoTask: saved.videoTask,
+            status: 'completed', progress: 100, message: 'progress.recovered', totalCostUsd: 0, finishedAt: new Date().toISOString() }) };
+        }
         if (order && (this.store.mediaBatches || order.fal) && !reserved) throw new MediaNodeBusyError();
         if (order?.fal) {
           helpers.validateFalOrder(latest, order);
@@ -2064,7 +2072,7 @@ export class WorkflowExecutor {
           const continueAfterFailure = !choice && !!order.taskId && switched && !guarded && !order.compatible;
           const result = await this.restoreVideoOrder(latest, order, revision, options.canAccessProject,
             controller.signal, { jobId: preRegisteredOwned ? jobId : undefined, continueAfterFailure,
-              manual: manualMedia, locale: options.locale, lookup: guarded ? receipt : undefined });
+              manual: manualMedia, locale: options.locale, lookup: guarded ? receipt : undefined, falRetry: options.falRetry });
           const { taskId } = order;
           if (result.status === 'failed') job = { ...job, videoTask: { taskId, workspaceId, status: 'failed', actualCostUsd: order.actualCostUsd } };
           if ('retry' in result && result.retry) {
@@ -2145,7 +2153,7 @@ export class WorkflowExecutor {
       }
       const initialVisualStatus: NodeStatus = deferVideoRunning ? 'queued' : 'running';
       // A history lookup must never own the selection, even if the process dies before the take is saved.
-      if (!batch?.historyOnly && (!preRegisteredOwned || targetNode.data.videoOrderCheck || initialVisualStatus !== currentNodeVisualStatus ||
+      if (!batch?.historyOnly && (!preRegisteredOwned || options.falRetry?.has(nodeId) || targetNode.data.videoOrderCheck || initialVisualStatus !== currentNodeVisualStatus ||
           options.frameReview || effectiveNode.data.adaptFrameReview)) {
         canvas = await this.setNodeStatus(project.id, canvas.id, nodeId, initialVisualStatus, {
           lastJobId: jobId, videoOrderCheck: undefined,
@@ -2510,7 +2518,7 @@ export class WorkflowExecutor {
               held: !!releaseVideo || !!options.videoReservations?.has(nodeId), guarded: !!deferFalClaim,
               previous: falConfirmation ? outstanding : falTarget?.dispatch ? supersededOrder : undefined,
               version: options.confirmedVideoOrderVersion, onSent: options.onFalOrder,
-              inputDigest: reviewInputs && reviewFingerprint(reviewInputs), onClaim: () => { claimed = true; },
+              inputs: reviewInputs, onClaim: () => { claimed = true; },
               onOrder: order => {
                 if (order) supersededOrder = undefined; // The Fal reservation already replaced it atomically.
                 videoOrder = order;
@@ -3547,12 +3555,9 @@ export class WorkflowExecutor {
     const plan = scheduleWorkflow(dependencies, nodes, project.entities);
     if (!plan) throw new Error('Workflow graph contains a cycle; please remove circular edges');
     let levels = plan.levels;
-    const roots = levels[0];
-    if (!guarded && !options.reviewedOverrides && roots?.some(n => outstandingVideoOrder(project, initialCanvas.id, n.id)?.fal)) {
-      const { completedFalShots } = await import('./media-batches.ts');
-      const done = await completedFalShots(this.store, project, initialCanvas, roots, options.canAccessProject);
-      if (done.size) levels = [roots.filter(n => !done.has(n.id)), ...levels.slice(1)];
-    }
+    const falRetry = !guarded && !options.reviewedOverrides && nodes.some(n => outstandingVideoOrder(project, initialCanvas.id, n.id)?.fal)
+      ? await (await import('./media-batches.ts')).completedFalShots(this.store, project, initialCanvas, nodes, options.canAccessProject)
+      : undefined;
     if (options.referenceReviews?.size) {
       const planned = new Set(levels.flat().map(n => n.id));
       for (const node of levels.flat()) {
@@ -3943,7 +3948,7 @@ export class WorkflowExecutor {
           childController.signal.addEventListener('abort', entry.onPreCancel, { once: true });
           preRegistered.set(node.id, entry);
           const order = node.type === 'video' ? outstandingVideoOrder(orderProject, initialCanvas.id, node.id) : undefined;
-          if (order?.fal) continue;
+          if (order?.fal || falRetry?.has(node.id)) continue;
           queuePatch.set(node.id, {
             status: 'queued',
             extra: {
@@ -3988,17 +3993,12 @@ export class WorkflowExecutor {
           }
           const trace = new GenerationTrace(this.tracker);
           try {
-            const res = await this.runNode(
-              project.id,
-              initialCanvas.id,
-              node.id,
+            const res = await this.runNode(project.id, initialCanvas.id, node.id,
               {
                 unavailableSheets: new Set(plan.references.get(node.id)?.filter(id => unavailable.has(id))),
-                guarded, editSources, locale: options.locale, ...(imageReservations && { imageReservations }),
+                guarded, falRetry, editSources, locale: options.locale, ...(imageReservations && { imageReservations }),
                 canAccessProject: options.canAccessProject,
-                referenceReviews: options.referenceReviews,
-                upscales: options.upscales,
-                expectedVideoSpecs: options.expectedVideoSpecs,
+                referenceReviews: options.referenceReviews, upscales: options.upscales, expectedVideoSpecs: options.expectedVideoSpecs,
                 checkLogin: options.checkLogin,
                 onRejected: (_rev, failedCanvas) => {
                   rejected = true;

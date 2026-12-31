@@ -125,13 +125,24 @@ export async function finishFalDelivery(store: ProjectStore, projectId: string, 
   Object.assign(order, next);
 }
 
+// Only for a mixed workflow retry. The exact digest still governs attachment,
+// replacement and receipts. A regenerated input gets a new take index and file
+// name even when its text and the ordered bytes consumed by Fal are identical.
+export function falRetryDigest(snapshot: Awaited<ReturnType<typeof captureRunInputs>>) {
+  const { durationSec = 5, resolution = '720p', ...draft } = snapshot.inputs;
+  const incoming = snapshot.incoming.map(([edge, , text, assets, prompt]) =>
+    [edge, text, Array.isArray(assets) ? JSON.stringify(assets.map(ref => [ref.kind, ref.role])) : assets, prompt]);
+  return fingerprint({ ...snapshot, inputs: { ...draft, durationSec, resolution }, incoming });
+}
+
 export function falSession(options: {
   store: ProjectStore; project: ProjectMetadata; canvasId: string; node: CanvasNode; jobId: string;
-  makeTake: (model: string) => NodeTake; inputDigest?: string; receipt: ExecutionReceipt;
+  makeTake: (model: string) => NodeTake; inputs?: Awaited<ReturnType<typeof captureRunInputs>>; receipt: ExecutionReceipt;
   previous?: VideoOrder; version?: number; held: boolean; guarded: boolean; allowed?: ProjectAccess;
   onOrder: (order?: VideoOrder) => void; onClaim: () => void; onSent?: () => void;
 }) {
   const { store, project, canvasId, node, jobId, previous, receipt } = options;
+  const inputDigest = options.inputs && fingerprint(options.inputs);
   let order: VideoOrder | undefined;
   let sent = false;
   let confirmedRevision: string | undefined;
@@ -142,12 +153,12 @@ export function falSession(options: {
       const pending = await receipt.pendingJob();
       if (pending && pending !== (previous?.jobId ?? previous?.id)) orderChanged();
       if (previous) {
-        if (!options.inputDigest || (previous.fal && previous.compatible?.providerId !== providerId)) orderChanged();
+        if (!inputDigest || (previous.fal && previous.compatible?.providerId !== providerId)) orderChanged();
         const canvas = await store.getCanvas(project.id, canvasId);
         const current = canvas.nodes.find(n => n.id === node.id);
         confirmedRevision = canvas.revision;
         if (!confirmedRevision || !current || selection(current) !== selection(node) ||
-            fingerprint(await captureRunInputs(store, await store.getProject(project.id), canvas, current, options.allowed)) !== options.inputDigest) orderChanged();
+            fingerprint(await captureRunInputs(store, await store.getProject(project.id), canvas, current, options.allowed)) !== inputDigest) orderChanged();
       }
       const draft: VideoOrder = {
         id: jobId, jobId, nodeId: node.id, canvasId, accountHash, taskId: '', status: 'pending',
@@ -155,7 +166,8 @@ export function falSession(options: {
         completionDigest: options.guarded ? receipt.completionDigest : undefined,
         take: { ...options.makeTake(modelId), providerId, prompt: '' },
         fal: { version: 1, projectId: project.id, confirmationVersion: 0, submittedAt: Date.now(),
-          replaces: previous?.id, inputDigest: options.inputDigest, selectionAtSubmit: selection(node), needsReview: 'submit_unknown' },
+          replaces: previous?.id, inputDigest, retryDigest: options.inputs && falRetryDigest(options.inputs),
+          selectionAtSubmit: selection(node), needsReview: 'submit_unknown' },
       };
       await store.changeVideoOrders(project.id, latest => reserveFalOrder(latest, draft, previous, options.version));
       order = draft;

@@ -9,7 +9,7 @@ import { NodeValidationError } from '../../shared/node-validation.ts';
 import { MediaNodeBusyError, VideoPendingError, VideoRecoveryAccessError } from '../providers/errors.ts';
 import { ExecutionReceipt, type ExecutionRevision } from './execution-guard.ts';
 import { captureRunInputs, fingerprint, takeFingerprints } from './run-review.ts';
-import { finishFalDelivery, selection, trustedProject, updateFalOrder, validateFalOrder } from './fal-orders.ts';
+import { falRetryDigest, finishFalDelivery, selection, trustedProject, updateFalOrder, validateFalOrder } from './fal-orders.ts';
 import { deliveredVideoTake, restoredVideoPatch, saveVideoOutputs } from './video-output.ts';
 import { settledIdleStatus, transientExecutionKeys } from './node-status.ts';
 import { clearFailedVideoReceipt } from './receipt-protection.ts';
@@ -39,11 +39,11 @@ async function checkFalOutputs(store: ProjectStore, projectId: string, order: Vi
 }
 
 async function originalInputs(store: ProjectStore, project: ProjectMetadata, canvas: CanvasDocument,
-  node: CanvasNode, order: VideoOrder, allowed?: ProjectAccess) {
+  node: CanvasNode, order: VideoOrder, allowed?: ProjectAccess, retry?: FalRetry) {
   if (order.supersededBy || node.data.stale || !order.fal?.inputDigest) return false;
   try {
     const inputs = await captureRunInputs(store, project, canvas, node, allowed, undefined, undefined, true);
-    return fingerprint(inputs) === order.fal.inputDigest;
+    return fingerprint(inputs) === order.fal.inputDigest || !!retry?.matches(inputs, order);
   } catch {
     // fail-open: inaccessible or changed inputs prohibit applying a result, but history is still useful.
     return false;
@@ -82,37 +82,92 @@ function draft(node: CanvasNode) {
   return JSON.stringify(data);
 }
 
-// A mixed retry can include both a lookup and already delivered independent
-// shots. Only reuse the selected, intact output of the unchanged Fal request.
+type Inputs = Awaited<ReturnType<typeof captureRunInputs>>;
+export type FalRetry = Awaited<ReturnType<typeof completedFalShots>>;
+
+// Keep candidates in the plan and reserved until dispatch. An earlier level
+// can change the inputs in either direction, even after a successful preflight.
 export async function completedFalShots(store: ProjectStore, project: ProjectMetadata, canvas: CanvasDocument,
   nodes: CanvasNode[], allowed?: ProjectAccess) {
-  const completed = new Set<string>();
-  for (const node of nodes) {
-    if (node.type !== 'video') continue;
-    const order = project.videoOrders?.findLast(o => o.canvasId === canvas.id && o.nodeId === node.id);
-    if (order?.status !== 'saved' || order.fal?.delivery !== 'applied') continue;
-    // Only a changed request warrants generation. A stale flag or a take switch
-    // can prevent reuse without changing the inputs the user already paid for.
-    if (!order.fal.inputDigest) throw new MediaNodeBusyError(undefined, true);
-    const inputs = await captureRunInputs(store, project, canvas, node, allowed, undefined, undefined, true);
-    if (fingerprint(inputs) !== order.fal.inputDigest) continue;
-    if (order.supersededBy || node.data.stale || node.data.status !== 'completed' || order.jobId !== node.data.lastJobId) {
+  const candidates = new Map<string, VideoOrder>();
+  const marked = new Map<string, CanvasNode['data']>();
+  function matches(inputs: Inputs, order: VideoOrder) {
+    const fal = order.fal;
+    if (!fal?.inputDigest) throw new MediaNodeBusyError(undefined, true);
+    if (fingerprint(inputs) === fal.inputDigest) return true;
+    if (fal.retryDigest) return falRetryDigest(inputs) === fal.retryDigest;
+    // Older orders only have the exact digest. Substitute launch-time take
+    // locations, keeping dispatch-time wiring, text and consumed file hashes.
+    const incoming = inputs.incoming.map(wire => {
+      const [edge, , text, , prompt] = wire;
+      if (!edge || typeof edge !== 'object' || !('source' in edge)) return wire;
+      const source = canvas.nodes.find(n => n.id === edge.source);
+      return source ? [edge, source.data.activeTakeIndex, text, source.data.outputAssets, prompt] : wire;
+    });
+    const snapshot = { ...inputs, incoming };
+    if (fingerprint(snapshot) === fal.inputDigest) return true;
+    // Previous recoveries may already have written either default to disk.
+    const { durationSec, resolution } = inputs.inputs;
+    const omitted = (fields: Partial<Inputs['inputs']>) =>
+      fingerprint({ ...snapshot, inputs: { ...inputs.inputs, ...fields } }) === fal.inputDigest;
+    return (durationSec === 5 && omitted({ durationSec: undefined })) ||
+      (resolution === '720p' && omitted({ resolution: undefined })) ||
+      (durationSec === 5 && resolution === '720p' && omitted({ durationSec: undefined, resolution: undefined }));
+  }
+  async function verify(node: CanvasNode, order: VideoOrder) {
+    const mark = marked.get(node.id);
+    if (order.fal?.delivery !== 'applied' || order.supersededBy || node.data.status !== 'completed' || order.jobId !== node.data.lastJobId ||
+        (node.data.stale && (!mark || mark.staleSince !== node.data.staleSince || mark.staleReason !== node.data.staleReason))) {
       throw new MediaNodeBusyError(undefined, true);
     }
     try {
+      validateFalOrder(project, order);
       const take = originalTake(node, order);
-      if (take && selected(node, take) && await checkFalOutputs(store, project.id, order, take) &&
-          await ownsSlots(store, project, order, take)) {
-        completed.add(node.id);
-        continue;
-      }
+      if (take?.inputFingerprint && selected(node, take) &&
+          take.outputAssets?.every((ref, i) => ref.relativePath === node.data.outputAssets?.[i]?.relativePath) &&
+          await checkFalOutputs(store, project.id, order, take) &&
+          await ownsSlots(store, project, order, take)) return;
     } catch (error) {
-      if (error instanceof MediaNodeBusyError) throw new MediaNodeBusyError(error, true);
+      if (error instanceof MediaNodeBusyError || error instanceof NodeValidationError) throw new MediaNodeBusyError(error, true);
       throw error;
     }
     throw new MediaNodeBusyError(undefined, true);
   }
-  return completed;
+  for (const node of nodes) {
+    if (node.type !== 'video') continue;
+    const order = project.videoOrders?.findLast(o => o.canvasId === canvas.id && o.nodeId === node.id);
+    if (order?.status !== 'saved' || !order.fal) continue;
+    candidates.set(node.id, order);
+    // Reject ambiguous paid results before queueing siblings or clearing errors.
+    const inputs = await captureRunInputs(store, project, canvas, node, allowed, undefined, undefined, true);
+    if (matches(inputs, order)) await verify(node, order);
+  }
+  return {
+    matches,
+    has: (id: string) => candidates.has(id),
+    mark(updated: CanvasDocument, ids: string[]) {
+      for (const id of ids) {
+        if (!candidates.has(id) || canvas.nodes.find(n => n.id === id)?.data.stale) continue;
+        const data = updated.nodes.find(n => n.id === id)?.data;
+        if (data?.stale) marked.set(id, data);
+      }
+    },
+    async reuse(latest: ProjectMetadata, id: string, inputs: Inputs | undefined, write: Write, revision: ExecutionRevision) {
+      const order = candidates.get(id);
+      if (!order) return;
+      if (!inputs || latest.videoOrders?.findLast(o => o.canvasId === canvas.id && o.nodeId === id)?.id !== order.id) {
+        throw new MediaNodeBusyError(undefined, true);
+      }
+      if (!matches(inputs, order)) return;
+      const updated = await write(project.id, canvas.id, id, 'completed', async (node, current) => {
+        const snapshot = await captureRunInputs(store, await store.getProject(project.id), current, node, allowed, undefined, undefined, true);
+        if (!matches(snapshot, order)) throw new MediaNodeBusyError(undefined, true);
+        await verify(node, order);
+        return node.data.stale ? { stale: false, staleReason: undefined, staleSince: undefined } : null;
+      }, undefined, revision);
+      return { canvas: updated, node: updated.nodes.find(n => n.id === id)!, videoTask: { taskId: order.taskId, status: order.status } };
+    },
+  };
 }
 
 // Run inside mutateCanvas, after sibling writes. Compare the stored draft
@@ -159,7 +214,7 @@ type Write = (projectId: string, canvasId: string, id: string, status: NodeStatu
 
 export async function restoreFalOrder(store: ProjectStore, gateway: GenerationGateway, project: ProjectMetadata,
   order: VideoOrder, revision: ExecutionRevision, write: Write, propagate: (canvas: CanvasDocument) => Promise<CanvasDocument>,
-  allowed?: ProjectAccess, signal?: AbortSignal, lookup?: ExecutionReceipt): Promise<FalResult> {
+  allowed?: ProjectAccess, signal?: AbortSignal, lookup?: ExecutionReceipt, retry?: FalRetry): Promise<FalResult> {
   validateFalOrder(project, order);
   const { canvasId, nodeId } = order;
   const projectId = project.id;
@@ -201,7 +256,7 @@ export async function restoreFalOrder(store: ProjectStore, gateway: GenerationGa
         (allowed && !allowed(projectId))) throw new MediaNodeBusyError();
     return current.data.lastJobId === order.jobId &&
       (existing ? selected(current, existing) : selection(current) === order.fal?.selectionAtSubmit) &&
-      await originalInputs(store, await store.getProject(projectId), latest, current, order, allowed);
+      await originalInputs(store, await store.getProject(projectId), latest, current, order, allowed, retry);
   };
   if (existing && (!existing.outputDigest || !order.fal?.expectedOutputCount ||
       (existing.outputAssets?.length ?? 0) > order.fal.expectedOutputCount ||
@@ -248,8 +303,11 @@ export async function restoreFalOrder(store: ProjectStore, gateway: GenerationGa
     if (historyOnly && !data.takeHistory?.length) return null;
     const index = data.takeHistory?.findIndex(t => t.id === take.id) ?? -1;
     const repaired = index < 0 ? data : { ...data, takeHistory: data.takeHistory!.with(index, take) };
-    return { status: historyOnly ? data.status : 'completed',
-      ...restoredVideoPatch(repaired, { ...order, take }, saved.outputAssets, saved.outputMetadataSource, { historyOnly }) };
+    // Fal records effective defaults on the take. Keep the submitted draft
+    // (including omitted settings) just as a live attachment does.
+    const patch = restoredVideoPatch(repaired, { ...order, take }, saved.outputAssets, saved.outputMetadataSource, { historyOnly });
+    return { status: historyOnly ? data.status : 'completed', ...patch,
+      durationSec: data.durationSec, resolution: data.resolution };
   }, undefined, revision);
   const delivered = deliveredVideoTake(canvas, order, !historyOnly);
   if (!delivered) return review();

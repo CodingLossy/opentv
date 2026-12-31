@@ -36,6 +36,8 @@ export async function falQueue(t: TestContext, batches = false) {
   };
   t.after(() => { for (const executor of executors) executor.close(); });
   const queue = {
+    models: [{ endpoint_id: endpoint, category: 'text-to-video' }],
+    bodies: [] as Array<Record<string, unknown>>,
     posts: 0, polls: 0, results: 0, downloads: [] as string[], outputs: 1,
     retrievals: [] as Array<{ url: string; auth: string | null; redirect?: RequestRedirect }>,
     redirect: undefined as ((url: URL) => Response | undefined) | undefined, signedRoute: false,
@@ -68,7 +70,7 @@ export async function falQueue(t: TestContext, batches = false) {
     const parsedUrl = new URL(url);
     const { pathname, origin } = parsedUrl;
     assert.equal(origin, base, 'no request outside the mock');
-    if (pathname === '/v1/models') return Response.json({ models: [{ endpoint_id: endpoint, category: 'text-to-video' }] });
+    if (pathname === '/v1/models') return Response.json({ models: queue.models });
     const authorization = new Headers(init.headers).get('Authorization');
     if (init.method === 'POST') assert.equal(init.redirect, 'error');
     else {
@@ -90,7 +92,8 @@ export async function falQueue(t: TestContext, batches = false) {
     assert.equal(authorization, 'Key ' + provider.apiKey);
     if (init.method === 'POST') {
       const post = ++queue.posts;
-      assert.equal(pathname, '/' + endpoint);
+      assert.ok(queue.models.some(m => m.category.endsWith('-to-video') && pathname === '/' + m.endpoint_id));
+      queue.bodies.push(JSON.parse(String(init.body)));
       const pending = (await read()).videoOrders!.findLast(o => !o.taskId && o.status === 'pending')!;
       assert.equal(pending.status, 'pending');
       assert.equal(pending.taskId, '');
