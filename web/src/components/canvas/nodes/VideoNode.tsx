@@ -35,6 +35,7 @@ import {
 } from '@/utils/nodeVisuals';
 import { useMediaPreviewUrl } from './RecoverableMedia';
 import { NodeFrame } from './NodeFrame';
+import { bindReleaseFalOrder } from './releaseFalOrder';
 import { useFalReplacement } from './useFalReplacement';
 import { activeVisualTake, measuredSpecs, outputDuration } from '@/utils/takeSpecs';
 
@@ -140,6 +141,7 @@ export const VideoNode: React.FC<NodeProps> = ({ id, data, selected }) => {
     return node && videoOrderInputsChanged(open, project, canvas, node) ? open : undefined;
   });
   const recoverVideoOrder = useAppStore(s => s.recoverVideoOrder);
+  const releaseFalOrder = bindReleaseFalOrder();
   const runNode = useAppStore(s => s.runNode);
   const canvas = useAppStore(s =>
     s.activeProjectId && s.activeCanvasId
@@ -156,7 +158,6 @@ export const VideoNode: React.FC<NodeProps> = ({ id, data, selected }) => {
   const fal = switchedOrder?.fal;
   const canReplace = useFalReplacement(switchedOrder, nodeData, providers, canvas);
   const falCopy = useI18n().falOrder;
-  const releaseFalOrder = useAppStore(s => s.releaseFalOrder);
   const editOrder = isVideoEditOrder(switchedOrder);
   const take = activeVisualTake(nodeData);
   const output = nodeData.outputAssets?.[0];

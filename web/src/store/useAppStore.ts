@@ -955,7 +955,6 @@ export interface AppState extends ConfirmationState {
   runStaleNodes: () => Promise<void>;
   runFromNode: (nodeId: string) => Promise<void>;
   recoverVideoOrder: (orderId: string) => Promise<void>;
-  releaseFalOrder: (orderId: string, version: number) => Promise<void>;
   cancelJob: (jobId: string) => Promise<void>;
   selectNodeTake: (nodeId: string, index: number) => Promise<void>;
   extractEntities: (opts: { text: string; createCharacterNodes?: boolean }) => Promise<StoryEntity[]>;
@@ -3137,27 +3136,20 @@ function createAppStore(
 
   ...canvasPersistence({ get, set, signal, canvasSaves, clientSaveId, deletingCanvases, acknowledged, hosted: Boolean(host), canvasKey }),
 
-  releaseFalOrder: async (...args) => {
-    const { releaseFalOrder } = await import('./workflowActions');
-    return releaseFalOrder(workflowContext, ...args);
-  },
-
-  runNode: async (...args) => {
+  runNode: async (nodeId, overrides, supersedeOrderId, mediaChoice) => {
     const { activeProjectId, activeCanvasId } = get();
     if (!activeProjectId || !activeCanvasId) return;
     const { runNode } = await import('./workflowActions');
-    if (activeProjectId === get().activeProjectId && activeCanvasId === get().activeCanvasId) {
-      return runNode(workflowContext, ...args);
-    }
+    if (get().activeProjectId !== activeProjectId || get().activeCanvasId !== activeCanvasId) return;
+    return runNode(workflowContext, nodeId, overrides, supersedeOrderId, mediaChoice);
   },
 
-  runWorkflow: async (...args) => {
+  runWorkflow: async (target) => {
     const { activeProjectId, activeCanvasId } = get();
     if (!activeProjectId || !activeCanvasId) return;
     const { runWorkflow } = await import('./workflowActions');
-    if (activeProjectId === get().activeProjectId && activeCanvasId === get().activeCanvasId) {
-      return runWorkflow(workflowContext, ...args);
-    }
+    if (get().activeProjectId !== activeProjectId || get().activeCanvasId !== activeCanvasId) return;
+    return runWorkflow(workflowContext, target);
   },
 
   runStaleNodes: () => runExpandedWorkflow(),

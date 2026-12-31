@@ -85,7 +85,9 @@ test('Studio does not treat a history-only response or an unconfirmed task as cu
     return { status: 'saved', delivery: 'history_only' };
   };
   falOrders.releaseFalOrder = async (...args: unknown[]) => { calls.push(args.join(',')); return { released: true }; };
-  const { runNode, releaseFalOrder } = store.getState();
+  const { runNode } = store.getState();
+  const { bindReleaseFalOrder } = await vite.ssrLoadModule('/src/components/canvas/nodes/releaseFalOrder.ts');
+  const releaseFalOrder = bindReleaseFalOrder();
   await runNode('shot');
   assert.match(feedback.at(-1)!, /history/i);
   order.taskId = '';
@@ -102,4 +104,54 @@ test('Studio does not treat a history-only response or an unconfirmed task as cu
   await releaseFalOrder(order.id, 1);
   await releaseFalOrder(order.id, 2);
   assert.deepEqual(calls, ['check', 'check', 'p,job-old,2,r0']);
+});
+
+test('Fal unlink stays on the initiating canvas and render mount across confirmation and remount', async t => {
+  const { store, vite, mount } = await loadUi(t);
+  const { initializeStore } = await vite.ssrLoadModule('/src/store/useAppStore.ts');
+  const { bindReleaseFalOrder } = await vite.ssrLoadModule('/src/components/canvas/nodes/releaseFalOrder.ts');
+  const { falOrders } = await vite.ssrLoadModule('/src/api/fal-orders.ts');
+  const calls: unknown[][] = [];
+  falOrders.releaseFalOrder = async (...args: unknown[]) => { calls.push(args); return { released: true }; };
+  const setup = (revision: string) => store.setState({
+    activeProjectId: 'p', activeCanvasId: 'a', canvases: { 'p:a': canvasFixture('a', revision), 'p:b': canvasFixture('b') },
+    projects: [{ id: 'p', videoOrders: [{ id: 'old', canvasId: 'a', fal: { confirmationVersion: 2 } }] }],
+    locale: 'en-US', refreshProjects: async () => {}, requestConfirmation: async () => true,
+  });
+  async function pendingRelease() {
+    const shown = Promise.withResolvers<void>();
+    const answer = Promise.withResolvers<boolean>();
+    store.setState({ requestConfirmation: () => { shown.resolve(); return answer.promise; } });
+    const done = releaseFalOrder('old', 2);
+    await Promise.race([shown.promise, done.then(() => assert.fail('confirmation skipped'))]);
+    return { confirm: () => answer.resolve(true), done };
+  }
+
+  setup('r1');
+  const releaseFalOrder = bindReleaseFalOrder();
+  const oldClick = () => releaseFalOrder('old', 2);
+  const switched = await pendingRelease();
+  store.setState({ activeCanvasId: 'b' });
+  switched.confirm();
+  await switched.done;
+  assert.deepEqual(calls, []);
+
+  store.setState({ activeCanvasId: 'a' });
+  const disposed = await pendingRelease();
+  const loading = releaseFalOrder('old', 2);
+  const disposal = mount.dispose();
+  const next = initializeStore({ get: () => null, set() {} });
+  try {
+    setup('r2');
+    disposed.confirm();
+    await Promise.all([disposal, disposed.done, loading]);
+    assert.deepEqual(calls, []);
+    await oldClick();
+    assert.deepEqual(calls, []);
+    const nextRelease = bindReleaseFalOrder();
+    await nextRelease('old', 2);
+    assert.deepEqual(calls, [['p', 'old', 2, 'r2']]);
+  } finally {
+    await next.dispose();
+  }
 });
