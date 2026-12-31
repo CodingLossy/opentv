@@ -249,6 +249,65 @@ for (const stage of ['result', 'download'] as const) {
   });
 }
 
+for (const [kind, reply] of [
+  ['204', () => new Response(null, { status: 204 })],
+  ['expired HTML', () => new Response('<html>expired</html>')],
+  ['truncated JSON', () => new Response('{"outputs":[')],
+  ['empty outputs', () => Response.json({ outputs: [] })],
+  ['relative URL', () => Response.json({ outputs: [{ url: '/video.mp4' }] })],
+] as const) {
+  test('unusable completed Fal result requires explicit replacement: ' + kind, async t => {
+    const f = await falQueue(t);
+    f.queue.redirect = url => url.pathname.endsWith('/requests/req-1') ? reply() : undefined;
+    await assert.rejects(f.executor.runNode(...f.args));
+    assert.equal((await f.order()).status, 'succeeded');
+    const lookup = await f.recover();
+    assert.ok('delivery' in lookup && lookup.delivery === 'needs_review');
+    await assert.rejects(f.open().runNode(...f.args));
+    assert.equal(f.queue.posts, 1);
+    const confirmation = await f.confirm();
+    await assert.rejects(f.open().runNode(...f.args, { ...confirmation, confirmedVideoOrderVersion: -1 }));
+    await assert.rejects(f.open().runNode(...f.args, { ...confirmation, expectedRevision: 'obsolete' }));
+    assert.equal(f.queue.posts, 1);
+    await f.open().runNode(...f.args, confirmation);
+    assert.equal(f.queue.posts, 2);
+    const [first, next] = (await f.read()).videoOrders!;
+    assert.equal(first.supersededBy, next.id);
+    assert.equal(next.status, 'saved');
+  });
+}
+
+for (const [kind, reply] of [
+  ['malformed', () => new Response('{"outputs":')],
+  ['expired login', () => new Response('<html>Session expired. Sign in again.</html>')],
+  ['denied after expiry', () => new Response(null, { status: 403 })],
+  ['wrong ID', () => Response.json({ request_id: 'other', outputs: [] })],
+  ['rate limit', () => new Response(null, { status: 429 })],
+  ['mixed outputs', () => Response.json({ outputs: [base + '/video.mp4', {}] })],
+  ['network', () => { throw new TypeError('network interrupted'); }],
+  ['timeout', () => { throw new DOMException('timeout', 'TimeoutError'); }],
+] as const) {
+  test('original completed Fal result recovers after ' + kind, async t => {
+    const f = await falQueue(t);
+    f.queue.redirect = url => url.pathname.endsWith('/requests/req-1') ? reply() : undefined;
+    await assert.rejects(f.executor.runNode(...f.args));
+    if (kind === 'denied after expiry') {
+      f.queue.redirect = url => url.pathname.endsWith('/requests/req-1') ? Response.json({ outputs: [] }) : undefined;
+      await f.recover();
+      assert.equal((await f.order()).fal?.needsReview, 'result_missing');
+      f.queue.redirect = url => url.pathname.endsWith('/requests/req-1') ? reply() : undefined;
+      await assert.rejects(f.recover(), VideoRecoveryAccessError);
+    }
+    if (kind !== 'malformed') {
+      assert.equal((await f.order()).fal?.needsReview, undefined);
+      await assert.rejects(f.open().runNode(...f.args, await f.confirm()), MediaNodeBusyError);
+    }
+    f.queue.redirect = undefined;
+    assert.equal((await f.recover()).status, 'saved');
+    assert.equal(f.queue.posts, 1);
+  });
+}
+
 for (const [failure, status] of [['result', 500], ['result', 410], ['download', 404]] as const) {
   test('completed Fal task retries only retrieval after ' + failure + ' HTTP ' + status, async t => {
     const f = await falQueue(t);

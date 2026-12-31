@@ -56,6 +56,35 @@ async function pending(f: Fixture, ids: string[]) {
   f.queue.pollFailure = false;
 }
 
+for (const edit of ['key order', 'label']) test('mixed Fal retry preserves a saved shot after changing ' + edit, async t => {
+  const f = await videos(t, 2);
+  await f.executor.runNode(...f.args);
+  await pending(f, [f.nodes[1].id]);
+  const { nodes } = await f.current();
+  const shot = nodes.find(n => n.id === f.node.id)!;
+  const original = shot.data.takeHistory![0].id;
+  if (edit === 'label') shot.data.label = 'another name';
+  else shot.data = Object.fromEntries(Object.entries(shot.data).reverse()) as typeof shot.data;
+  await f.store.updateCanvas(...f.ids, { nodes });
+  await f.open().runWorkflow(...f.ids, { ...all, concurrency: 2 });
+  assert.equal(f.queue.posts, 2);
+  assert.deepEqual((await f.selection()).takeHistory?.map(take => take.id), [original]);
+});
+
+test('a legacy Fal digest mismatch requires a choice before purchasing again', async t => {
+  const f = await videos(t, 2);
+  await f.executor.runNode(...f.args);
+  await pending(f, [f.nodes[1].id]);
+  await f.store.changeVideoOrders(f.project.id, project => {
+    project.videoOrders![0].fal!.retryDigest = 'a'.repeat(64);
+  });
+  const { nodes } = await f.current();
+  nodes.find(n => n.id === f.node.id)!.data.label = 'renamed';
+  await f.store.updateCanvas(...f.ids, { nodes });
+  await assert.rejects(f.open().runWorkflow(...f.ids, all), MediaNodeBusyError);
+  assert.equal(f.queue.posts, 2);
+});
+
 test('a paid history-only result needs a choice before retrying a sibling', async t => {
   const f = await videos(t, 2);
   await f.executor.runNode(...f.args);

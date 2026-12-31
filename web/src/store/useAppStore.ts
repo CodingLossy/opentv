@@ -3137,20 +3137,27 @@ function createAppStore(
 
   ...canvasPersistence({ get, set, signal, canvasSaves, clientSaveId, deletingCanvases, acknowledged, hosted: Boolean(host), canvasKey }),
 
-  runNode: async (nodeId, overrides, supersedeOrderId, mediaChoice) => {
+  releaseFalOrder: async (...args) => {
+    const { releaseFalOrder } = await import('./workflowActions');
+    return releaseFalOrder(workflowContext, ...args);
+  },
+
+  runNode: async (...args) => {
     const { activeProjectId, activeCanvasId } = get();
     if (!activeProjectId || !activeCanvasId) return;
     const { runNode } = await import('./workflowActions');
-    if (get().activeProjectId !== activeProjectId || get().activeCanvasId !== activeCanvasId) return;
-    return runNode(workflowContext, nodeId, overrides, supersedeOrderId, mediaChoice);
+    if (activeProjectId === get().activeProjectId && activeCanvasId === get().activeCanvasId) {
+      return runNode(workflowContext, ...args);
+    }
   },
 
-  runWorkflow: async (target) => {
+  runWorkflow: async (...args) => {
     const { activeProjectId, activeCanvasId } = get();
     if (!activeProjectId || !activeCanvasId) return;
     const { runWorkflow } = await import('./workflowActions');
-    if (get().activeProjectId !== activeProjectId || get().activeCanvasId !== activeCanvasId) return;
-    return runWorkflow(workflowContext, target);
+    if (activeProjectId === get().activeProjectId && activeCanvasId === get().activeCanvasId) {
+      return runWorkflow(workflowContext, ...args);
+    }
   },
 
   runStaleNodes: () => runExpandedWorkflow(),
@@ -3187,8 +3194,10 @@ function createAppStore(
     }
   },
 
-  recoverVideoOrder: async id => (await import('./workflowActions')).recoverVideoOrder(workflowContext, id),
-  releaseFalOrder: async (id, version) => (await import('./workflowActions')).releaseFalOrder(workflowContext, id, version),
+  recoverVideoOrder: async (orderId) => {
+    const { recoverVideoOrder } = await import('./workflowActions');
+    return recoverVideoOrder(workflowContext, orderId);
+  },
 
   cancelJob: async (jobId) => {
     const { cancelJob } = await import('./workflowActions');

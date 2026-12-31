@@ -104,7 +104,8 @@ async function lookupVideo(input: Lookup, request = fetch): Promise<MediaAssetBu
     if (res.status === 200 || (phase === 'status' && res.status === 202)) return res;
     await res.body?.cancel();
     if (res.status === 401 || res.status === 403) throw new VideoRecoveryAccessError(res.status);
-    if (res.status === 404 || res.status === 410) {
+    if (res.status === 404 || res.status === 410 || (phase === 'result' && res.status === 204)) {
+      signal.throwIfAborted();
       await update({ status: completed ? 'succeeded' : 'pending', needsReview: 'result_missing' });
       if (order) return;
       throw new Error('Check the original Fal task. The result is unavailable.');
@@ -150,12 +151,36 @@ async function lookupVideo(input: Lookup, request = fetch): Promise<MediaAssetBu
     throw error;
   }
   signal.throwIfAborted();
+  // A new lookup must establish unavailability again. An access or transport
+  // failure must not leave a previous missing-result hint authorizing a retry.
+  if (order?.fal?.needsReview === 'result_missing') await update({ status: 'succeeded' });
   const response = await get(resultUrl, 'result');
   if (!response) return;
-  const result = await readFalJson<{ request_id?: string }>(response);
-  if (id && result.request_id && result.request_id !== id) throw new VideoRecoveryAccessError(403);
+  const unavailable = async () => {
+    signal.throwIfAborted();
+    await update({ status: 'succeeded', needsReview: 'result_missing' });
+    if (!order) throw new Error('Check the original Fal task. The result is unavailable.');
+    return undefined;
+  };
+  // A failed body read is a transport error. Only inspect a fully received
+  // response, and never offer replacement for an ambiguous access/error page.
+  const body = (await response.text()).trim();
+  let result: { request_id?: unknown; outputs?: unknown; error?: unknown };
+  try {
+    result = JSON.parse(body);
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+    const expired = /^<(?:!doctype html|html)\b/i.test(body) &&
+      /^(?:(?:result|video|file|link)\s+(?:has\s+)?)?expired[.!]?$/i.test(body.replace(/<[^>]*>/g, ' ').trim());
+    if (!body || expired ||
+        (/^\{\s*"(?:outputs|video|videos)"\s*:/.test(body) && !body.includes('"request_id"'))) return unavailable();
+    throw new Error('Invalid Fal queue response.');
+  }
+  if (id && result?.request_id !== undefined && result.request_id !== id) throw new VideoRecoveryAccessError(403);
+  if (!result?.error && Array.isArray(result?.outputs) && !result.outputs.length) return unavailable();
   const urls = extractFalOutputs(result, 'video', true);
   if (order?.fal?.expectedOutputCount && order.fal.expectedOutputCount !== urls.length) throw new Error('Fal output count changed.');
+  if (!result.error && urls.length === 1 && /^\/(?![\\/])/.test(urls[0])) return unavailable();
   await update({ status: 'succeeded', expectedOutputCount: urls.length });
   let missing = false;
   try {

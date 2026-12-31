@@ -95,7 +95,9 @@ export async function completedFalShots(store: ProjectStore, project: ProjectMet
     const fal = order.fal;
     if (!fal?.inputDigest) throw new MediaNodeBusyError(undefined, true);
     if (fingerprint(inputs) === fal.inputDigest) return true;
-    if (fal.retryDigest) return falRetryDigest(inputs) === fal.retryDigest;
+    if (typeof fal.retryDigest === 'string' && /^v2:[a-f0-9]{64}$/.test(fal.retryDigest)) {
+      return falRetryDigest(inputs) === fal.retryDigest;
+    }
     // Older orders only have the exact digest. Substitute launch-time take
     // locations, keeping dispatch-time wiring, text and consumed file hashes.
     const incoming = inputs.incoming.map(wire => {
@@ -110,9 +112,11 @@ export async function completedFalShots(store: ProjectStore, project: ProjectMet
     const { durationSec, resolution } = inputs.inputs;
     const omitted = (fields: Partial<Inputs['inputs']>) =>
       fingerprint({ ...snapshot, inputs: { ...inputs.inputs, ...fields } }) === fal.inputDigest;
-    return (durationSec === 5 && omitted({ durationSec: undefined })) ||
+    if ((durationSec === 5 && omitted({ durationSec: undefined })) ||
       (resolution === '720p' && omitted({ resolution: undefined })) ||
-      (durationSec === 5 && resolution === '720p' && omitted({ durationSec: undefined, resolution: undefined }));
+      (durationSec === 5 && resolution === '720p' && omitted({ durationSec: undefined, resolution: undefined }))) return true;
+    // A legacy mismatch cannot distinguish a cosmetic edit from a new request.
+    throw new MediaNodeBusyError(undefined, true);
   }
   async function verify(node: CanvasNode, order: VideoOrder) {
     const mark = marked.get(node.id);

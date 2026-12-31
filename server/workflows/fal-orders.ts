@@ -129,10 +129,18 @@ export async function finishFalDelivery(store: ProjectStore, projectId: string, 
 // replacement and receipts. A regenerated input gets a new take index and file
 // name even when its text and the ordered bytes consumed by Fal are identical.
 export function falRetryDigest(snapshot: Awaited<ReturnType<typeof captureRunInputs>>) {
-  const { durationSec = 5, resolution = '720p', ...draft } = snapshot.inputs;
+  const { label: _label, durationSec = 5, resolution = '720p', ...draft } = snapshot.inputs;
   const incoming = snapshot.incoming.map(([edge, , text, assets, prompt]) =>
     [edge, text, Array.isArray(assets) ? JSON.stringify(assets.map(ref => [ref.kind, ref.role])) : assets, prompt]);
-  return fingerprint({ ...snapshot, inputs: { ...draft, durationSec, resolution }, incoming });
+  // Sort records only. Wire, instruction and consumed file order are significant.
+  const canonical = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(canonical);
+    if (!value || typeof value !== 'object') return value;
+    const record = value as Record<string, unknown>;
+    return Object.fromEntries(Object.keys(record).sort().map(key => [key, canonical(record[key])]));
+  };
+  const normalized = { ...snapshot, inputs: { ...draft, durationSec, resolution }, incoming };
+  return 'v2:' + fingerprint(canonical(normalized) as typeof snapshot);
 }
 
 export function falSession(options: {
