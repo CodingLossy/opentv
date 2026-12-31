@@ -37,6 +37,8 @@ export async function falQueue(t: TestContext, batches = false) {
   t.after(() => { for (const executor of executors) executor.close(); });
   const queue = {
     posts: 0, polls: 0, results: 0, downloads: [] as string[], outputs: 1,
+    retrievals: [] as Array<{ url: string; auth: string | null; redirect?: RequestRedirect }>,
+    redirect: undefined as ((url: URL) => Response | undefined) | undefined, signedRoute: false,
     loseResponse: false, invalidRoute: false, pollFailure: false,
     receiptId: undefined as string | null | undefined, replyId: undefined as string | undefined,
     state: 'COMPLETED', statusCode: 200, resultCode: 200, downloadCode: 200, failure: undefined as string | undefined,
@@ -63,11 +65,20 @@ export async function falQueue(t: TestContext, batches = false) {
         redirect: init.redirect, aborted: init.signal?.aborted });
       return new Response(null, { status: queue.cancelCode });
     }
-    const { pathname, origin } = new URL(url);
+    const parsedUrl = new URL(url);
+    const { pathname, origin } = parsedUrl;
     assert.equal(origin, base, 'no request outside the mock');
     if (pathname === '/v1/models') return Response.json({ models: [{ endpoint_id: endpoint, category: 'text-to-video' }] });
-    assert.equal(init.redirect, 'error');
     const authorization = new Headers(init.headers).get('Authorization');
+    if (init.method === 'POST') assert.equal(init.redirect, 'error');
+    else {
+      assert.equal(init.redirect, 'manual');
+      queue.retrievals.push({ url, auth: authorization, redirect: init.redirect });
+      const redirect = queue.redirect?.(parsedUrl);
+      if (redirect) {
+        return redirect;
+      }
+    }
     if (pathname.startsWith('/output/')) {
       assert.equal(authorization, null);
       assert.equal((await order()).fal?.expectedOutputCount, queue.outputs);
@@ -87,16 +98,17 @@ export async function falQueue(t: TestContext, batches = false) {
       const route = base + '/studio/clip/requests/' + (request_id ?? 'req-' + queue.posts);
       queue.accepted?.();
       if (queue.loseResponse) throw new Error('lost response after acceptance');
-      return Response.json({ request_id, status_url: route + '/status', cancel_url: queue.cancelUrl ?? route + '/cancel?token=live-only',
-        response_url: queue.invalidRoute ? 'https://other.invalid/' + request_id : route });
+      const signed = queue.signedRoute ? '?signature=queue-secret' : '';
+      return Response.json({ request_id, status_url: route + '/status' + signed, cancel_url: queue.cancelUrl ?? route + '/cancel?token=live-only',
+        response_url: queue.invalidRoute ? 'https://other.invalid/' + request_id : route + signed });
     }
     assert.equal(init.method ?? 'GET', 'GET');
     const taskId = pathname.split('/')[4];
     const persisted = queue.receiptId === undefined ? (await read()).videoOrders?.find(o => o.taskId === taskId) : await order();
     assert.ok(persisted);
-    if (queue.receiptId === undefined) assert.ok(persisted.fal?.route, 'task ID and paths were saved before lookup');
+    if (queue.receiptId === undefined && !queue.signedRoute) assert.ok(persisted.fal?.route, 'task ID and paths were saved before lookup');
     else {
-      assert.equal(persisted.taskId, '');
+      assert.equal(persisted.taskId, queue.receiptId === undefined ? taskId : '');
       assert.equal(persisted.fal?.route, undefined);
       assert.equal(persisted.fal?.needsReview, 'route_invalid');
     }

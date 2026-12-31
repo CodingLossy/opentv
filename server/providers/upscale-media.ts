@@ -15,6 +15,7 @@ import type { CanvasNodeData, ModelDescriptor, ProviderConfig } from '../../shar
 import { probeMedia, resolveMediaBinaries, validateMp4File } from '../media/ffmpeg.ts';
 import { readBoundedResponse } from '../projects/prism-templates.ts';
 import { videoChannelHash } from './video-submission.ts';
+import { sameOriginGet } from './same-origin-get.ts';
 
 export const videoLimit = 256 * 1024 * 1024;
 const prefix = 'data:video/mp4;base64,';
@@ -41,7 +42,7 @@ const connect = buildConnector({
 });
 const publicMedia = new Dispatcher1Wrapper(new Agent({ connect }));
 
-export async function externalVideo(value: unknown, signal: AbortSignal, onFailure?: (status: number) => void) {
+export async function externalVideo(value: unknown, signal: AbortSignal, onFailure?: (status: number) => void, allowSameOriginRedirects = false) {
   const url = videoSourceUrl(value);
   if (!url || isIP(url.hostname) || url.port) throw new Error('Use a public HTTPS video URL.');
   let routed: Dispatcher1Wrapper | undefined;
@@ -50,7 +51,7 @@ export async function externalVideo(value: unknown, signal: AbortSignal, onFailu
     deadline.throwIfAborted();
     if (proxyOptions) routed = new Dispatcher1Wrapper(new EnvHttpProxyAgent({ ...proxyOptions, connect }));
     const init = { dispatcher: routed ?? publicMedia, redirect: 'error' as const, signal: deadline };
-    const response = await compatibleFetch(url, init);
+    const response = allowSameOriginRedirects ? await sameOriginGet(url, init, compatibleFetch) : await compatibleFetch(url, init);
     if (response.status !== 200) {
       onFailure?.(response.status);
       await response.body?.cancel();

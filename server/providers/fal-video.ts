@@ -8,6 +8,7 @@ import {
 } from './fal.ts';
 import { validateProviderMediaInput } from '../media/validate-media.ts';
 import { knownFailure, VideoRecoveryAccessError } from './errors.ts';
+import { sameOriginGet } from './same-origin-get.ts';
 
 type Route = NonNullable<FalOrderState['route']>;
 export interface FalUpdate {
@@ -63,7 +64,7 @@ async function downloadVideos(urls: string[], base: string, signal: AbortSignal,
     if (!url || url.username || url.password || url.hash) throw new Error('Invalid Fal video URL.');
     let buffer: Buffer;
     if (url.origin === new URL(base).origin) {
-      const res = await request(url.href, { redirect: 'error', signal: requestSignal(signal, 120_000) });
+      const res = await sameOriginGet(url, { signal: requestSignal(signal, 120_000) }, request);
       if (res.status !== 200) {
         onFailure(res.status);
         await res.body?.cancel();
@@ -71,7 +72,7 @@ async function downloadVideos(urls: string[], base: string, signal: AbortSignal,
       }
       buffer = await readBoundedResponse(res, remaining);
     } else {
-      buffer = await externalVideo(value, signal, onFailure);
+      buffer = await externalVideo(value, signal, onFailure, true);
     }
     remaining -= buffer.length;
     if (remaining < 0) throw new Error('Fal video outputs exceed the download limit.');
@@ -98,8 +99,8 @@ async function lookupVideo(input: Lookup, request = fetch): Promise<MediaAssetBu
   let id = input.id;
   let completed = order?.status === 'succeeded';
   const get = async (url: URL, phase: 'status' | 'result') => {
-    const res = await request(url.href, { headers: { Authorization: 'Key ' + apiKey },
-      redirect: 'error', signal: requestSignal(signal, 30_000) });
+    const res = await sameOriginGet(url, { headers: { Authorization: 'Key ' + apiKey },
+      signal: requestSignal(signal, 30_000) }, request);
     if (res.status === 200 || (phase === 'status' && res.status === 202)) return res;
     await res.body?.cancel();
     if (res.status === 401 || res.status === 403) throw new VideoRecoveryAccessError(res.status);
