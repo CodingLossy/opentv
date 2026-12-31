@@ -577,12 +577,38 @@ function fixture(t: TestContext, prerelease = false, version = prerelease ? '0.1
   return { source, output, arm, intel, win, linux, options, expected, build: () => assemble(source, output, options) };
 }
 
-test('resolver source must accompany the installers and participate in release checksums', async t => {
-  const { source, output, arm, options, build } = fixture(t, false);
+function resolverFixture(t: TestContext) {
+  const candidate = fixture(t);
+  const { arm } = candidate;
   const file = join(arm.path, readdirSync(arm.path).find(name => name.endsWith('.cdx.json'))!);
   const bom = JSON.parse(readFileSync(file, 'utf8'));
   bom.components.push({ name: 'yt-dlp' });
   writeFileSync(file, JSON.stringify(bom));
+  return candidate;
+}
+
+test('rehearsal confirmation assembles a candidate shipping yt-dlp', t => {
+  const { source, output, options } = resolverFixture(t);
+  const temp = join(source, '..');
+  renameSync(source, join(temp, 'candidates'));
+  writeFileSync(join(temp, 'python3'), `#!/bin/sh
+set -eu
+test "$1" = scripts/release/resolver-sources.py
+test -z "\${TAG:-}"
+printf archive > "$2"
+`, { mode: 0o755 });
+  const { jobs } = parse(readFileSync('.github/workflows/desktop-rehearsal.yml', 'utf8'));
+  // Job evidence is tested separately. Run the workflow's assembly code offline.
+  const script = jobs.confirm.steps.at(-1).run.replace(/^checkRehearsalJobs\(.*$/m, '');
+  const result = spawnSync('bash', ['-eo', 'pipefail', '-c', script], {
+    encoding: 'utf8', env: { PATH: temp + ':' + shellEnv.PATH, RUNNER_TEMP: temp, TAG: options.tag },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(readFileSync(join(output, 'resolver-sources.tar'), 'utf8'), 'archive');
+});
+
+test('resolver source must accompany the installers and participate in release checksums', async t => {
+  const { source, output, arm, options, build } = resolverFixture(t);
   await assert.rejects(build(), /Missing resolver-sources/);
   const resolverSources = join(arm.path, '..', '..', 'resolver-sources.tar');
   writeFileSync(resolverSources, 'archive');

@@ -16,6 +16,9 @@ The signed configuration reader includes the canonical JSON serializer and
 adapts the verifier and store from OpenMotion (Apache-2.0):
   - https://github.com/nexu-io/openmotion/tree/77490055247ea9da97e675603e7ab4223aaab595/packages/signed-config
 
+The youtube-release-package skill is adapted from youtube-agent-skill (MIT):
+  - https://github.com/Jakeschincariol/youtube-agent-skill
+
 ================================================================================
 Third-Party Dependencies Summary
 ================================================================================

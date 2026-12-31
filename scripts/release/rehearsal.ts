@@ -21,7 +21,8 @@ export function validateRehearsal(env: NodeJS.ProcessEnv, api = releaseApi(resol
   onMain(sha);
   requireMainCI(resolveGitHubRepository(env), sha, api);
   // Confirm imports from the target commit, which can predate this workflow.
-  for (const path of ['scripts/release/rehearsal.ts', 'scripts/release/evidence.ts', 'scripts/release/assemble.ts']) {
+  for (const file of ['rehearsal.ts', 'evidence.ts', 'assemble.ts', 'resolver-sources.ts']) {
+    const path = 'scripts/release/' + file;
     const entry = execFileSync('git', ['ls-tree', sha, '--', path], { encoding: 'utf8' });
     if (!/^100(?:644|755) blob /.test(entry)) {
       throw new Error(`Target commit ${sha} is missing ${path}. Select a main commit with desktop rehearsal support.`);

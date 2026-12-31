@@ -114,7 +114,11 @@ jobs:
           import { assemble } from './scripts/release/assemble.ts';
           import { releaseApi } from './scripts/release/evidence.ts';
           import { checkRehearsalJobs } from './scripts/release/rehearsal.ts';
+          import { buildResolverSources } from './scripts/release/resolver-sources.ts';
           const { GITHUB_REPOSITORY, GITHUB_RUN_ID, RUNNER_TEMP, TAG } = process.env;
           checkRehearsalJobs(GITHUB_RUN_ID, releaseApi(GITHUB_REPOSITORY));
-          await assemble(RUNNER_TEMP + '/candidates', RUNNER_TEMP + '/assets', { tag: TAG, prerelease: false, dryRun: false });
+          await assemble(RUNNER_TEMP + '/candidates', RUNNER_TEMP + '/assets', {
+            tag: TAG, prerelease: false, dryRun: false,
+            resolverSources: () => buildResolverSources(RUNNER_TEMP, process.env),
+          });
           JS

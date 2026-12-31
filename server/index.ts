@@ -85,7 +85,7 @@ import {
   inspectLocalAgent,
   saveCustomAgent,
 } from './agents/discovery.ts';
-import { confirmRun, reviewRun } from './workflows/run-review.ts';
+import { confirmRun, reconcileCanvasPatch, reviewRun } from './workflows/run-review.ts';
 import type { RunConfirmation } from '../shared/run-review.ts';
 import { type ExpectedVideoSpecs, parseWorkflowScope } from '../shared/workflow-scope.ts';
 import { validFirstTurn, type CreateSessionInput, type UpdateAgentSessionPatch } from '../shared/agent-session-utils.ts';
@@ -1103,21 +1103,15 @@ export async function createServer(
     const { canvas } = await store.mutateCanvas(
       projectId,
       canvasId,
-      (existing) => ({
-        patch: {
-          ...(body.name !== undefined ? { name: body.name } : {}),
-          ...(body.nodes !== undefined
-            ? { nodes: executor.mergeClientCanvasNodes(existing, body.nodes, body.historyRestore === true) }
-            : {}),
-          ...(body.edges !== undefined ? { edges: body.edges } : {}),
-          ...(body.groups !== undefined ? { groups: body.groups } : {}),
-          ...(body.viewport !== undefined ? { viewport: body.viewport } : {}),
-          ...(body.consistencyLock !== undefined
-            ? { consistencyLock: body.consistencyLock }
-            : {}),
-        },
-        meta: undefined,
-      }),
+      (existing) => reconcileCanvasPatch(
+        store,
+        projectId,
+        existing,
+        body,
+        body.nodes !== undefined ? executor.mergeClientCanvasNodes(existing, body.nodes, body.historyRestore === true) : undefined,
+        id => canReadProject(c, id),
+        providers,
+      ),
       { expectedRevision, historyRestore: body.historyRestore === true, preserveLipsyncConflicts: body.preserveLipsyncConflicts === true },
     );
     emitEvent({
@@ -3304,7 +3298,7 @@ export async function createServer(
           : await probeStdio(result.transportConfig as any)
         : null;
       if (!result.dryRun) {
-        verificationFailures.record(result, verification);
+        verificationFailures.record({ ...result, launcherOnly: Boolean(body.launcherOnly) }, verification);
         if (!body.launcherOnly && verification?.ok !== false) {
           failedMcpHosts = failedMcpHosts.filter(host => host !== result.host);
         }

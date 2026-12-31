@@ -672,3 +672,52 @@ test('endpoint delimiters normalize consistently and failed verification stays v
   assert.equal(cfgAfterReconfig.hostStatuses.workbuddy.status, 'handoff_ready');
   assert.ok(!cfgAfterReconfig.failedHosts.includes('workbuddy'));
 });
+
+test('launcher-only preparations for other destinations do not alter installed status', async t => {
+  const fixture = await createHubFixture(t);
+  const customA = await startCustomMcpServer();
+  const customB = await startCustomMcpServer();
+  const dead = await startCustomMcpServer();
+  const deadEndpoint = dead.endpoint;
+  await dead.close();
+  fixture.trackClose(() => customA.close());
+  fixture.trackClose(() => customB.close());
+
+  const studio = await createServer({
+    configPath: fixture.configPath, projectsDir: fixture.projectsDir,
+    runtimeStatePath: fixture.runtimeStatePath, enableWatcher: false, writeRuntimeState: false,
+  });
+  const bound = await studio.listen(0, '127.0.0.1');
+  fixture.trackClose(() => studio.close());
+
+  // Connect Codex automatically and Cursor to customA (then stop customA so Cursor fails).
+  assert.equal((await postSetup(bound.url, { host: 'codex', transport: 'http', installSkills: false, verify: true })).status, 200);
+  assert.equal((await postSetup(bound.url, { host: 'cursor', transport: 'http', endpoint: customA.endpoint, installSkills: false, verify: true })).status, 200);
+  const portA = customA.port;
+  await customA.close();
+  const failRes = await postSetup(bound.url, { host: 'cursor', transport: 'http', installSkills: false, verify: true });
+  assert.equal(failRes.payload.verification?.ok, false);
+
+  // Unverified stdio launcher-only prep and verified alternate HTTP prep must keep Cursor's failure.
+  assert.equal((await postSetup(bound.url, { host: 'cursor', transport: 'stdio', launcherOnly: true, installSkills: false, verify: false })).status, 200);
+  assert.equal((await postSetup(bound.url, { host: 'cursor', transport: 'http', endpoint: customB.endpoint, launcherOnly: true, installSkills: false, verify: true })).status, 200);
+  const cfgStillFailed = await getMcpConfig(bound.url);
+  assert.equal(cfgStillFailed.hostStatuses.cursor.status, 'outdated');
+  assert.ok(cfgStillFailed.failedHosts.includes('cursor'));
+
+  // Unavailable alternate HTTP launcher-only prep must not mark working Codex outdated.
+  const codexLauncher = await postSetup(bound.url, { host: 'codex', transport: 'http', endpoint: deadEndpoint, launcherOnly: true, installSkills: false, verify: true });
+  assert.equal(codexLauncher.payload.verification?.ok, false);
+  const cfgCodexOk = await getMcpConfig(bound.url);
+  assert.equal(cfgCodexOk.hostStatuses.codex.status, 'connected');
+  assert.ok(!cfgCodexOk.failedHosts.includes('codex'));
+
+  // Verifying the installed destination itself (even launcherOnly) clears the failure.
+  const restartedA = await startCustomMcpServer(portA);
+  fixture.trackClose(() => restartedA.close());
+  const cleared = await postSetup(bound.url, { host: 'cursor', transport: 'http', endpoint: restartedA.endpoint, launcherOnly: true, installSkills: false, verify: true });
+  assert.equal(cleared.payload.verification?.ok, true);
+  const cfgCleared = await getMcpConfig(bound.url);
+  assert.equal(cfgCleared.hostStatuses.cursor.status, 'connected');
+  assert.ok(!cfgCleared.failedHosts.includes('cursor'));
+});

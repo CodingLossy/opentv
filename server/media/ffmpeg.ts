@@ -130,7 +130,7 @@ export function buildSrtFromCues(cues: SubtitleCue[]): string {
     .map((cue, idx) => {
       const start = formatSrtTimestamp(cue.startSec);
       const end = formatSrtTimestamp(Math.max(cue.startSec + 0.5, cue.endSec));
-      return `${idx + 1}\n${start} --> ${end}\n${cue.text.trim()}\n`;
+      return `${idx + 1}\n${start} --> ${end}\n${cue.text.trim().split(/\r\n?|\n/).filter((line) => line.trim()).join('\n')}\n`;
     })
     .join('\n');
 }

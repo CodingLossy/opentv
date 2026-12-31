@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { join } from 'node:path';
+import { createServer } from './fixtures/server.ts';
 import { falQueue, model } from './fixtures/fal-queue.ts';
 import { VALID_MP4_BUFFER } from './fixtures/media.ts';
 
@@ -108,6 +110,41 @@ for (const implicit of [false, true]) {
     assert.deepEqual([f.queue.posts, f.queue.results, f.queue.downloads.length], [1, 1, 1]);
   });
 }
+
+test('canvas HTTP history restore retains the paid Fal take through stale reconciliation', async t => {
+  const f = await falQueue(t);
+  const previous = await previousTake(f);
+  const before = await f.current();
+  before.nodes[0].data.activeTakeIndex = 0;
+  await f.executor.runNode(...f.args);
+  const after = await f.current();
+  const order = await f.order();
+  const studio = await createServer({
+    projectsDir: join(f.root, 'projects'), configPath: join(f.root, 'fixture.json'),
+    templatesPath: join(f.root, 'templates.json'), enableWatcher: false, tracking: { spmA: null },
+  });
+  try {
+    const url = `/api/projects/${f.project.id}/canvases/${f.ids[1]}`;
+    const restore = async (snapshot: typeof before) => {
+      const response = await studio.app.request(url, {
+        method: 'PUT', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ nodes: snapshot.nodes, historyRestore: true, expectedRevision: (await f.current()).revision }),
+      });
+      assert.equal(response.status, 200, await response.clone().text());
+      return (await f.current()).nodes[0].data;
+    };
+    const undone = await restore(before);
+    assert.deepEqual(undone.takeHistory?.map(take => take.id), [previous.id, order.take.id]);
+    assert.equal(undone.activeTakeIndex, 0);
+    assert.equal(undone.outputAssets?.[0].id, previous.outputAssets[0].id);
+    const redone = await restore(after);
+    assert.equal(redone.activeTakeIndex, 1);
+    assert.equal(redone.outputAssets?.[0].id, after.nodes[0].data.takeHistory?.[1].outputAssets?.[0].id);
+    assert.deepEqual([f.queue.posts, f.queue.results, f.queue.downloads.length], [1, 1, 1]);
+  } finally {
+    await studio.close();
+  }
+});
 
 test('Undo preserves only attached Fal order takes and permits an intentional clear', async t => {
   const f = await falQueue(t);

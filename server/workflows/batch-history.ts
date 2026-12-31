@@ -21,7 +21,7 @@ export function batchHistory(node: CanvasNode, saved: string[], submittedAt?: nu
     const time = Date.parse(take.createdAt);
     if (jobId && lastJobId === jobId) return 'current';
     if (submittedAt && time < submittedAt) return 'current';
-    if (!jobId || !lastJobId || !submittedAt || !(time > submittedAt)) return anchor < 0 ? 'uncertain' : 'current';
+    if (!jobId || !lastJobId || !submittedAt || !(time > submittedAt)) return 'uncertain';
   }
   if (take.outputAssets!.some(asset => outputs.has(asset.id))) return 'uncertain';
   return take.durationMs === undefined ? 'interrupted' : 'replaced';

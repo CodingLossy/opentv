@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "namespace": "opentv-skills",
-  "catalogVersion": "eeee6d450fa4ac85",
-  "generatedAt": "2026-12-28T19:18:34.557Z",
+  "catalogVersion": "d2f16ea67910851d",
+  "generatedAt": "2026-12-29T21:01:38.710Z",
   "hostedBaseUrl": "https://releases.open-design.ai/open-tv/skills",
   "categories": [
     {
@@ -1992,6 +1992,108 @@
           "sha256": "0e3d4e30046222ca12db85125e31f48b076703c5a31c6ea449e437416026dd89",
           "mediaType": "image/webp",
           "objectKey": "objects/0e3d4e30046222ca12db85125e31f48b076703c5a31c6ea449e437416026dd89"
+        }
+      ],
+      "coverImage": "assets/cover.webp"
+    },
+    {
+      "id": "youtube-release-package",
+      "resourceSlug": "youtube-release-package",
+      "slashCommand": "/youtube-package",
+      "version": "1.0.0",
+      "category": "workflow-ops",
+      "mediaType": "text",
+      "executionBoundary": "plan-only",
+      "triggersGenerationCost": false,
+      "estimatedCostHint": "$0.00 (纯文本发布文案)",
+      "titleZh": "YouTube 发布文案包",
+      "titleEn": "YouTube Release Package",
+      "summaryZh": "根据成片撰写并检查 YouTube 标题、封面文字、简介、标签和章节，并挑选适合单独发布的 Shorts 片段。",
+      "summaryEn": "Write and check the YouTube title, thumbnail words, description, tags and chapters for a finished film, and pick the parts that work alone as Shorts.",
+      "applicableScenariosZh": [
+        "为已合成的短片或剧集准备 YouTube 发布文案",
+        "从较长的剧集中挑选可独立观看的 Shorts 片段",
+        "解读 YouTube 观众留存数据导出文件"
+      ],
+      "applicableScenariosEn": [
+        "Prepare the YouTube text for a stitched film or episode",
+        "Choose the parts of a longer episode that stand alone as Shorts",
+        "Read a YouTube audience retention export"
+      ],
+      "requiredInputsZh": [
+        "成片的分镜时长与字幕文件（与成片同名的 .srt）"
+      ],
+      "requiredInputsEn": [
+        "Shot durations and the subtitle file (.srt) of the finished film"
+      ],
+      "expectedDeliverablesZh": [
+        "三个备选标题及理由、封面文字、含章节的简介、标签、Shorts 起止时间，以及逐项检查结果"
+      ],
+      "expectedDeliverablesEn": [
+        "Three titles with reasons, thumbnail words, a description with chapters, tags, Shorts start and end times, and a pass or fail checklist"
+      ],
+      "starterPromptZh": "请根据这个项目的成片和字幕准备 YouTube 发布文案：三个标题、封面文字、简介、标签和章节，并逐项检查是否符合 YouTube 的限制。",
+      "starterPromptEn": "Prepare the YouTube package for this finished project from its shots and subtitles: three titles, thumbnail words, description, tags and chapters. Check each against YouTube's limits.",
+      "mcpTools": [
+        "opentv_get_canvas",
+        "opentv_get_node"
+      ],
+      "recommendedModels": [
+        "deepseek-ai/deepseek-v4.1-flash",
+        "xiaomi/mimo-v2.6-pro"
+      ],
+      "aspectRatios": [
+        "16:9",
+        "9:16"
+      ],
+      "tags": [
+        "YouTube",
+        "Shorts",
+        "发布",
+        "章节",
+        "Publishing"
+      ],
+      "author": {
+        "name": "Tosyne007",
+        "official": false
+      },
+      "featured": false,
+      "entryFile": "SKILL.md",
+      "files": [
+        {
+          "path": "SKILL.md",
+          "bytes": 4925,
+          "sha256": "ea5ec59c8ec4edffd6cb890e41ff603c29017c14276e574756fd8ed0e923c069",
+          "mediaType": "text/markdown; charset=utf-8",
+          "objectKey": "objects/ea5ec59c8ec4edffd6cb890e41ff603c29017c14276e574756fd8ed0e923c069"
+        },
+        {
+          "path": "assets/cover.webp",
+          "bytes": 8422,
+          "sha256": "a35bc7fc16af620f6930f86e5985c32782038a3448014475d84fcbfc4c019633",
+          "mediaType": "image/webp",
+          "objectKey": "objects/a35bc7fc16af620f6930f86e5985c32782038a3448014475d84fcbfc4c019633"
+        },
+        {
+          "path": "references/license.md",
+          "bytes": 1131,
+          "sha256": "85e947f770a85137000f5ff994e039ba61c3d3555d4c3b77d32a9c4d0cd2d0b7",
+          "mediaType": "text/markdown; charset=utf-8",
+          "objectKey": "objects/85e947f770a85137000f5ff994e039ba61c3d3555d4c3b77d32a9c4d0cd2d0b7"
+        },
+        {
+          "path": "references/retention.md",
+          "bytes": 1156,
+          "sha256": "f3c60ea56bdb4dfec3e8be321478ade022a7882189d298b03e5d7e08a17ed734",
+          "mediaType": "text/markdown; charset=utf-8",
+          "objectKey": "objects/f3c60ea56bdb4dfec3e8be321478ade022a7882189d298b03e5d7e08a17ed734"
+        },
+        {
+          "path": "references/shorts.md",
+          "bytes": 965,
+          "sha256": "ce4c185b625bf63d581dbf081a2ca17c95b78c9ab0bc09cdc224a5a08e18b8e6",
+          "mediaType": "text/markdown; charset=utf-8",
+          "objectKey": "objects/ce4c185b625bf63d581dbf081a2ca17c95b78c9ab0bc09cdc224a5a08e18b8e6"
         }
       ],
       "coverImage": "assets/cover.webp"

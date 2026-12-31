@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { rollout } from './channel.ts';
 import { resolveGitHubRepository } from '../../shared/brand.ts';
 import { assemble } from './assemble.ts';
+import { buildResolverSources } from './resolver-sources.ts';
 import { releaseTarget, requireTagRules, tagCommit } from './tag.ts';
 import { githubApi, publishedNotes, releaseNotes } from './draft-notes.ts';
 import { sha256, sums, versionOf, type Manifest } from './manifest.ts';
@@ -153,13 +154,7 @@ if (import.meta.main) {
   execFileSync('gh', ['run', 'download', id, '--repo', repo, '--dir', source], { stdio: 'inherit' });
   await assemble(source, output, {
     tag, prerelease, dryRun,
-    resolverSources() {
-      const archive = join(temp, 'resolver-sources.tar');
-      execFileSync('python3', ['scripts/release/resolver-sources.py', archive], {
-        stdio: 'inherit', env: { PATH: env.PATH },
-      });
-      return archive;
-    },
+    resolverSources: () => buildResolverSources(temp, env),
   });
   const checksums = readFileSync(join(output, sums), 'utf8');
   if (baseline) {

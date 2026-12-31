@@ -748,6 +748,21 @@ describe('Workbenches, Timeline & 3D Scene Builder Tests', () => {
     }
   });
 
+  it('keeps a paragraph break inside one SRT cue', () => {
+    assert.equal(
+      buildSrtFromCues([
+        { startSec: 0, endSec: 2, text: 'First line\n\nSecond line\r\n \r\nThird line\rFourth line' },
+        { startSec: 2, endSec: 3, text: '中文 字幕\n\u3000\n\u3000\u00a0缩进' },
+      ]),
+      '1\n00:00:00,000 --> 00:00:02,000\nFirst line\nSecond line\nThird line\nFourth line\n\n'
+        + '2\n00:00:02,000 --> 00:00:03,000\n中文 字幕\n\u3000\u00a0缩进\n',
+    );
+    assert.equal(
+      buildSrtFromShots([{ scene: 'A rooftop.\n\nRain falls.' }], [3]),
+      '1\n00:00:00,000 --> 00:00:02,850\nA rooftop.\nRain falls.\n',
+    );
+  });
+
   it('builds SRT subtitles and validates FFmpeg stitch contracts', async () => {
     const srtFromCues = buildSrtFromCues([
       { startSec: 0, endSec: 1.25, text: 'Hello world' },

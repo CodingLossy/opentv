@@ -77,7 +77,7 @@ test('sparse rehearsal entry requires a full SHA on main, stable version, green 
 test('a green historical target missing a confirmation script fails before signing', t => {
   const { target } = rehearsal.jobs;
   const step = target.steps.find((s: Step) => s.id === 'validate');
-  for (const file of ['rehearsal.ts', 'evidence.ts', 'assemble.ts']) {
+  for (const file of ['rehearsal.ts', 'evidence.ts', 'assemble.ts', 'resolver-sources.ts']) {
     const missing = 'scripts/release/' + file;
     const { dir, sha, execute, run } = sparse(t, target, missing);
     const result = execute(step.run, {
