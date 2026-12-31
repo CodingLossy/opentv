@@ -28,6 +28,16 @@ const plan = {
   scenes: [{ id: 'pier', name: '码头', visualPrompt: '江边水汽' }], shots: [shot],
 };
 
+test('scene timing prefers eligible Seedance 2.6 models after Wan and before 2.5', () => {
+  const wan = { ...video, id: 'opendesign:wan-2.7' };
+  const standard = { ...video, id: 'opendesign:doubao-seedance-2-6-261215' };
+  const flash = { ...video, id: 'opendesign:doubao-seedance-2-6-flash-261215' };
+  const older = { ...video, id: 'opendesign:doubao-seedance-2-5-260628' };
+  assert.equal(preferredSceneModel([older, flash, standard, wan]), wan);
+  assert.equal(preferredSceneModel([older, flash, standard]), standard);
+  assert.equal(preferredSceneModel([older, flash, { ...standard, available: false }]), flash);
+});
+
 test('scene capability requires a real duration list, text input and native sound', () => {
   const noSound = { ...video, supportsAudioOutput: false };
   assert.equal(preferredSceneModel([noSound, video]), video);

@@ -406,7 +406,12 @@ Stdio (`~/.opentv/run-mcp.mjs`) 및 Streamable HTTP (`http://127.0.0.1:41730/mcp
 | --- | --- | --- |
 | **[OpenDesign](https://github.com/nexu-io/open-design)** &amp; **[OpenGame](https://github.com/nexu-io/opengame)** | Apache-2.0 | 공통 모델 게이트웨이, Electron Sidecar, BYOA 및 MCP 기반 |
 | **[React Flow (`@xyflow/react`)](https://github.com/xyflow/xyflow)** · **[MCP SDK](https://github.com/modelcontextprotocol/typescript-sdk)** · **[FFmpeg](https://ffmpeg.org/)** | MIT / LGPL | 무한 캔버스 그래프, 22개 에이전트 MCP 연동, 로컬 영상 마스터링 |
+| **[Dexter-1](https://github.com/Steelman-Labs/dexter)** · **[Qwen2.5-VL](https://huggingface.co/Qwen/Qwen2.5-VL-7B-Instruct)** · **[sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)** · **[AmphionLive-1.0-9B](https://huggingface.co/AmphionLive/AmphionLive-1.0-9B-MLX-4bit)** | Apache-2.0 (AmphionLive: + MIT, OpenMDW-1.1) | OpenSkydive · 기기 내 포인터 제어, 화면 이해, 실시간 음성 인식 및 전이중 음성 대화 |
+| **[MLX-VLM](https://github.com/Neywa-Labs/mlx-vlm)** · **[whisper.cpp](https://github.com/ggml-org/whisper.cpp)** | MIT | OpenSkydive · 로컬 시각 추론 및 Whisper 모델 파일 |
+| **[SenseVoiceSmall](https://huggingface.co/FunAudioLLM/SenseVoiceSmall)** (FunAudioLLM / FunASR, Alibaba Group) | [FunASR Model License v1.1](https://github.com/QwenAudio/SenseVoice/blob/main/MODEL_LICENSE.md) | OpenSkydive · 다국어 음성 인식 |
+| **[LiveKit turn-detector](https://huggingface.co/livekit/turn-detector)** | [LiveKit Model License](https://huggingface.co/livekit/turn-detector/blob/main/LICENSE) | OpenSkydive · 발화 종료 감지 |
 | **[Toonflow-app](https://github.com/HBAI-Ltd/Toonflow-app)** · **[WaooWaoo](https://github.com/waooAI/waoowaoo)** · **[BeefTV](https://github.com/glanderness/BeefTV)** · **[Nomi](https://github.com/aqm857886159/Nomi)** · **[open-ai-canvas](https://github.com/ddcat-ai/open-ai-canvas)** · **[infinite-canvas](https://github.com/basketikun/infinite-canvas)** · **[video-canvas](https://github.com/zaylora/video-canvas)** | 커뮤니티 참고 | 숏드라마/모션 코믹 파이프라인 및 무한 캔버스 UX 영감 ([`docs/REFERENCES.md`](docs/REFERENCES.md)) |
+| **[Freefall](https://github.com/walidboulanouar/freefall)** | MIT · 커뮤니티 참고 | OpenSkydive 음성·화면 제어 설계 참고 ([`docs/REFERENCES.md`](docs/REFERENCES.md)) |
 | **커뮤니티 템플릿 크리에이터** | 원저작자 귀속 | 템플릿 카탈로그 수록 작품의 원저작자·스튜디오·채널 목록 및 표기 수정/삭제 요청 ([`docs/TEMPLATE_CREDITS.md`](docs/TEMPLATE_CREDITS.md)) |
 
 ## 기여자

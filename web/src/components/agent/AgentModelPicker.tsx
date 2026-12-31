@@ -19,6 +19,8 @@ import RiRobot2Line from 'open-design-ui/icons/robot-2-line';
 import RiSearchLine from 'open-design-ui/icons/search-line';
 import RiSparkling2Line from 'open-design-ui/icons/sparkling-2-line';
 import RiToolsLine from 'open-design-ui/icons/tools-line';
+import { selectableAgents } from '@shared/agent-selection';
+import { useI18n } from '@/store/useI18n';
 import { resolveAgentBrandId } from '@shared/brand-icons';
 import { isModelAvailable } from '@shared/model-capabilities';
 import {
@@ -30,7 +32,7 @@ import {
   resolveReasoningForModel,
 } from '@shared/agent-utils';
 import type { AgentModelOption, LocalAgentInfo } from '@shared/types';
-import { useAgentTextModels } from '../../store/useAgentTextModels';
+import { canonicalAgentId as canonicalizeAgentId, useAgentTextModels } from '../../store/useAgentTextModels';
 import { useAppStore } from '@/store/useAppStore';
 import { AgentAvatar, ModelAvatar } from '@/components/common/BrandIcons';
 import { getLocalAgentProbeCopy } from '@/i18n/local-agents';
@@ -85,11 +87,6 @@ function readAgentMemory(preferences: Preferences): Record<string, AgentMemory> 
   }
 }
 
-function canonicalizeAgentId(raw?: string): string {
-  if (!raw || raw === 'builtin' || raw === 'native') return 'opentv-native';
-  return raw;
-}
-
 function agentShortBadge(agent: LocalAgentInfo, isZh: boolean): string {
   if (agent.id === 'opentv-native') return BRAND.displayName;
   if (agent.id === 'codex') return 'Codex';
@@ -110,6 +107,7 @@ export interface AgentModelPickerProps {
   onOpen?: () => void;
   side?: 'top' | 'bottom';
   align?: 'start' | 'end';
+  defaultOnly?: boolean;
   disabled?: boolean;
   pendingLabel?: string;
   compact?: boolean;
@@ -127,6 +125,7 @@ export const AgentModelPicker = React.memo<AgentModelPickerProps>(({
   onOpen,
   side = 'top',
   align = 'start',
+  defaultOnly = false,
   disabled = false,
   pendingLabel,
   compact = false,
@@ -135,6 +134,7 @@ export const AgentModelPicker = React.memo<AgentModelPickerProps>(({
   testId,
   trackingArea,
 }) => {
+  const t = useI18n();
   const allLocalAgents = useAppStore((s) => s.allLocalAgents);
   const localAgents = useAppStore((s) => s.localAgents);
   const { textModels: nativeTextModels } = useAgentTextModels('opentv-native', undefined, undefined, 'session');
@@ -209,30 +209,22 @@ export const AgentModelPicker = React.memo<AgentModelPickerProps>(({
 
   const discoveredCliAgents = allLocalAgents.length > 0 ? allLocalAgents : localAgents;
 
-  const allAgents = useMemo(() => {
+  const { railAgents, availableAgents } = useMemo(() => {
     const others = discoveredCliAgents.filter((a) => a.id !== 'opentv-native');
-    // Sort: installed & ready first, then installed needing auth, then uninstalled
-    const sorted = [...others].sort((a, b) => {
-      const score = (x: LocalAgentInfo) =>
-        x.installed ? (x.auth === 'missing' ? 1 : 2) : 0;
-      return score(b) - score(a);
-    });
-    return [nativeEntry, ...sorted];
-  }, [nativeEntry, discoveredCliAgents]);
+    // Installed and ready first, then installed needing auth, then uninstalled.
+    const score = (a: LocalAgentInfo) => a.installed ? (a.auth === 'missing' ? 1 : 2) : 0;
+    others.sort((a, b) => score(b) - score(a));
+    const railAgents = [nativeEntry, ...others];
+    return { railAgents, availableAgents: defaultOnly ? [nativeEntry, ...selectableAgents(others)] : railAgents };
+  }, [nativeEntry, discoveredCliAgents, defaultOnly]);
 
-  const visibleAgents = useMemo(() => {
-    return allAgents.filter(
-      (a) => showAllAgents || a.installed || a.id === canonicalAgentId,
-    );
-  }, [allAgents, showAllAgents, canonicalAgentId]);
+  const visibleAgents = railAgents.filter(a => showAllAgents || a.installed || a.id === canonicalAgentId);
 
-  const activeAgent = allAgents.find((a) => a.id === canonicalAgentId) ?? nativeEntry;
-  const activeAgentModels = useMemo(() => getAgentModelItems(activeAgent), [activeAgent]);
-  const selectedModelMeta = useMemo(
-    () => activeAgentModels.find((m) => m.id === modelId),
-    [activeAgentModels, modelId],
-  );
-
+  const activeAgent = useMemo<LocalAgentInfo>(() => railAgents.find((a) => a.id === canonicalAgentId) ?? {
+    id: canonicalAgentId, label: canonicalAgentId, bin: '', installed: false, supportsMcp: false, models: [],
+  }, [railAgents, canonicalAgentId]);
+  const selectable = availableAgents.includes(activeAgent);
+  const selectedModelMeta = getAgentModelItems(activeAgent).find((m) => m.id === modelId);
   const explicitReasoning = reasoning && reasoning !== 'default' ? reasoning : null;
   const activeReasoningMatched = selectedModelMeta
     ? matchSupportedReasoning(selectedModelMeta.reasoning, reasoning)
@@ -240,7 +232,7 @@ export const AgentModelPicker = React.memo<AgentModelPickerProps>(({
 
   const isFavoritesTab = activeTab === FAVORITES_TAB_ID;
   const browsingAgent = !isFavoritesTab
-    ? allAgents.find((a) => a.id === activeTab) ?? activeAgent
+    ? availableAgents.find((a) => a.id === activeTab) ?? nativeEntry
     : undefined;
 
   // Determine right-hand Thinking column target
@@ -250,7 +242,7 @@ export const AgentModelPicker = React.memo<AgentModelPickerProps>(({
     levels: string[];
     activeLevel: string;
   } | null>(() => {
-    if (selectedModelMeta?.reasoning?.length) {
+    if (selectable && selectedModelMeta?.reasoning?.length) {
       return {
         agent: activeAgent,
         model: selectedModelMeta,
@@ -259,7 +251,7 @@ export const AgentModelPicker = React.memo<AgentModelPickerProps>(({
       };
     }
     return null;
-  }, [selectedModelMeta, activeAgent, activeReasoningMatched]);
+  }, [selectable, selectedModelMeta, activeAgent, activeReasoningMatched]);
 
   const hasThinkingColumn = Boolean(thinkingTarget);
 
@@ -380,7 +372,7 @@ export const AgentModelPicker = React.memo<AgentModelPickerProps>(({
     explicitLevel?: string,
     closeAfter?: boolean,
   ) => {
-    if (disabled) return;
+    if (disabled || !availableAgents.includes(targetAgent)) return;
     const nextModelId = targetModel ? targetModel.id : 'default';
     const remembered = memory[targetAgent.id];
     const nextReasoning =
@@ -389,8 +381,8 @@ export const AgentModelPicker = React.memo<AgentModelPickerProps>(({
         : targetModel
           ? resolveReasoningForModel(
               targetModel,
-              reasoning,
-              remembered?.modelId === targetModel.id ? remembered.reasoning : remembered?.reasoning,
+              targetAgent.id === canonicalAgentId ? reasoning : undefined,
+              remembered?.reasoning,
             )
           : 'default';
 
@@ -477,20 +469,20 @@ export const AgentModelPicker = React.memo<AgentModelPickerProps>(({
 
   const toolCapableFallback = useMemo(() => {
     return (
-      allAgents.find(
+      availableAgents.find(
         (a) => a.id === 'opentv-native' || (a.installed && a.auth !== 'missing' && agentSupportsOpenTvTools(a)),
       ) ?? nativeEntry
     );
-  }, [allAgents, nativeEntry]);
+  }, [availableAgents, nativeEntry]);
 
   const query = search.trim().toLowerCase();
 
   const favoriteRows = useMemo(() => {
     if (!isFavoritesTab) return [];
-    const byId = new Map(allAgents.map((a) => [a.id, a]));
+    const byId = new Map(availableAgents.map((a) => [a.id, a]));
     if (query) {
       const matches: Array<{ agent: LocalAgentInfo; model: AgentModelOption }> = [];
-      for (const ag of allAgents) {
+      for (const ag of availableAgents) {
         if (!ag.installed || ag.auth === 'missing') continue;
         for (const m of getAgentModelItems(ag)) {
           if (
@@ -512,7 +504,7 @@ export const AgentModelPicker = React.memo<AgentModelPickerProps>(({
       if (found) saved.push({ agent: ag, model: found });
     }
     return saved;
-  }, [isFavoritesTab, allAgents, favorites, query]);
+  }, [isFavoritesTab, availableAgents, favorites, query]);
 
   const isNativeLoadingTrigger =
     activeAgent.id === 'opentv-native' && modelsLoading && !selectedModelMeta &&
@@ -525,7 +517,7 @@ export const AgentModelPicker = React.memo<AgentModelPickerProps>(({
       (modelId && modelId !== 'default' ? modelId : activeAgent.label);
   const triggerSecondaryLabel = isNativeLoadingTrigger
     ? ''
-    : activeReasoningMatched
+    : selectable && activeReasoningMatched
       ? formatReasoningLabel(activeReasoningMatched, isZh)
       : modelId && modelId !== 'default'
         ? compact && activeAgent.id === 'opentv-native'
@@ -534,12 +526,14 @@ export const AgentModelPicker = React.memo<AgentModelPickerProps>(({
         : isZh
           ? '默认'
           : 'Default';
-  const triggerSecondaryTone = activeReasoningMatched ? 'reasoning' : activeAgent.id;
-  const triggerTooltip = activeReasoningMatched
-    ? `${activeAgent.label} · ${triggerPrimaryLabel} · ${formatReasoningLabel(activeReasoningMatched, isZh)}`
-    : `${activeAgent.label} · ${triggerPrimaryLabel}`;
+  const triggerSecondaryTone = selectable && activeReasoningMatched ? 'reasoning' : activeAgent.id;
+  const triggerTooltip = !selectable
+    ? `${activeAgent.label} · ${triggerPrimaryLabel} · ${t.agentNoLongerSelectable}`
+    : activeReasoningMatched
+      ? `${activeAgent.label} · ${triggerPrimaryLabel} · ${formatReasoningLabel(activeReasoningMatched, isZh)}`
+      : `${activeAgent.label} · ${triggerPrimaryLabel}`;
 
-  const uninstalledCount = allAgents.filter((a) => !a.installed).length;
+  const uninstalledCount = railAgents.filter((a) => !a.installed).length;
 
   return (
     <div ref={rootRef} className={`otv-picker-root ${compact ? 'is-compact' : ''}`}>
@@ -613,9 +607,11 @@ export const AgentModelPicker = React.memo<AgentModelPickerProps>(({
                     const isTabActive = !isFavoritesTab && browsingAgent?.id === ag.id;
                     const isCurrentEngine = canonicalAgentId === ag.id;
                     const probeState = getLocalAgentProbeState(ag);
-                    const isSelectable = ag.installed && probeState !== 'auth_required';
-                    const statusHint =
-                      probeState === 'ready' ? ag.label : `${ag.label} · ${probeCopy.statusLabel[probeState]}`;
+                    const supported = availableAgents.includes(ag);
+                    const isSelectable = supported && ag.installed && probeState !== 'auth_required';
+                    const statusHint = !supported
+                      ? `${ag.label} · ${t.cannotSetDefaultAgent}`
+                      : probeState === 'ready' ? ag.label : `${ag.label} · ${probeCopy.statusLabel[probeState]}`;
                     return (
                       <Button
                         key={ag.id}
@@ -623,7 +619,8 @@ export const AgentModelPicker = React.memo<AgentModelPickerProps>(({
                         type="button"
                         role="tab"
                         aria-selected={isTabActive}
-                        aria-label={ag.label}
+                        aria-label={supported ? ag.label : statusHint}
+                        disabled={!supported}
                         title={statusHint}
                         data-active={isTabActive || undefined}
                         data-current={isCurrentEngine || undefined}
@@ -668,6 +665,7 @@ export const AgentModelPicker = React.memo<AgentModelPickerProps>(({
 
               {/* Middle column: Search + Capability + Model list */}
               <div className="otv-picker-col-models">
+                {!selectable && <p className="otv-picker-muted">{triggerTooltip}</p>}
                 <div className="otv-picker-search-wrap">
                   <RiSearchLine size={13} className="otv-picker-search-icon" aria-hidden="true" />
                   <input

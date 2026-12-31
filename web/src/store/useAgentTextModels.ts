@@ -1,16 +1,34 @@
 import { useEffect, useMemo, useState } from 'react';
 import { selectCliModels } from '@shared/agent-selection';
 import { isModelAvailable } from '@shared/model-capabilities';
-import type { ModelDescriptor } from '@shared/types';
+import type { LocalAgentInfo, ModelDescriptor } from '@shared/types';
 import { getTranslations } from '../i18n';
 import { agentSelection, modelKey, selectTextModels } from '../platform/models';
 import { useAppStore } from './useAppStore';
 
+// A live, empty catalog blocks sending. Otherwise only "default" may
+// fall back to another model, since some CLIs use it as a placeholder.
+export function selectChatCliModels(
+  agent: LocalAgentInfo | undefined, selected: string | undefined, saved: string | undefined,
+  useSaved: boolean, bound?: string,
+) {
+  const pinned = bound && bound !== 'default' ? bound : undefined;
+  const fallback = pinned ?? (useSaved || bound ? saved : undefined);
+  const cli = selectCliModels(agent, selected, saved, fallback);
+  if (pinned && cli.textModels.length) cli.selectedModelId = pinned;
+  return cli;
+}
+
+export function canonicalAgentId(raw?: string): string {
+  if (!raw || raw === 'builtin' || raw === 'native') return 'opentv-native';
+  return raw;
+}
+
 export function useAgentTextModels(agentId: "opentv-native", selected?: string, choice?: string, scope?: 'session'): ReturnType<typeof selectTextModels> & { defaultId: string; canUseModel: () => boolean };
 export function useAgentTextModels(agentId: string, selected?: string, choice?: string, scope?: 'session'): { textModels: (Pick<ModelDescriptor, 'id' | 'displayName'> & Partial<ModelDescriptor>)[]; defaultId: string; selectedKey: string; selectedModelId: string; canUseModel: () => boolean };
 export function useAgentTextModels(agentId: string, selected?: string, choice?: string, scope?: 'session') {
-  const agent = useAppStore(s => s.localAgents.find(a => a.id === agentId));
-  const defaultAgent = useAppStore(s => s.userSettings.defaultAgent);
+  const agent = useAppStore(s => (s.allLocalAgents.length ? s.allLocalAgents : s.localAgents).find(a => a.id === agentId));
+  const defaultAgent = useAppStore(s => s.lastAgentSelection ?? s.userSettings.defaultAgent);
   const useSaved = useAppStore(s => s.restoringAgents || s.runtimeConfig.killSwitches?.localAgentsAutoDetect === false);
   const models = useAppStore((s) => s.models);
   const providers = useAppStore((s) => s.providers);
@@ -66,10 +84,9 @@ export function useAgentTextModels(agentId: string, selected?: string, choice?: 
   }
   if (!native) {
     const saved = defaultAgent?.agentId === agentId ? defaultAgent.modelId : undefined;
-    const bound = scope === 'session' && selected && selected !== 'default' ? selected : undefined;
-    const fallback = useSaved ? bound ?? saved : undefined;
-    const cli = selectCliModels(agent, choice ?? selected, saved, fallback);
-    const defaultId = choice ? selectCliModels(agent, selected, saved, fallback).selectedModelId : cli.selectedModelId;
+    const bound = scope === 'session' ? selected : undefined;
+    const cli = selectChatCliModels(agent, choice ?? selected, saved, useSaved, bound);
+    const defaultId = choice ? selectChatCliModels(agent, selected, saved, useSaved, bound).selectedModelId : cli.selectedModelId;
     return { ...cli, defaultId, selectedKey: cli.selectedModelId, unavailable: false, canUseModel };
   }
   return { ...selection, defaultId: initial.selectedKey, canUseModel };

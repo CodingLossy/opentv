@@ -4,7 +4,8 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
-import { VALID_MP3_BUFFER } from './fixtures/media.ts';
+import { createTv104Fixture } from './helpers/opendesign-workspace-fixture.ts';
+import { VALID_MP3_BUFFER, VALID_MP4_BUFFER, VALID_PNG_BUFFER } from './fixtures/media.ts';
 import { ProjectStore } from '../server/projects/store.ts';
 import { openDesignModelSupportsRequest } from '../shared/model-capabilities.ts';
 import {
@@ -19,6 +20,7 @@ import {
   buildOpenDesignVideoPayload,
   dedupeOpenDesignVideoReferenceImages,
   deriveOpenDesignUploadKeys,
+  generateOpenDesignVideo,
   normalizeOpenDesignRow,
   OpenDesignMediaError,
   uploadOpenDesignReference,
@@ -213,6 +215,76 @@ describe('OpenDesign AMR media model contracts & wire parameter mapping', () => 
     );
     assert.equal(refPayload.ratio, '16:9');
   });
+
+  it('checks the catalog before rejecting standalone references on frame models', async t => {
+    const { state } = await createTv104Fixture(t);
+    const models = ['doubao-seedance-2-5-flash-261115', 'doubao-seedance-2-6-261215'];
+    state.plusModels = models.map(model => ({
+      model, kind: 'video', capabilities: { max_input_images: 2 }, recommended_capabilities: ['multi_reference'],
+    }));
+    for (const model of models) {
+      await generateOpenDesignVideo({
+        model: `opendesign:${model}`, prompt: 'walk', aspectRatio: '9:16', referenceImages: [VALID_PNG_BUFFER],
+      });
+      assert.deepEqual(state.videoSubmissions.at(-1)?.body, {
+        model, prompt: 'walk', ratio: '9:16', images: [{ role: 'reference', asset_id: 'first-frame' }],
+      });
+    }
+  });
+
+  it('keeps reference and style roles distinct from frames during a catalog outage', async t => {
+    const { state } = await createTv104Fixture(t);
+    state.mediaStatus = 503;
+    const request = { model: 'opendesign:doubao-seedance-2-5-flash-261115', prompt: 'walk', aspectRatio: '9:16' };
+    const references = [{ role: 'reference', asset_id: 'first-frame' }];
+    await assert.rejects(generateOpenDesignVideo({ ...request, referenceImages: [VALID_PNG_BUFFER] }), /参考图生视频/);
+    await generateOpenDesignVideo({ ...request, video: VALID_MP4_BUFFER, image: VALID_PNG_BUFFER });
+    assert.deepEqual(state.videoSubmissions[0].body, {
+      model: 'doubao-seedance-2-5-flash-261115', prompt: 'walk', ratio: '9:16', videos: references, images: references,
+    });
+    await generateOpenDesignVideo({
+      ...request, model: 'opendesign:doubao-seedance-2-6-flash-261215', referenceImages: [VALID_PNG_BUFFER], generateAudio: true,
+    });
+    assert.deepEqual(state.videoSubmissions[1].body, {
+      model: 'doubao-seedance-2-6-flash-261215', prompt: 'walk', ratio: '9:16', generate_audio: true, images: references,
+    });
+  });
+
+  for (const modelId of ['doubao-seedance-2-6-261215', 'doubao-seedance-2-6-flash-261215']) {
+    it(`${modelId} follows either frame and keeps the selected ratio for references`, () => {
+      const model = normalizeOpenDesignRow({
+        ...SEEDANCE_FLASH_ROW, model: modelId, recommended_capabilities: ['multi_reference'],
+      })!;
+      const input = { modelId, prompt: 'walk', aspectRatio: '9:16' };
+      for (const role of ['first_frame', 'last_frame', 'reference']) {
+        const payload = buildOpenDesignVideoPayload({ ...input, images: [{ asset_id: 'a', role }] }, model);
+        assert.equal(payload.ratio, role === 'reference' ? '9:16' : 'adaptive', role);
+      }
+      const frame = { asset_id: 'a', role: 'first_frame' };
+      assert.equal(buildOpenDesignVideoPayload({ ...input, images: [frame] }).ratio, 'adaptive');
+      assert.match(model.paramSpecs?.find(s => s.key === 'aspectRatio')?.description ?? '', /adaptive/);
+    });
+  }
+
+  for (const modelId of [
+    'doubao-seedance-2-6-261215', 'doubao-seedance-2-6-flash-261215',
+    'happywan-prime', 'wan3.0-video', 'wan3.0-video-prime',
+  ]) {
+    it(`${modelId} exposes native audio and sends both toggle values`, () => {
+      const model = normalizeOpenDesignRow({ ...WAN_27_ROW, model: modelId })!;
+      assert.equal(model.supportsAudioOutput, true);
+      assert.equal(model.paramSpecs?.find(s => s.key === 'generateAudio')?.type, 'boolean');
+      const input = { modelId, prompt: 'walk', aspectRatio: '16:9' };
+      const silent = buildOpenDesignVideoPayload({ ...input, generateAudio: false }, model);
+      assert.equal(silent.generate_audio, false);
+      assert.equal(silent.ratio, '16:9');
+      const frame = buildOpenDesignVideoPayload({
+        ...input, generateAudio: true, images: [{ asset_id: 'a', role: 'first_frame' }],
+      }, model);
+      assert.equal(frame.generate_audio, true);
+      assert.equal(frame.ratio, modelId.startsWith('doubao-') ? 'adaptive' : '16:9');
+    });
+  }
 
   it('switches away from Seedance 2.5 Flash to a reference-capable model when selecting reference-to-video', () => {
     const seedance = normalizeOpenDesignRow(SEEDANCE_FLASH_ROW)!;

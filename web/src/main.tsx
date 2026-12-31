@@ -22,6 +22,7 @@ window.addEventListener('opentv:service-offline', () => {
 });
 window.addEventListener('opentv:service-recovered', () => {
   useServiceOffline.setState(false);
+  void useAppStore.getState().canvasSaves.resumeAfterRecovery();
   void useAppStore.getState().refreshMcpConfig('recovered');
   const { locale, pushToast } = useAppStore.getState();
   pushToast(locale === 'zh-CN' ? '本地服务已恢复' : 'Local service restored');

@@ -26,6 +26,8 @@ export const zh = {
     releaseWarning: '此操作不会取消或重提原任务。之后运行可能产生新费用。已有编号的原任务仍可在任务列表中查询。',
     released: '已解除关联，没有发起新生成。',
   },
+  agentNoLongerSelectable: '此 Agent 已无法重新选择',
+  cannotSetDefaultAgent: '无法设为默认 Agent',
   canvasGroup: {
     selection: (count: number) => `已选 ${count} 个节点`, duplicate: '创建副本', runSelected: '批量运行',
     search: '搜索分组、节点、提示词或模型…',
@@ -50,6 +52,9 @@ export const zh = {
     confirm: '服务可能收费。确认发送这两份素材进行唇形同步？',
     unavailable: '请选择已配置且支持视频和配音输入的唇形同步服务与模型。',
   },
+  falReferencePlan: (first: string | undefined, omitted: string) => first
+    ? `此 Fal 通道仅提交一张参考图。预计采用首图「${first}」，不提交「${omitted}」的角色图。`
+    : `本次 Fal 文生图计划只提交文字，不提交「${omitted}」的角色图。`,
   imageExpand: {
     action: 'AI 扩图',
     hint: '拖动边缘或四角，或选择画幅比例。原图内容保持不变，AI 只绘制四周的新区域。',

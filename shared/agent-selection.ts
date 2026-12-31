@@ -14,8 +14,12 @@ export function defaultAgentId(value?: string): string {
   return supported.has(id) ? id : 'opentv-native';
 }
 
+export function isChatCliAgent(agent: LocalAgentInfo) {
+  return !agent.isCustom && supported.has(agent.id);
+}
+
 export function selectableAgents(agents: LocalAgentInfo[]) {
-  return agents.filter(agent => !agent.isCustom && supported.has(agent.id));
+  return agents.filter(isChatCliAgent);
 }
 
 export function selectCliModels(agent?: Pick<LocalAgentInfo, 'models'>, selected?: string, preferred?: string, savedWithoutDiscovery?: string) {

@@ -8,3 +8,13 @@ export function acceptsConsistencyImages(model: ModelDescriptor, provider: Provi
     ? !compatibleImageSpec(provider.id, provider.baseUrl ?? '', model, {}, 1).error
     : modelMatchesMediaMode(model, 'image', 'image-to-image');
 }
+
+export function withConsistencyImages<T>(
+  model: ModelDescriptor, provider: ProviderConfig, direct: T[] | undefined, locked?: string[],
+) {
+  return locked?.length && acceptsConsistencyImages(model, provider) ? [...(direct ?? []), ...locked] : direct;
+}
+
+export function firstFalImage<T>(references: readonly T[] | undefined) {
+  return references?.[0];
+}

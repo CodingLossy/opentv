@@ -1,5 +1,6 @@
 import type { StoreApi } from 'zustand';
-import { defaultAgentId, selectCliModels } from '@shared/agent-selection';
+import { selectChatCliModels } from './useAgentTextModels';
+import { defaultAgentId } from '@shared/agent-selection';
 import { resolveLegacyCanvasId, sessionBelongsToCanvas, summarizeAgentSession } from '@shared/agent-utils';
 import { isModelAvailable } from '@shared/model-capabilities';
 import type { AgentSession } from '@shared/types';
@@ -28,20 +29,21 @@ export type PendingSelection = {
 // Resolve against the live catalog both on first send and after setup.
 function agentDestination(state: AppState, session?: AgentSession, implicitModel?: string, launchAgentId?: string) {
   const { userSettings, providers, accountStatus } = state;
-  const defaults = userSettings.defaultAgent;
+  const defaults = state.lastAgentSelection ?? userSettings.defaultAgent;
   const agentId = session?.agentId ?? launchAgentId ?? defaultAgentId(defaults?.agentId);
-  const bound = session?.modelId && session.modelId !== 'default' ? session.modelId : undefined;
+  const bound = agentId === 'opentv-native' && session?.modelId === 'default' ? undefined : session?.modelId;
   if (needsProviderSetupForAgent(agentId, accountStatus, providers, state.bootstrapped)) {
     return { setup: true, agentId, modelId: bound } as const;
   }
 
   const selected = bound ?? implicitModel ?? (session || launchAgentId ? undefined : defaults?.modelId);
   if (agentId !== 'opentv-native') {
-    const cli = state.localAgents.find(agent => agent.id === agentId);
+    const agents = state.allLocalAgents.length ? state.allLocalAgents : state.localAgents;
+    const cli = agents.find(agent => agent.id === agentId);
     const saved = defaults?.agentId === agentId ? defaults.modelId : undefined;
     const useSaved = state.restoringAgents || state.runtimeConfig.killSwitches?.localAgentsAutoDetect === false;
-    const modelId = selectCliModels(cli, selected, defaults?.modelId, useSaved ? saved : undefined).selectedModelId;
-    return { agentId, modelId: bound ?? modelId };
+    const modelId = selectChatCliModels(cli, selected, saved, useSaved, bound).selectedModelId;
+    return { agentId, modelId };
   }
   const selection = selectTextModels(
     state.models.filter(isModelAvailable), providers, accountStatus?.signedIn, userSettings.defaultModels?.text,
@@ -247,7 +249,7 @@ async function prepareAgentSend(
       mentions: draft.mentions?.filter(item => item.kind === 'model'),
     } : undefined,
     canvasId, agentId, modelId, mode: draft.mode, permissionMode: draft.permissionMode,
-    reasoning: draft.reasoning ?? state.userSettings.defaultAgent?.reasoning,
+    reasoning: draft.reasoning,
   }, requestSignal)).catch(error => {
     if (error instanceof ApiError && error.status === 409 &&
         (error.body as { code?: string })?.code === 'director_insufficient_balance') throw new FundingDenied(modelId);
@@ -333,9 +335,11 @@ export async function sendMessage(
     if (shortfallModel) options.onShortfall?.();
     return false;
   };
-  const { userSettings } = get();
+  const { userSettings, lastAgentSelection } = get();
+  const defaults = lastAgentSelection ?? userSettings.defaultAgent;
+  const reasoning = !options.launchAgentId || options.launchAgentId === defaults?.agentId ? defaults?.reasoning : undefined;
   const input = !expected && !pending
-    ? { permissionMode: userSettings.permissionMode, reasoning: userSettings.defaultAgent?.reasoning, ...draft }
+    ? { permissionMode: userSettings.permissionMode, reasoning, ...draft }
     : draft;
   let target;
   try {

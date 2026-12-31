@@ -10,6 +10,7 @@ type Save = {
   timer?: ReturnType<typeof setTimeout>;
   inFlight?: Promise<void>;
   failures: number;
+  recovery?: 'ready' | 'deferred';
 };
 
 const backoff = [1000, 2000, 4000];
@@ -64,12 +65,36 @@ export function createCanvasSaves() {
   function enqueue(key: string, write: Save['write'], retireDraft?: Save['retireDraft'], finished?: () => void) {
     const save = pending.get(key) ?? { write, failures: 0 };
     save.write = write;
+    if (!mounted) save.recovery = 'ready';
     if (!mounted && retireDraft) save.retireDraft = retireDraft;
     save.finished = finished;
     save.failures = 0;
     pending.set(key, save);
     if (!save.inFlight) schedule(key, save, 250);
     notify();
+  }
+
+  async function resume(key: string, save: Save) {
+    // Recovery can precede the final PUT's failure. Recheck the same edit
+    // after it settles, including any leave decision made in the meantime.
+    if (save.inFlight) await save.inFlight;
+    if (pending.get(key) !== save || save.recovery !== 'deferred' || save.failures <= backoff.length) return;
+    for (const snapshot of decisions.values()) if (snapshot.get(key) === save.write) return;
+    save.recovery = undefined;
+    await flush(key);
+  }
+
+  async function resumeAfterRecovery() {
+    if (mounted) return; // Only the standalone renderer receives sidecar events.
+    const retries = [];
+    for (const [key, save] of pending) {
+      if (save.recovery !== 'ready') continue;
+      const finalAttempt = save.inFlight && save.failures === backoff.length;
+      if (!finalAttempt && save.failures <= backoff.length) continue;
+      save.recovery = 'deferred';
+      retries.push(resume(key, save));
+    }
+    await Promise.all(retries);
   }
 
   async function flushAll() {
@@ -80,60 +105,84 @@ export function createCanvasSaves() {
     return pending.size === 0;
   }
 
+  // Native and in-app prompts can overlap. Only release the writes held by
+  // the decision that settled, even if the other prompt never signals back.
+  const decisions = new Map<symbol, Map<string, Save['write']>>();
+  const nativeLeave = Symbol();
+  function snapshot() {
+    return new Map(Array.from(pending, ([key, save]) => [key, save.write] as const));
+  }
+
+  function release(decision: symbol) {
+    if (!decisions.delete(decision)) return;
+    for (const [key, save] of pending) {
+      if (save.recovery === 'deferred') void resume(key, save);
+    }
+  }
+
   async function canLeave(
     confirmDiscard: () => boolean | Promise<boolean | (() => boolean | Promise<boolean>)>,
     onDiscard?: (keys: string[]) => void,
   ) {
     if (await flushAll()) return true;
-    const requested = new Map(Array.from(pending, ([key, save]) => [key, save.write]));
-    // A retry or another edit may race either the lazy import or the decision.
-    function changed() {
-      for (const [key, save] of pending) if (save.inFlight || requested.get(key) !== save.write) return true;
-      return false;
-    }
-    const confirm = await confirmDiscard();
-    if (typeof confirm === 'function') {
+    const requested = snapshot();
+    const decision = Symbol();
+    if (!mounted) decisions.set(decision, requested);
+    try {
+      // A retry or another edit may race either the lazy import or the decision.
+      function changed() {
+        for (const [key, save] of pending) if (save.inFlight || requested.get(key) !== save.write) return true;
+        return false;
+      }
+      const confirm = await confirmDiscard();
+      if (typeof confirm === 'function') {
+        if (changed()) return false;
+        if (!pending.size) return true;
+        if (!await confirm()) return false;
+      } else if (!confirm) return false;
       if (changed()) return false;
-      if (!pending.size) return true;
-      if (!await confirm()) return false;
-    } else if (!confirm) return false;
-    if (changed()) return false;
-    const discarded = Array.from(pending.keys());
-    for (const save of pending.values()) {
-      clearTimeout(save.timer);
-      save.finished?.();
-      if (!mounted) save.retireDraft?.();
+      const discarded = Array.from(pending.keys());
+      for (const save of pending.values()) {
+        clearTimeout(save.timer);
+        save.finished?.();
+        if (!mounted) save.retireDraft?.();
+      }
+      pending.clear();
+      onDiscard?.(discarded);
+      notify();
+      return true;
+    } finally {
+      if (!mounted) release(decision);
     }
-    pending.clear();
-    onDiscard?.(discarded);
-    notify();
-    return true;
   }
 
-  // Only the main process can confirm a native discard. A later flush
-  // supersedes this snapshot. Edits after the prompt stay protected.
-  const nativeLeave = new Map<string, Save['write']>();
-  async function flushForNativeLeave() {
-    if (mounted) return flushAll();
-    function snapshot() {
-      nativeLeave.clear();
-      for (const [key, save] of pending) nativeLeave.set(key, save.write);
-    }
-    // Keep the initial snapshot for a timeout, then include edits drained
-    // during a slow flush before the main process shows its discard dialog.
-    snapshot();
+  async function flushForNativeLeave(prompt = true) {
+    if (mounted || !prompt) return flushAll();
+    // Keep the initial snapshot for a native timeout, then include edits
+    // drained during a slow flush before showing the discard dialog.
+    const initial = snapshot();
+    decisions.set(nativeLeave, initial);
     const saved = await flushAll();
-    if (!saved) snapshot();
+    if (decisions.get(nativeLeave) === initial) {
+      if (saved) decisions.delete(nativeLeave);
+      else decisions.set(nativeLeave, snapshot());
+    }
     return saved;
+  }
+
+  function cancelNativeLeave() {
+    if (!mounted) release(nativeLeave);
   }
 
   async function nativePageHide() {
     if (mounted) return;
     const removals: unknown[] = [];
     for (const [key, save] of pending) {
-      if (nativeLeave.get(key) === save.write) removals.push(save.retireDraft?.(true));
+      if (decisions.get(nativeLeave)?.get(key) !== save.write) continue;
+      save.recovery = undefined;
+      removals.push(save.retireDraft?.(true));
     }
-    nativeLeave.clear();
+    decisions.delete(nativeLeave);
     return !(await Promise.all(removals)).includes(false);
   }
 
@@ -149,7 +198,7 @@ export function createCanvasSaves() {
   }
 
   return {
-    enqueue, flush, flushAll, canLeave, beforeUnload, flushForNativeLeave, nativePageHide,
+    enqueue, flush, flushAll, resumeAfterRecovery, canLeave, beforeUnload, flushForNativeLeave, cancelNativeLeave, nativePageHide,
     async dispose() {
       // The shell awaits unmount. Drain the final edits before disconnecting
       // the transport, and never let a retry reach a later mount.

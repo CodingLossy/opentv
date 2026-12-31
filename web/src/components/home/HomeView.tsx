@@ -19,6 +19,7 @@ import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { useNavigate } from 'react-router';
 import type { AgentPermissionMode } from '@shared/agent-types';
+import { defaultAgentId } from '@shared/agent-selection';
 import { getAgentModelItems } from '@shared/agent-utils';
 import {
   HOME_IMPORT_ACCEPT,
@@ -31,7 +32,7 @@ import type { AgentExecutionMode, AspectRatio, MentionItem } from '@shared/types
 import { publicSkillTrackingId } from '@shared/skill-catalog';
 import { buildWorkspacePath } from '../../router/paths';
 import { homeFilePrompt } from '../../i18n/home-files';
-import { useAgentTextModels } from '../../store/useAgentTextModels';
+import { canonicalAgentId, useAgentTextModels } from '../../store/useAgentTextModels';
 import { useAppStore } from '../../store/useAppStore';
 import { useHomeDraftScope } from './useHomeDraftScope';
 import { useSkillsStore } from '../../store/useSkillsStore';
@@ -67,11 +68,6 @@ interface StagedLocalFile extends ComposerAttachmentItem {
   file: File;
 }
 
-function canonicalAgentId(raw?: string): string {
-  if (!raw || raw === 'builtin' || raw === 'native') return 'opentv-native';
-  return raw;
-}
-
 export function HomeView() {
   const t = useI18n();
   const navigate = useNavigate();
@@ -85,7 +81,9 @@ export function HomeView() {
   const providers = useAppStore((s) => s.providers);
   const bootstrapped = useAppStore((s) => s.bootstrapped);
   const defaultAgentSetting = useAppStore((s) => s.userSettings.defaultAgent);
-  const lastAgentSelection = useAppStore((s) => s.lastAgentSelection);
+  const rememberedAgent = useAppStore((s) => s.lastAgentSelection);
+  const [draftAgent, setDraftAgent] = useState<{ agentId: string; modelId: string; reasoning?: string }>();
+  const lastAgentSelection = draftAgent ?? rememberedAgent;
   const rememberAgentSelection = useAppStore((s) => s.rememberAgentSelection);
   const createProject = useAppStore((s) => s.createProject);
   const importing = useAppStore(s => s.jobs.find(j => j.kind === 'import' && !j.finishedAt));
@@ -174,6 +172,7 @@ export function HomeView() {
         ? nativeOrCliFallbackModelId
         : persistedModelId || nativeOrCliFallbackModelId;
     }
+    if (persistedModelId === 'default' && nativeOrCliFallbackModelId) return nativeOrCliFallbackModelId;
     return (
       persistedModelId ||
       (selectedAgentInfo ? getAgentModelItems(selectedAgentInfo)[0]?.id : undefined) ||
@@ -220,11 +219,13 @@ export function HomeView() {
           ...(safeModel ? { model_id: safeModel } : {}),
         });
       }
-      void rememberAgentSelection({
-        agentId: targetId,
-        modelId: next.modelId,
-        reasoning: next.reasoning,
-      });
+      // Agents outside the default list belong only to this draft.
+      if (defaultAgentId(targetId) !== targetId) {
+        setDraftAgent(next);
+        return;
+      }
+      setDraftAgent(undefined);
+      void rememberAgentSelection({ ...next, agentId: targetId });
     },
     [rememberAgentSelection, selectedAgentId, selectedModelId],
   );
@@ -528,7 +529,6 @@ export function HomeView() {
     const { userSettings } = useAppStore.getState();
     const effectivePermissionMode =
       localPermissionMode ?? userSettings.permissionMode ?? 'auto';
-    const effectiveReasoning = selectedReasoning ?? userSettings.defaultAgent?.reasoning;
     if (needsProviderSetupForAgent(selectedAgentId, accountStatus, providers, bootstrapped)) {
       useAppStore.setState({
         modal: {
@@ -540,14 +540,14 @@ export function HomeView() {
               content: trimmedPrompt,
               mode: executionMode,
               permissionMode: effectivePermissionMode,
-              reasoning: effectiveReasoning,
+              reasoning: selectedReasoning,
               mentions: activeMentions,
               explicitSettings,
             },
             files: filesToUpload.length ? filesToUpload : undefined,
             agentId: selectedAgentId,
             modelId: selectedModelId || undefined,
-            reasoning: effectiveReasoning,
+            reasoning: selectedReasoning,
             mode: executionMode,
             permissionMode: effectivePermissionMode,
             aspectRatio,
@@ -587,7 +587,7 @@ export function HomeView() {
         agentId: selectedAgentId,
         modelId: selectedModelId || 'default',
         explicitSettings,
-        reasoning: effectiveReasoning,
+        reasoning: selectedReasoning,
         mode: executionMode,
         permissionMode: effectivePermissionMode,
         mentions: activeMentions,

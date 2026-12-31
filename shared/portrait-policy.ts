@@ -15,7 +15,7 @@ const seedancePortraitPolicy = {
 export function portraitModelPolicy(model: Model) {
   if (typeof model !== 'string' && model.modality !== 'video') return;
   const id = typeof model === 'string' ? model : model.id;
-  if (/(?:^|[/:])(?:doubao-|dreamina-)?seedance(?:$|[-.]v?2[.-][05](?:$|[-/]))/i.test(id)) {
+  if (/(?:^|[/:])(?:doubao-|dreamina-)?seedance(?:$|[-.]v?2[.-][056](?:$|[-/]))/i.test(id)) {
     return seedancePortraitPolicy;
   }
 }

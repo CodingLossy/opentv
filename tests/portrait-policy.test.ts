@@ -74,6 +74,8 @@ test('only recent matching originals are candidates, and a second risky input al
   node.data.mode = 'text-to-video';
   assert.equal(assess({ imageOrigin: undefined }), undefined);
   assert.equal(isPortraitRestricted('opendesign:seedance-1-5-pro'), false);
+  assert.equal(isPortraitRestricted('opendesign:doubao-seedance-2-6-261215'), true);
+  assert.equal(isPortraitRestricted('opendesign:doubao-seedance-2-6-flash-261215'), true);
   assert.equal(isPortraitRestricted('opendesign:doubao-seedance-2-5-flash-261115'), true);
 });
 

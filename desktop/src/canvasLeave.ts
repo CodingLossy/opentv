@@ -81,7 +81,7 @@ export function guardCanvasLeave(
       // There is nothing to flush before the first load or after a renderer crash.
       const available = canFlush();
       const saved = !available || await evaluate(
-        `typeof window.flushCanvasSaves === 'function' ? window.flushCanvasSaves() :
+        `typeof window.flushCanvasSaves === 'function' ? window.flushCanvasSaves(${action !== 'switch'}) :
           !location.pathname.match(/^[/]projects[/][^/]+[/](canvas|storyboard|interactive)([/]|$)/i) && ${!editors.get(win)?.removals.size}`, 7500);
       if (action === 'switch') {
         // This path never offers to discard or keep a pending edit.
@@ -94,7 +94,11 @@ export function guardCanvasLeave(
       if (!saved && canFlush()) {
         const fallback = snapshotDrafts(win);
         const choice = await confirmDiscard();
-        if (!choice || win.isDestroyed()) return;
+        if (win.isDestroyed()) return;
+        if (!choice) {
+          void evaluate('window.cancelCanvasLeave?.()', 300);
+          return;
+        }
         const discard = async () => {
           if (await evaluate('window.discardCanvasDrafts?.()', 300) !== true) fallback();
         };

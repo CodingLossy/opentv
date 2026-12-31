@@ -437,7 +437,7 @@ async function recoveryFixture(t, prepareStorage, initialUrl) {
       getURL: () => this.url,
       send: channel => trace.push(channel),
       setWindowOpenHandler: handler => { this.openWindow = handler; },
-      async executeJavaScript() { trace.push('save'); return false; },
+      async executeJavaScript(script) { trace.push(script.includes('cancelCanvasLeave') ? 'stay' : 'save'); return false; },
     });
     isDestroyed() { return this.destroyed; }
     isVisible() { return true; }
@@ -524,7 +524,7 @@ for (const fallback of [false, true]) {
     f.win.close();
     await settle();
     assert.equal(f.win.isDestroyed(), false);
-    assert.deepEqual(f.trace.slice(1), ['save', 'discard']);
+    assert.deepEqual(f.trace.slice(1), ['save', 'discard', 'stay']);
     f.manager.start = async () => f.started;
     f.recovery.reload();
     await settle();

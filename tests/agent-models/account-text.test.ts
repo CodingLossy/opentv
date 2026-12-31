@@ -1,5 +1,5 @@
 import { VALID_MP3_BUFFER } from '../fixtures/media.ts';
-import { pickAndSaveAccountModel } from './account-picker.ts';
+import { chooseAgentModel, pickAndSaveAccountModel } from './account-picker.ts';
 import { standaloneApiPrefix } from '../../shared/api-prefix.ts';
 import { ApiError, pollJob } from '../../web/src/api/job-poll.ts';
 import { OPENTV_MCP_TOOL_MAP } from '../../server/mcp/tools.ts';
@@ -578,6 +578,7 @@ test('browser login selects Link for the agent and canvas and both billing error
   };
   let offlineEvents = false;
   let holdTasks = false;
+  const chatAgents = ['opencode', 'pi', 'trae-cli', 'custom-test'];
   await page.setRequestInterception(true);
   page.on('request', async request => {
     const target = new URL(request.url());
@@ -594,7 +595,8 @@ test('browser login selects Link for the agent and canvas and both billing error
       return request.respond({ status: response.status, contentType: 'application/json', body });
     }
     if (target.pathname === '/api/agents') {
-      const agents = ['codex', 'claude', 'hermes', 'opencode'].map(id => ({
+      const agents = ['codex', 'claude', 'hermes', ...chatAgents].map(id => ({
+        isCustom: id === 'custom-test',
         id, label: id, installed: true, models: id === 'hermes' ? [] : [id, id + '/second'],
       }));
       return request.respond({ contentType: 'application/json', body: JSON.stringify({ agents }) });
@@ -622,23 +624,15 @@ test('browser login selects Link for the agent and canvas and both billing error
     return !!login;
   });
   await page.waitForFunction(() => document.querySelector('[data-testid="home-agent-picker"]')?.textContent?.includes('Model One'));
-  const chooseAgentModel = async (agentId: string, modelId?: string) => {
-    await page.locator('[data-testid="home-agent-picker"]').click();
-    await page.waitForSelector('.otv-picker-popover', { visible: true });
-    await page.locator(`.otv-picker-popover [data-picker-agent="${agentId}"]`).click();
-    if (modelId) {
-      const opt = `.otv-picker-popover [data-picker-model="${modelId}"]`;
-      await page.waitForSelector(opt, { visible: true });
-      await page.locator(opt).click();
-      await page.waitForSelector(`[data-testid="home-agent-picker"][data-agent="${agentId}"][data-value="${modelId}"]`);
-    } else {
-      await page.keyboard.press('Escape');
-    }
-  };
-  await chooseAgentModel('codex', 'codex/second');
-  await chooseAgentModel('claude', 'claude');
-  await chooseAgentModel('codex', 'codex/second');
-  await chooseAgentModel('opentv-native', 'opendesign:two');
+  await chooseAgentModel(page, 'codex', 'codex/second');
+  for (const id of chatAgents) await chooseAgentModel(page, id, id + '/second');
+  await page.locator('[data-testid="home-agent-picker"]').click();
+  await page.locator('[data-picker-agent="opencode"]').click();
+  await page.locator('.otv-picker-model-main:has(.otv-picker-tag[data-tone="default"])').click();
+  await page.waitForSelector('[data-testid="home-agent-picker"][data-agent="opencode"][data-value="opencode"]');
+  await chooseAgentModel(page, 'claude', 'claude');
+  await chooseAgentModel(page, 'codex', 'codex/second');
+  await chooseAgentModel(page, 'opentv-native', 'opendesign:two');
   state.status = 402;
   state.chatGate = releaseChat.promise;
   state.error = { code: 'insufficient_balance', details: { reset_at: resetAt, recharge_url: rechargeUrl } };
@@ -709,11 +703,12 @@ test('browser login selects Link for the agent and canvas and both billing error
   );
   assert.equal(cloudLabels.length, 2);
   assert.ok(cloudLabels.every(label => label?.includes('opendesign:')));
-  const localAgentLabels = await page.$$eval(
+  const localAgentIds = await page.$$eval(
     '.otv-dock-popover .otv-mention-item[data-model-group="local-agent"]',
-    rows => rows.map(row => row.textContent),
+    rows => rows.map(row => row.getAttribute('data-testid')),
   );
-  assert.equal(localAgentLabels.length, 4);
+  assert.deepEqual(localAgentIds.sort(), ['claude', 'codex', 'hermes', 'opencode', 'pi', 'trae-cli']
+    .map(id => 'dock-local-agent-' + id));
   assert.equal(state.chats, 2);
   assert.ok(await page.$(`${card} a[href*="billing=plan"]`));
   await page.click('.otv-session-trigger-btn');

@@ -459,6 +459,8 @@ process.exit(1);
       await page.click('[data-testid="home-agent-picker"]');
       await page.waitForSelector('[data-picker-agent="trae-cli"]', { timeout: 10_000 });
       await page.waitForSelector('[data-picker-agent="codex"]', { timeout: 10_000 });
+      assert.ok(await page.$('[data-picker-agent="trae-cli"]:enabled'));
+      assert.ok(await page.$('[data-picker-agent="codex"]:enabled'));
       await new Promise((r) => setTimeout(r, 250));
       assert.deepEqual(
         await readSpawnLog(spawnLog),
@@ -470,6 +472,13 @@ process.exit(1);
       await page.goto(`${baseUrl}/settings/local`, { waitUntil: 'domcontentloaded', timeout: 20_000 });
       await page.waitForSelector('[data-testid="local-agent-item-codex"]', { timeout: 15_000 });
       await page.waitForSelector('[data-testid="local-agent-item-claude"]', { timeout: 15_000 });
+
+      await page.click('[data-testid="local-agent-item-trae-cli"]');
+      const detail = '[data-testid="settings-agents-panel"]';
+      const reason = await page.$eval(`${detail} .otv-sc-detail-title-row .otv-sc-pill`, el => el.textContent);
+      const defaultHint = await page.$eval('[data-testid="local-agent-item-trae-cli"]', el => el.getAttribute('title'));
+      assert.ok(reason && defaultHint?.endsWith(reason));
+      assert.equal((await page.$$(`${detail} .otv-sc-row-actions > .otv-sc-row-actions > button:disabled`)).length, 2);
 
       const codexStateBefore = await page.$eval(
         '[data-testid="local-agent-item-codex"]',

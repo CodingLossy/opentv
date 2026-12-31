@@ -87,7 +87,11 @@ export function preferredSceneModel(models: ModelDescriptor[]): ModelDescriptor 
   const eligible = models.filter(supportsSceneTakes);
   // Prefer a sound model with reference support and a transferable duration
   // range. The writer can still use any catalog model explicitly chosen.
-  for (const id of ['wan-2.7', 'doubao-seedance-2-5-260628', 'doubao-seedance-2-5-flash-261115']) {
+  for (const id of [
+    'wan-2.7',
+    'doubao-seedance-2-6-261215', 'doubao-seedance-2-6-flash-261215',
+    'doubao-seedance-2-5-260628', 'doubao-seedance-2-5-flash-261115',
+  ]) {
     const match = eligible.find(m => m.id === 'opendesign:' + id);
     if (match) return match;
   }

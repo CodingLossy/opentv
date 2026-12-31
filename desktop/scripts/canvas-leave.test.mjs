@@ -281,11 +281,52 @@ test('missing flush hook guards workspaces but allows the home page to close', a
 });
 
 test('switching distinguishes an unavailable editor from a rejected save', async () => {
-  const f = leaveFixture(async () => false, async () => assert.fail('No discard prompt'));
+  let prompt;
+  const window = { flushCanvasSaves(value) { prompt = value; return false; } };
+  const f = leaveFixture(async script => Function('window', 'return ' + script)(window), assert.fail);
   let available = false;
   const leave = guardCanvasLeave(f.win, () => false, async () => false, { canFlush: () => available });
   const run = () => leave('switch', () => assert.fail('Must not switch'));
   await assert.rejects(run(), { problem: 'busy' });
   available = true;
   await run();
+  assert.equal(prompt, false, 'a rejected switch must not hold recovery for a discard decision');
 });
+
+for (const decision of ['discard', 'stay', 'missing stay signal', 'missing discard signal']) {
+  test('service recovery during native reload respects ' + decision, async t => {
+    const { createCanvasSaves } = await import('../../web/src/store/canvasSaves.ts');
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const saves = createCanvasSaves();
+    let disk = 'original';
+    let offline = true;
+    saves.enqueue('p:a', async () => {
+      if (offline) throw new Error('offline');
+      disk = 'edited';
+    });
+    for (let i = 0; i < 4; i++) await saves.flush('p:a');
+    const window = {
+      flushCanvasSaves: saves.flushForNativeLeave,
+      discardCanvasDrafts: decision === 'missing discard signal' ? undefined : saves.nativePageHide,
+      cancelCanvasLeave: decision === 'missing stay signal' ? undefined : saves.cancelNativeLeave,
+    };
+    const dialog = Promise.withResolvers();
+    const choice = Promise.withResolvers();
+    const f = leaveFixture(async script => Function('window', 'return ' + script)(window), () => {
+      dialog.resolve();
+      return choice.promise;
+    });
+    const reload = f.leave('reload', () => {});
+    await dialog.promise;
+    offline = false;
+    await saves.resumeAfterRecovery();
+    t.mock.timers.tick(60_000);
+    assert.equal(disk, 'original');
+    choice.resolve(decision.includes('discard'));
+    await reload;
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(disk, decision === 'stay' ? 'edited' : 'original');
+    await saves.resumeAfterRecovery();
+    assert.equal(disk, decision === 'stay' ? 'edited' : 'original');
+  });
+}

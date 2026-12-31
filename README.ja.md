@@ -406,7 +406,12 @@ Stdio（`~/.opentv/run-mcp.mjs`）および Streamable HTTP（`http://127.0.0.1:
 | --- | --- | --- |
 | **[OpenDesign](https://github.com/nexu-io/open-design)** &amp; **[OpenGame](https://github.com/nexu-io/opengame)** | Apache-2.0 | 共通モデルゲートウェイ、Electron Sidecar、BYOA・MCP 基盤 |
 | **[React Flow (`@xyflow/react`)](https://github.com/xyflow/xyflow)** · **[MCP SDK](https://github.com/modelcontextprotocol/typescript-sdk)** · **[FFmpeg](https://ffmpeg.org/)** | MIT / LGPL | 無限キャンバスエンジン、22 Agent 連携、ローカル動画マスタリング |
+| **[Dexter-1](https://github.com/Steelman-Labs/dexter)** · **[Qwen2.5-VL](https://huggingface.co/Qwen/Qwen2.5-VL-7B-Instruct)** · **[sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)** · **[AmphionLive-1.0-9B](https://huggingface.co/AmphionLive/AmphionLive-1.0-9B-MLX-4bit)** | Apache-2.0 (AmphionLive: + MIT, OpenMDW-1.1) | OpenSkydive · 端末上でのポインター操作、画面理解、ストリーミング音声認識、全二重音声対話 |
+| **[MLX-VLM](https://github.com/Neywa-Labs/mlx-vlm)** · **[whisper.cpp](https://github.com/ggml-org/whisper.cpp)** | MIT | OpenSkydive · ローカルでの画像推論と Whisper モデルファイル |
+| **[SenseVoiceSmall](https://huggingface.co/FunAudioLLM/SenseVoiceSmall)** (FunAudioLLM / FunASR, Alibaba Group) | [FunASR Model License v1.1](https://github.com/QwenAudio/SenseVoice/blob/main/MODEL_LICENSE.md) | OpenSkydive · 多言語音声認識 |
+| **[LiveKit turn-detector](https://huggingface.co/livekit/turn-detector)** | [LiveKit Model License](https://huggingface.co/livekit/turn-detector/blob/main/LICENSE) | OpenSkydive · 発話終了の検出 |
 | **[Toonflow-app](https://github.com/HBAI-Ltd/Toonflow-app)** · **[WaooWaoo](https://github.com/waooAI/waoowaoo)** · **[BeefTV](https://github.com/glanderness/BeefTV)** · **[Nomi](https://github.com/aqm857886159/Nomi)** · **[open-ai-canvas](https://github.com/ddcat-ai/open-ai-canvas)** · **[infinite-canvas](https://github.com/basketikun/infinite-canvas)** · **[video-canvas](https://github.com/zaylora/video-canvas)** | コミュニティ参考 | ショートドラマ／漫劇パイプライン、無限キャンバス UX の着想（[`docs/REFERENCES.md`](docs/REFERENCES.md)） |
+| **[Freefall](https://github.com/walidboulanouar/freefall)** | MIT · コミュニティ参考 | OpenSkydive の音声・画面操作設計の参考（[`docs/REFERENCES.md`](docs/REFERENCES.md)） |
 | **コミュニティテンプレート制作者** | 原著作者に帰属 | テンプレートカタログ収録作品の原著作者・スタジオ・チャンネル一覧および修正／削除依頼（[`docs/TEMPLATE_CREDITS.md`](docs/TEMPLATE_CREDITS.md)） |
 
 ## コントリビューター

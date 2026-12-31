@@ -1,4 +1,4 @@
-import { normalizeAgentId } from '@shared/agent-selection';
+import { defaultAgentId, normalizeAgentId } from '@shared/agent-selection';
 
 export interface RememberedAgentSelection {
   agentId: string;
@@ -8,17 +8,18 @@ export interface RememberedAgentSelection {
 
 const LAST_AGENT_SELECTION_KEY = 'opentv.agent.lastSelection.v1';
 
+function trimmed(value: unknown) {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
 export function normalizeRememberedSelection(raw: unknown): RememberedAgentSelection | null {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  const rec = raw as Record<string, unknown>;
-  if (typeof rec.agentId !== 'string') return null;
-  const trimmedAgent = rec.agentId.trim();
-  if (!trimmedAgent) return null;
+  const rec = raw as Record<string, unknown> | null;
+  const trimmedAgent = trimmed(rec?.agentId);
+  if (!rec || !trimmedAgent) return null;
   const agentId = trimmedAgent === 'native' ? 'opentv-native' : normalizeAgentId(trimmedAgent);
-  const modelId =
-    typeof rec.modelId === 'string' && rec.modelId.trim() ? rec.modelId.trim() : undefined;
-  const reasoning =
-    typeof rec.reasoning === 'string' && rec.reasoning.trim() ? rec.reasoning.trim() : undefined;
+  if (defaultAgentId(agentId) !== agentId) return null;
+  const modelId = trimmed(rec.modelId);
+  const reasoning = trimmed(rec.reasoning);
   return {
     agentId,
     ...(modelId ? { modelId } : {}),
@@ -28,8 +29,7 @@ export function normalizeRememberedSelection(raw: unknown): RememberedAgentSelec
 
 export function readLastAgentSelection(): RememberedAgentSelection | null {
   try {
-    if (typeof localStorage === 'undefined') return null;
-    const raw = localStorage.getItem(LAST_AGENT_SELECTION_KEY);
+    const raw = globalThis.localStorage?.getItem(LAST_AGENT_SELECTION_KEY);
     if (!raw) return null;
     return normalizeRememberedSelection(JSON.parse(raw));
   } catch {
@@ -43,9 +43,7 @@ export function writeLastAgentSelection(
   const normalized = normalizeRememberedSelection(selection);
   if (!normalized) return null;
   try {
-    if (typeof localStorage !== 'undefined') {
-      localStorage.setItem(LAST_AGENT_SELECTION_KEY, JSON.stringify(normalized));
-    }
+    globalThis.localStorage?.setItem(LAST_AGENT_SELECTION_KEY, JSON.stringify(normalized));
   } catch {
     // Ignore storage quota or private-mode errors
   }

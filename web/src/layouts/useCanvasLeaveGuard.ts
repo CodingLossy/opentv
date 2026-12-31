@@ -8,6 +8,7 @@ import { confirmCanvasLeave, useAppStore } from '../store/useAppStore';
 declare global {
   interface Window {
     flushCanvasSaves?: typeof canvasSaves.flushAll;
+    cancelCanvasLeave?: typeof canvasSaves.cancelNativeLeave;
     discardCanvasDrafts?: typeof canvasSaves.nativePageHide;
   }
 }
@@ -38,10 +39,12 @@ export function useCanvasLeaveGuard() {
     const native = !hosted && getHost().available(nativeCanvasFlush);
     if (!hosted) window.flushCanvasSaves = native ? saves.flushForNativeLeave : saves.flushAll;
     // Page lifecycle events carry no confirmation of a native discard.
+    if (native) window.cancelCanvasLeave = saves.cancelNativeLeave;
     if (native) window.discardCanvasDrafts = saves.nativePageHide;
     window.addEventListener('beforeunload', saves.beforeUnload);
     return () => {
       if (!hosted) delete window.flushCanvasSaves;
+      if (native) delete window.cancelCanvasLeave;
       if (native) delete window.discardCanvasDrafts;
       window.removeEventListener('beforeunload', saves.beforeUnload);
     };

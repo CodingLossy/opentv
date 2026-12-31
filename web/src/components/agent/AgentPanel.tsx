@@ -66,7 +66,7 @@ import { publicSkillTrackingId } from '@shared/skill-catalog';
 import { api } from '@/api/client';
 import { GenerationModelMentions } from './GenerationModelMentions';
 import { ComposerAttachmentTray, FileKindIcon } from '@/components/common/ComposerAttachmentTray';
-import { useAgentTextModels } from '../../store/useAgentTextModels';
+import { canonicalAgentId, useAgentTextModels } from '../../store/useAgentTextModels';
 import { agentDraftKey, agentDraftScope, canvasKey, useAppStore } from '@/store/useAppStore';
 import { useSkillsStore } from '@/store/useSkillsStore';
 import { hasPendingSelection, saveAgentSelection } from '@/store/agentSend';
@@ -105,11 +105,6 @@ import slashSkillsCss from '../home/slash-skills.css?inline';
 type MentionTab = 'node' | 'entity' | 'model' | 'file';
 
 const EMPTY_SESSIONS: AgentSession[] = [];
-
-function canonicalAgentId(raw?: string): string {
-  if (!raw || raw === 'builtin' || raw === 'native') return 'opentv-native';
-  return raw;
-}
 
 export const AgentPanel: React.FC<{ dock: 'sidebar' | 'floating' }> = ({ dock }) => {
   const t = useI18n();
@@ -254,15 +249,15 @@ export const AgentPanel: React.FC<{ dock: 'sidebar' | 'floating' }> = ({ dock })
   // Draft agent/model/reasoning before a session exists
   const persistedDefault = lastAgentSelection ?? userSettings.defaultAgent;
   const defaultAgentId = canonicalAgentId(persistedDefault?.agentId);
-  const defaultReasoning = persistedDefault?.reasoning;
 
   const currentAgentId = canonicalAgentId(activeSession?.agentId ?? (blocked ? 'opentv-native' : defaultAgentId));
+  const sessionModelId = currentAgentId === 'opentv-native' && activeSession?.modelId === 'default'
+    ? undefined : activeSession?.modelId;
   const selection = useAgentTextModels(
     currentAgentId,
-    activeSession?.modelId && activeSession.modelId !== 'default' ? activeSession.modelId
-      : blocked?.modelId ?? (activeSession ? undefined : persistedDefault?.modelId),
+    sessionModelId ?? blocked?.modelId ?? (activeSession ? undefined : persistedDefault?.modelId),
     undefined,
-    'session',
+    activeSession || currentAgentId === 'opentv-native' ? 'session' : undefined,
   );
   const currentModelId = selection.selectedModelId;
   const [serviceChoice, setServiceChoice] = useState<{ sessionId: string; modelId: string }>();
@@ -283,7 +278,8 @@ export const AgentPanel: React.FC<{ dock: 'sidebar' | 'floating' }> = ({ dock })
           (m) => m.id === activeSession?.modelId && m.providerKind === 'atlascloud',
         )?.id
       : undefined;
-  const currentReasoning = activeSession?.reasoning ?? defaultReasoning;
+  const currentReasoning = activeSession?.reasoning ??
+    (currentAgentId === defaultAgentId ? persistedDefault?.reasoning : undefined);
   const currentMode: AgentExecutionMode = activeSession?.mode ?? draftMode;
   const currentPermissionMode: AgentPermissionMode =
     (activeSession ? activeSession.permissionMode : userSettings.permissionMode) ?? 'auto';
@@ -1047,7 +1043,7 @@ export const AgentPanel: React.FC<{ dock: 'sidebar' | 'floating' }> = ({ dock })
             choiceCardResponse: finalChoiceResponse,
             canvasId: ctx.activeCanvasId,
           },
-          { retryOf: rejected, launchAgentId: blocked ? ctx.currentAgentId : undefined, implicitModelId: ctx.currentModelId, onSetupAccepted: clearDraft, resumeRevision: ctx.task?.filled ? ctx.task.revision : undefined },
+          { retryOf: rejected, launchAgentId: ctx.currentAgentId, implicitModelId: ctx.currentModelId, onSetupAccepted: clearDraft, resumeRevision: ctx.task?.filled ? ctx.task.revision : undefined },
         );
         if (accepted) clearDraft();
         return accepted;
@@ -1056,7 +1052,7 @@ export const AgentPanel: React.FC<{ dock: 'sidebar' | 'floating' }> = ({ dock })
         setSending(false);
       }
     },
-    [startAgentTurn, scheduleScrollToBottom, setTask, blocked, rejected],
+    [startAgentTurn, scheduleScrollToBottom, setTask, rejected],
   );
 
   const handleCopyText = useCallback(

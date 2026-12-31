@@ -991,10 +991,7 @@ export function collectConsumedNodeMediaRefs(
   const effectiveNode = applyNodeOverrides(node, options.overrides);
   if (!['image', 'video', 'editor'].includes(effectiveNode.type)) return [];
 
-  const incomingEntries = getOrderedIncomingEntries(canvas, effectiveNode.id);
-  if (canvas && effectiveNode.type === 'image' && options.editImagesOnly) {
-    incomingEntries.sort((a, b) => canvas.nodes.indexOf(a.source) - canvas.nodes.indexOf(b.source));
-  }
+  const incomingEntries = getOrderedIncomingEntries(canvas, effectiveNode.id, options.editImagesOnly ? effectiveNode.type : undefined);
   const planned = options.plannedUpstreamNodeIds;
   const imageEntries: Array<{
     key: string;

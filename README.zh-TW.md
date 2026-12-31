@@ -497,7 +497,12 @@ OpenTV 提供**超過 210 種可直接改編的影片範本**，涵蓋短劇、�
 | --- | --- | --- |
 | **[OpenDesign](https://github.com/nexu-io/open-design)** &amp; **[OpenGame](https://github.com/nexu-io/opengame)** | Apache-2.0 | 共用模型閘道、Electron 輔助程序、BYOA 和 MCP 基礎架構 |
 | **[React Flow (`@xyflow/react`)](https://github.com/xyflow/xyflow)** · **[MCP SDK](https://github.com/modelcontextprotocol/typescript-sdk)** · **[FFmpeg](https://ffmpeg.org/)** | MIT / LGPL | 無限畫布節點圖、22 種代理工具的 MCP 通訊協定，以及本機母帶製作 |
+| **[Dexter-1](https://github.com/Steelman-Labs/dexter)** · **[Qwen2.5-VL](https://huggingface.co/Qwen/Qwen2.5-VL-7B-Instruct)** · **[sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)** · **[AmphionLive-1.0-9B](https://huggingface.co/AmphionLive/AmphionLive-1.0-9B-MLX-4bit)** | Apache-2.0 (AmphionLive: + MIT, OpenMDW-1.1) | OpenSkydive · 本機游標定位、螢幕理解、串流語音辨識與全雙工語音對話 |
+| **[MLX-VLM](https://github.com/Neywa-Labs/mlx-vlm)** · **[whisper.cpp](https://github.com/ggml-org/whisper.cpp)** | MIT | OpenSkydive · 本機視覺推論與 Whisper 模型檔案 |
+| **[SenseVoiceSmall](https://huggingface.co/FunAudioLLM/SenseVoiceSmall)** (FunAudioLLM / FunASR, Alibaba Group) | [FunASR Model License v1.1](https://github.com/QwenAudio/SenseVoice/blob/main/MODEL_LICENSE.md) | OpenSkydive · 多語言語音辨識 |
+| **[LiveKit turn-detector](https://huggingface.co/livekit/turn-detector)** | [LiveKit Model License](https://huggingface.co/livekit/turn-detector/blob/main/LICENSE) | OpenSkydive · 發言結束偵測 |
 | **[Toonflow-app](https://github.com/HBAI-Ltd/Toonflow-app)** · **[WaooWaoo](https://github.com/waooAI/waoowaoo)** · **[BeefTV](https://github.com/glanderness/BeefTV)** · **[Nomi](https://github.com/aqm857886159/Nomi)** · **[open-ai-canvas](https://github.com/ddcat-ai/open-ai-canvas)** · **[infinite-canvas](https://github.com/basketikun/infinite-canvas)** · **[video-canvas](https://github.com/zaylora/video-canvas)** | 社群參考專案 | 為短劇及動態漫畫製作流程、畫布與分鏡操作提供靈感 ([`docs/REFERENCES.md`](docs/REFERENCES.md)) |
+| **[Freefall](https://github.com/walidboulanouar/freefall)** | MIT · 社群參考專案 | OpenSkydive · 語音與螢幕操控設計參考 ([`docs/REFERENCES.md`](docs/REFERENCES.md)) |
 | **社群範本創作者** | 原作者 | 範本目錄中原創者、工作室與頻道的署名，以及申請更正或移除的方式（[`docs/TEMPLATE_CREDITS.md`](docs/TEMPLATE_CREDITS.md)） |
 
 ## 貢獻者

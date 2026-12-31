@@ -2695,7 +2695,7 @@ export class ProviderService {
     });
     currentGeneration()?.resolved(model.id, provider.id, provider.kind);
     checkProviderSupport(provider, 'image', model.id);
-    const { checkMaskDestination, withConsistencyImages } = await import('./image-references.ts');
+    const { checkMaskDestination, firstFalImage, withConsistencyImages } = await import('./image-references.ts');
     checkMaskDestination(provider, model, req.resolvedMask);
     if (provider.kind === 'runway') return (await import('./runway.ts')).upscale(req, provider, this.configPath);
     if (req.upscaleReview) throw new NodeValidationError('Runway provider changed.');
@@ -2812,7 +2812,7 @@ export class ProviderService {
         model: model.id,
         modality: 'image',
         prompt: req.prompt,
-        image: req.referenceImages?.[0],
+        image: firstFalImage(req.referenceImages),
         extraParams: req.extraParams,
         baseUrl: provider.baseUrl,
         signal: req.signal,

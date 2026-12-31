@@ -1760,14 +1760,13 @@ function parseOpenDesignCapabilities(
   };
 }
 
-// Video models whose output geometry follows the input first_frame/last_frame image;
-// AMR enforces omitting `ratio` or setting `ratio: "adaptive"` when frame inputs are attached.
-const FIRST_FRAME_RATIO_VIDEO_MODELS = new Set([
-  'wan-2.7',
-  'doubao-seedance-2-5-260628',
-  'doubao-seedance-2-5-flash-261115',
-  'kling-4.5-preview',
-]);
+const SEEDANCE_25 = ['doubao-seedance-2-5-260628', 'doubao-seedance-2-5-flash-261115'];
+const SEEDANCE_26 = ['doubao-seedance-2-6-261215', 'doubao-seedance-2-6-flash-261215'];
+
+// Standalone references require catalog confirmation on these models.
+const REFERENCE_REQUIRES_CATALOG = new Set(['wan-2.7', ...SEEDANCE_25, 'kling-4.5-preview']);
+// AMR requires an adaptive or omitted ratio when a first or last frame sets the geometry.
+const FIRST_FRAME_RATIO_VIDEO_MODELS = new Set(['wan-2.7', ...SEEDANCE_25, ...SEEDANCE_26, 'kling-4.5-preview']);
 
 // Video models that always generate native audio and reject `generate_audio: false`.
 const ALWAYS_ON_AUDIO_VIDEO_MODELS = new Set(['magi-2']);
@@ -1775,13 +1774,9 @@ const ALWAYS_ON_AUDIO_VIDEO_MODELS = new Set(['magi-2']);
 // Video models whose AMR input schema does not accept a `generate_audio` field.
 const NO_AUDIO_PARAM_VIDEO_MODELS = new Set(['wan-2.7']);
 
-// Video models known to produce native audio output.
 const NATIVE_AUDIO_VIDEO_MODELS = new Set([
-  'doubao-seedance-2-5-260628',
-  'doubao-seedance-2-5-flash-261115',
-  'magi-2',
-  'wan-2.7',
-  'happywan',
+  ...SEEDANCE_25, ...SEEDANCE_26, 'magi-2', 'wan-2.7',
+  'happywan', 'happywan-prime', 'wan3.0-video', 'wan3.0-video-prime',
 ]);
 
 function buildOpenDesignParamSpecs(
@@ -2940,10 +2935,8 @@ function checkVideoImages(modelId: string, frames: number, references: number, m
   const limitError = videoImageLimitError(modelId, frames + references, model);
   if (limitError) throw new Error(limitError);
   if (
-    references > 0 &&
-    !frames &&
-    !hasVideoInput &&
-    (FIRST_FRAME_RATIO_VIDEO_MODELS.has(modelId) || isLiteModelId(modelId)) &&
+    references > 0 && !frames && !hasVideoInput &&
+    (REFERENCE_REQUIRES_CATALOG.has(modelId) || isLiteModelId(modelId)) &&
     !model?.supportedModes?.includes('reference-to-video')
   ) {
     throw new Error(
@@ -2997,7 +2990,7 @@ export function buildOpenDesignVideoPayload(
   const followsFrame = frameCount > 0 && FIRST_FRAME_RATIO_VIDEO_MODELS.has(opts.modelId);
   let effectiveRatio: string | undefined;
   const trimmedAspect = opts.aspectRatio?.trim();
-  const supportsAdaptive = Boolean(caps?.aspectRatios?.includes('adaptive'));
+  const supportsAdaptive = caps?.aspectRatios?.includes('adaptive') || (followsFrame && SEEDANCE_26.includes(opts.modelId));
   // Keep the Director's cinema frame on the node. For restyle models without
   // that exact ratio, follow the source video instead of forcing a 16:9 default.
   const followsCinemaSource = trimmedAspect === '2.39:1' && videos.length > 0 &&
@@ -3138,7 +3131,8 @@ export async function generateOpenDesignVideo(opts: OpenDesignVideoOptions): Pro
   const uniqueRefs = dedupeOpenDesignVideoReferenceImages(opts);
   const frameCount = Number(Boolean(opts.image) && !treatFirstImageAsStyleRef) + Number(Boolean(opts.lastImage));
   const referenceCount = uniqueRefs.length + Number(Boolean(opts.image) && treatFirstImageAsStyleRef);
-  checkVideoImages(modelId, frameCount, referenceCount);
+  // Only mixed frame/reference conflicts can be rejected before loading the catalog.
+  if (frameCount && referenceCount) checkVideoImages(modelId, frameCount, referenceCount);
   const scopeOpts: GetAccountStatusOptions | undefined =
     opts.workspaceId || opts.workspaceByUser
       ? { workspaceId: opts.workspaceId, workspaceByUser: opts.workspaceByUser }
