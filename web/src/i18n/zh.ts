@@ -38,6 +38,9 @@ export const zh = {
     confirm: '服务可能收费。确认发送这两份素材进行唇形同步？',
     unavailable: '请选择已配置且支持视频和配音输入的唇形同步服务与模型。',
   },
+  falReferencePlan: (first: string | undefined, omitted: string) => first
+    ? `此 Fal 通道仅提交一张参考图。预计采用首图「${first}」，不提交「${omitted}」的角色图。`
+    : `本次 Fal 文生图计划只提交文字，不提交「${omitted}」的角色图。`,
   imageExpand: {
     action: 'AI 扩图',
     hint: '拖动边缘或四角，或选择画幅比例。原图内容保持不变，AI 只绘制四周的新区域。',

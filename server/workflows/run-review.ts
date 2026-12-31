@@ -65,9 +65,7 @@ export async function matchesOrderImages(store: ProjectStore, project: ProjectMe
 
 // Images use canvas order. Other nodes read wires in spatial order.
 export function executionEntries(canvas: CanvasDocument, node: CanvasNode) {
-  if (node.type !== 'image') return getOrderedIncomingEntries(canvas, node.id);
-  const edges = canvas.edges.filter(edge => edge.target === node.id);
-  return canvas.nodes.flatMap(source => edges.filter(edge => edge.source === source.id).map(edge => ({ edge, source })));
+  return getOrderedIncomingEntries(canvas, node.id, node.type);
 }
 
 // Exclude execution state and the available versions. Editing the request, its incoming

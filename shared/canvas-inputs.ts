@@ -36,6 +36,11 @@ export function upstreamTextParts(
   return parts;
 }
 
+export function splitImageReferences(directPaths: string[], uniqueReferences: string[]) {
+  const direct = new Set(directPaths);
+  return { imagePaths: [...direct], consistencyImagePaths: uniqueReferences.filter(path => !direct.has(path)) };
+}
+
 export function assetEntryKey(ref: AssetRef): string {
   return ref.relativePath?.trim() || '';
 }

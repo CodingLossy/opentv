@@ -161,8 +161,14 @@ export function collectCanvasMediaRefs(
 export function getOrderedIncomingEntries(
   canvas: Pick<CanvasDocument, 'nodes' | 'edges'> | undefined,
   nodeId: string,
+  targetType?: CanvasNode['type'],
 ): Array<{ edge: CanvasDocument['edges'][number]; source: CanvasNode }> {
   if (!canvas) return [];
+  if (targetType === 'image') {
+    // Preserve canvas order across sources and wire order within each source.
+    const edges = canvas.edges.filter(edge => edge.target === nodeId);
+    return canvas.nodes.flatMap(source => edges.filter(edge => edge.source === source.id).map(edge => ({ edge, source })));
+  }
   const byId = new Map(canvas.nodes.map((n) => [n.id, n]));
   return canvas.edges
     .filter((edge) => edge.target === nodeId)

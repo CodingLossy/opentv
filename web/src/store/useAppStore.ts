@@ -6,6 +6,7 @@ import type { LoginError } from '../../../shared/account-login.ts';
 import { initialRuntimeConfig, type RuntimeConfig } from '@shared/runtime-config';
 import type { RunConfirmation, RunReview } from '@shared/run-review';
 import type { MediaHealthMap } from '@shared/media-refs';
+import { uncheckedMediaHealth } from '@shared/media-health';
 import type { AgentContext, PendingSelection, SendOptions } from './agentSend';
 import { getHost, nativeTheme } from '../host';
 import type { BillingSummary, HostError } from '@opendesignai/contracts';
@@ -784,6 +785,7 @@ export interface AppState extends ConfirmationState {
 
   projectAssets: Record<string, AssetItem[]>;
   canvasMediaHealth: Record<string, MediaHealthMap>;
+  getCheckedMediaHealth: (key: string) => MediaHealthMap | undefined;
   cachedTemplateVideos?: Record<string, ReadonlySet<string>>;
   allAssets: AssetItem[];
   userPresets: MaterialPreset[];
@@ -1413,17 +1415,9 @@ function createAppStore(
   const takeSelectionSeqByNode = new Map<string, number>();
   const mediaHealthSeq = new Map<string, number>();
   let nextHealthSeq = 0;
-  const hasCanvasMediaRef = (doc?: CanvasDocument) =>
-    Boolean(
-      doc &&
-        (doc.consistencyLock?.locked ||
-          doc.nodes.some(
-            (n) =>
-              n?.data &&
-              (n.data.imageMask || n.data.inputAssets?.length ||
-                n.data.outputAssets?.length || n.data.stage3d?.cameras?.length),
-          )),
-    );
+  const hasCanvasMediaRef = (doc: CanvasDocument) => doc.consistencyLock?.locked ||
+    doc.nodes.some(n => n?.data && (n.data.imageMask || n.data.inputAssets?.length ||
+      n.data.outputAssets?.length || n.data.stage3d?.cameras?.length));
   let modelRequest = 0;
   let cloudBalanceRefreshTimer: ReturnType<typeof setTimeout> | null = null;
   function cancelCloudBalanceRefresh(): void {
@@ -1703,6 +1697,7 @@ function createAppStore(
 
   projectAssets: {},
   canvasMediaHealth: {},
+  getCheckedMediaHealth: key => mediaHealthSeq.has(key) ? uncheckedMediaHealth : get().canvasMediaHealth[key],
   allAssets: [],
   userPresets: readStoredPresets(preferences),
 
@@ -1999,7 +1994,7 @@ function createAppStore(
           activeCanvasId: targetCanvasId,
           viewMode: 'canvas',
           canvases: { ...state.canvases, ...canvasMap },
-          canvasMediaHealth: { ...state.canvasMediaHealth, [key]: {} },
+          canvasMediaHealth: { ...state.canvasMediaHealth, [key]: uncheckedMediaHealth },
           selectedNodeId: null,
           groupSelection: false,
           selectedNodeIds: [],
@@ -2239,7 +2234,7 @@ function createAppStore(
           projects: state.projects.map(p => p.id === projectId ? { ...p, activeCanvasId: canvasId } : p),
           viewMode: opts?.preserveViewMode ? state.viewMode : 'canvas',
           canvases: { ...state.canvases, [key]: canvas },
-          canvasMediaHealth: { ...state.canvasMediaHealth, [key]: {} },
+          canvasMediaHealth: { ...state.canvasMediaHealth, [key]: uncheckedMediaHealth },
           selectedNodeId: null,
           groupSelection: false,
           selectedNodeIds: [],
@@ -3470,12 +3465,15 @@ function createAppStore(
     const targetCanvas = canvasOverride ?? get().canvases[key];
     const seq = ++nextHealthSeq;
     mediaHealthSeq.set(key, seq);
+    // Notify checked-only readers without clearing existing diagnostics used by run validation.
+    set({});
     try {
       const { mediaHealth, cachedTemplateVideos } = targetCanvas && !hasCanvasMediaRef(targetCanvas)
         ? { mediaHealth: {}, cachedTemplateVideos: [] }
         : await api.checkCanvasMediaHealth(projectId, canvasId, canvasOverride ? { canvas: canvasOverride } : undefined,
             AbortSignal.any([signal, AbortSignal.timeout(6000)]));
       if (!signal.aborted && mediaHealthSeq.get(key) === seq) {
+        mediaHealthSeq.delete(key);
         set(state => ({
           canvasMediaHealth: { ...state.canvasMediaHealth, [key]: mediaHealth },
           cachedTemplateVideos: { ...state.cachedTemplateVideos, [key]: new Set(cachedTemplateVideos) },

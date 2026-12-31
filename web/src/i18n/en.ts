@@ -38,6 +38,9 @@ export const en = {
     confirm: 'The service may charge for this task. Send both files for Lip-Sync?',
     unavailable: 'Choose a configured Lip-Sync service and model that accept video and voice input.',
   },
+  falReferencePlan: (first: string | undefined, omitted: string) => first
+    ? `This Fal request allows one reference image. We plan to send the first image (${first}) and omit the character images for ${omitted}.`
+    : `We plan to send only text to Fal, without the character images for ${omitted}.`,
   imageExpand: {
     action: 'AI expand',
     hint: 'Drag an edge or a corner, or pick a ratio. The picture you have stays as it is; AI paints the area around it.',

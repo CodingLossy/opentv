@@ -120,6 +120,9 @@ const ja = { ...en, extractFrame: extractFrameCopy['ja-JP'], creationFailure: cr
   invalidScultaOutput: (format: string) => `生成された ${format} ファイルの形式が無効なため保存されませんでした。モデリングツールのバージョンを確認して再試行してください。`,
   emptyScultaOutput: (format: string) => `生成された ${format} ファイルが空のため保存されませんでした。モデルを確認して再試行してください。`,
   plugins: { ...en.plugins, repair: '修復', verifyFailed: '設定は完了しましたが、接続の検証に失敗しました', staleSession: 'HTTP セッションの認証情報またはアドレスが無効です。「修復」を選んでこのアプリに再接続してください。' },
+  falReferencePlan: (first: string | undefined, omitted: string) => first
+    ? `今回の Fal リクエストでは参照画像は1枚までです。先頭の「${first}」を送信し、${omitted}のキャラクター画像は除外する予定です。`
+    : `今回は Fal にテキストのみを送信し、${omitted}のキャラクター画像は除外する予定です。`,
   scriptShots: scriptShots['ja-JP'],
   desktopControls: { projects: '開いているプロジェクト', model: 'モデル名', script: 'モデリングスクリプト' },
   openskydive: openskydiveJa,
@@ -213,6 +216,9 @@ const ko = { ...en, extractFrame: extractFrameCopy['ko-KR'], creationFailure: cr
   invalidScultaOutput: (format: string) => `생성된 ${format} 파일 형식이 잘못되어 저장되지 않았습니다. 모델링 도구 버전을 확인하고 다시 시도하세요.`,
   emptyScultaOutput: (format: string) => `생성된 ${format} 파일이 비어 있어 저장되지 않았습니다. 모델을 확인하고 다시 시도하세요.`,
   plugins: { ...en.plugins, repair: '복구', verifyFailed: '설정은 완료되었지만 연결 확인에 실패했습니다', staleSession: 'HTTP 세션 인증 정보 또는 주소가 유효하지 않습니다. ‘복구’를 선택해 이 앱에 다시 연결하세요.' },
+  falReferencePlan: (first: string | undefined, omitted: string) => first
+    ? `이번 Fal 요청에는 참조 이미지 한 장만 보낼 수 있습니다. 첫 이미지 ‘${first}’만 보내고 ${omitted}의 캐릭터 이미지는 제외할 예정입니다.`
+    : `이번에는 Fal에 텍스트만 보내고 ${omitted}의 캐릭터 이미지는 제외할 예정입니다.`,
   scriptShots: scriptShots['ko-KR'],
   desktopControls: { projects: '열린 프로젝트', model: '모델 이름', script: '모델링 스크립트' },
   openskydive: openskydiveKo,

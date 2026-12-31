@@ -8,7 +8,7 @@ import { classifyNodeStatusPatch, finishUnstartedJob, retainOrderState, settledI
 import { inputImageMessage, inputImageCode } from '../../shared/content-policy.ts';
 import { imageInputSnapshot, sameImageInputs } from '../../shared/rejected-image.ts';
 import type { ReferenceReview } from '../../shared/video-references.ts';
-import { referencePlan, withReferenceDependencies } from '../../shared/canvas-inputs.ts';
+import { referencePlan, splitImageReferences, withReferenceDependencies } from '../../shared/canvas-inputs.ts';
 import { usesRunway } from '../../shared/runway.ts';
 import { imageAspectRatio } from '../../shared/image-ratios.ts';
 import { imageOrigin, plannedInputPaths, resolveEditInputs, type ImageEditInputs } from './image-inputs.ts';
@@ -1532,15 +1532,14 @@ export class WorkflowExecutor {
     if (node.type === 'image') {
       const imageMode = normalizeImageMode(node.data.mode, node.data.model);
       // Optional lock images must not force an edit model or mask a missing direct input.
-      const direct = new Set(upstream.directImagePaths);
-      const imagePaths = imageMode === 'upscale' && !usesRunway(node.data) ? upstream.directImagePaths : [...direct];
-      const consistencyImagePaths = imageMode === 'upscale' ? [] : upstream.referenceImagePaths.filter(path => !direct.has(path));
+      const refs = splitImageReferences(upstream.directImagePaths, imageMode === 'upscale' ? [] : upstream.referenceImagePaths);
+      const imagePaths = imageMode === 'upscale' && !usesRunway(node.data) ? upstream.directImagePaths : refs.imagePaths;
       return {
         mode: node.data.mode || imageMode,
         hasReferenceImages: imagePaths.length > 0,
         imagePaths,
         ...upstream.editInputs,
-        consistencyImagePaths,
+        consistencyImagePaths: refs.consistencyImagePaths,
         missingImageInput: upstream.missingImageInput,
         aspectRatio: imageAspectRatio(node.data.aspectRatio, project.aspectRatio),
       };
