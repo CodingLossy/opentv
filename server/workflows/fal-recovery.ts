@@ -7,7 +7,7 @@ import type { GenerationGateway } from './execution-provider.ts';
 import { validateMediaFile } from '../media/validate-media.ts';
 import { NodeValidationError } from '../../shared/node-validation.ts';
 import { MediaNodeBusyError, VideoPendingError, VideoRecoveryAccessError } from '../providers/errors.ts';
-import { ExecutionReceipt, ExecutionRevision } from './execution-guard.ts';
+import { ExecutionReceipt, type ExecutionRevision } from './execution-guard.ts';
 import { captureRunInputs, fingerprint, takeFingerprints } from './run-review.ts';
 import { finishFalDelivery, selection, trustedProject, updateFalOrder, validateFalOrder } from './fal-orders.ts';
 import { deliveredVideoTake, restoredVideoPatch, saveVideoOutputs } from './video-output.ts';
@@ -42,7 +42,7 @@ async function originalInputs(store: ProjectStore, project: ProjectMetadata, can
   node: CanvasNode, order: VideoOrder, allowed?: ProjectAccess) {
   if (order.supersededBy || node.data.stale || !order.fal?.inputDigest) return false;
   try {
-    const inputs = await captureRunInputs(store, project, canvas, node, allowed);
+    const inputs = await captureRunInputs(store, project, canvas, node, allowed, undefined, undefined, true);
     return fingerprint(inputs) === order.fal.inputDigest;
   } catch {
     // fail-open: inaccessible or changed inputs prohibit applying a result, but history is still useful.
@@ -73,7 +73,7 @@ function selected(node: CanvasNode, take: NodeTake) {
   const data = node.data;
   return data.takeHistory?.at(data.activeTakeIndex ?? -1)?.id === take.id &&
     data.outputAssets?.length === take.outputAssets?.length &&
-    take.outputAssets?.every((ref, index) => data.outputAssets?.[index]?.id === ref.id);
+    !!take.outputAssets?.every((ref, index) => data.outputAssets?.[index]?.id === ref.id);
 }
 
 function draft(node: CanvasNode) {
@@ -82,26 +82,58 @@ function draft(node: CanvasNode) {
   return JSON.stringify(data);
 }
 
-// A user may have edited or switched takes during the first queue wait as well.
-// Compare the stored draft separately from request-only overrides.
-export async function prepareFalAttachment(store: ProjectStore, projectId: string, order: VideoOrder,
-  original: CanvasNode, submitted: CanvasNode, take: NodeTake, revision: ExecutionRevision, allowed?: ProjectAccess) {
-  const project = await store.getProject(projectId);
-  const canvas = await store.getCanvas(projectId, order.canvasId);
-  const current = canvas.nodes.find(n => n.id === order.nodeId && n.type === 'video');
-  if (!current || current.data.lastJobId !== order.jobId || originalTake(current, order)) throw new MediaNodeBusyError();
-  const commit = revision.current ? revision : new ExecutionRevision(canvas.revision);
-  const unchanged = !current.data.stale && draft(current) === draft(original) &&
-    await originalInputs(store, project, canvas, { ...submitted, data: { ...submitted.data, stale: false } }, order, allowed);
-  if (unchanged) return { commit };
-  const history = !!current.data.takeHistory?.length;
+// A mixed retry can include both a lookup and already delivered independent
+// shots. Only reuse the selected, intact output of the unchanged Fal request.
+export async function completedFalShots(store: ProjectStore, project: ProjectMetadata, canvas: CanvasDocument,
+  nodes: CanvasNode[], allowed?: ProjectAccess) {
+  const completed = new Set<string>();
+  for (const node of nodes) {
+    if (node.type !== 'video') continue;
+    const order = project.videoOrders?.findLast(o => o.canvasId === canvas.id && o.nodeId === node.id);
+    if (order?.status !== 'saved' || order.fal?.delivery !== 'applied') continue;
+    // Only a changed request warrants generation. A stale flag or a take switch
+    // can prevent reuse without changing the inputs the user already paid for.
+    if (!order.fal.inputDigest) throw new MediaNodeBusyError(undefined, true);
+    const inputs = await captureRunInputs(store, project, canvas, node, allowed, undefined, undefined, true);
+    if (fingerprint(inputs) !== order.fal.inputDigest) continue;
+    if (order.supersededBy || node.data.stale || node.data.status !== 'completed' || order.jobId !== node.data.lastJobId) {
+      throw new MediaNodeBusyError(undefined, true);
+    }
+    try {
+      const take = originalTake(node, order);
+      if (take && selected(node, take) && await checkFalOutputs(store, project.id, order, take) &&
+          await ownsSlots(store, project, order, take)) {
+        completed.add(node.id);
+        continue;
+      }
+    } catch (error) {
+      if (error instanceof MediaNodeBusyError) throw new MediaNodeBusyError(error, true);
+      throw error;
+    }
+    throw new MediaNodeBusyError(undefined, true);
+  }
+  return completed;
+}
+
+// Run inside mutateCanvas, after sibling writes. Compare the stored draft
+// separately from request-only overrides, using the same snapshot for the wires.
+export function prepareFalAttachment(store: ProjectStore, projectId: string, order: VideoOrder,
+  original: CanvasNode, submitted: CanvasNode, take: NodeTake, complete: (node: CanvasNode) => Partial<CanvasNode['data']>,
+  allowed?: ProjectAccess) {
+  let delivery: 'history_only' | 'needs_review' | undefined;
   return {
-    commit, status: history ? settledIdleStatus(current) : 'waiting' as const,
-    delivery: history ? 'history_only' as const : 'needs_review' as const,
-    patch(node: CanvasNode) {
-      if (draft(current) !== draft(node)) throw new MediaNodeBusyError();
-      return history ? restoredVideoPatch(node.data, { ...order, take }, take.outputAssets,
-        take.outputMetadataSource, { historyOnly: true }) : { errorCode: node.data.errorCode, batchWarning: node.data.batchWarning };
+    get delivery() { return delivery; },
+    async patch(current: CanvasNode, canvas: CanvasDocument): Promise<Partial<CanvasNode['data']>> {
+      if (current.type !== 'video' || current.data.lastJobId !== order.jobId || originalTake(current, order) ||
+          (allowed && !allowed(projectId))) throw new MediaNodeBusyError();
+      const unchanged = !current.data.stale && draft(current) === draft(original) &&
+        selection(current) === order.fal?.selectionAtSubmit && await originalInputs(store, await store.getProject(projectId),
+          canvas, { ...submitted, data: { ...submitted.data, stale: false } }, order, allowed);
+      delivery = unchanged ? undefined : current.data.takeHistory?.length ? 'history_only' : 'needs_review';
+      if (!delivery) return complete(current);
+      if (delivery === 'needs_review') return { status: 'waiting', errorCode: current.data.errorCode, batchWarning: current.data.batchWarning };
+      return { status: settledIdleStatus(current), ...restoredVideoPatch(current.data, { ...order, take },
+        take.outputAssets, take.outputMetadataSource, { historyOnly: true }) };
     },
   };
 }
@@ -121,8 +153,9 @@ export async function verifyFalAttachment(store: ProjectStore, projectId: string
   }
 }
 
-type Write = (projectId: string, canvasId: string, id: string, status: NodeStatus | ((n: CanvasNode) => NodeStatus),
-  patch: (node: CanvasNode) => Partial<CanvasNode['data']>, owner: undefined, revision: ExecutionRevision) => Promise<CanvasDocument>;
+type Write = (projectId: string, canvasId: string, id: string, status: NodeStatus,
+  patch: (node: CanvasNode, canvas: CanvasDocument) => Promise<Partial<CanvasNode['data']> | null>,
+  owner: undefined, revision: ExecutionRevision) => Promise<CanvasDocument>;
 
 export async function restoreFalOrder(store: ProjectStore, gateway: GenerationGateway, project: ProjectMetadata,
   order: VideoOrder, revision: ExecutionRevision, write: Write, propagate: (canvas: CanvasDocument) => Promise<CanvasDocument>,
@@ -153,24 +186,33 @@ export async function restoreFalOrder(store: ProjectStore, gateway: GenerationGa
       await finishFalDelivery(store, projectId, order, delivery);
     }
     await receipt.finishRecovered(order.jobId ?? order.id, order.completionDigest);
+    // A sibling may have committed while the order and receipt were settling.
+    if (!revision.current) canvas = await store.getCanvas(projectId, canvasId);
     if (outstanding) emitEvent({ type: 'canvas:updated', projectId, canvasId, payload: { canvas } });
     return { status: 'saved', delivery, canvas };
   };
-  const find = () => {
-    const node = canvas.nodes.find(n => n.type === 'video' && n.id === nodeId);
-    if (!node) throw new MediaNodeBusyError();
-    return node;
-  };
-  let node = find();
+  const node = canvas.nodes.find(n => n.type === 'video' && n.id === nodeId);
+  if (!node) throw new MediaNodeBusyError();
   const existing = originalTake(node, order);
+  const canApply = async (current: CanvasNode, latest: CanvasDocument) => {
+    signal?.throwIfAborted();
+    if (current.type !== 'video' || current.data.lastJobId !== node.data.lastJobId ||
+        JSON.stringify(originalTake(current, order)) !== JSON.stringify(existing) ||
+        (allowed && !allowed(projectId))) throw new MediaNodeBusyError();
+    return current.data.lastJobId === order.jobId &&
+      (existing ? selected(current, existing) : selection(current) === order.fal?.selectionAtSubmit) &&
+      await originalInputs(store, await store.getProject(projectId), latest, current, order, allowed);
+  };
   if (existing && (!existing.outputDigest || !order.fal?.expectedOutputCount ||
       (existing.outputAssets?.length ?? 0) > order.fal.expectedOutputCount ||
       !await ownsSlots(store, project, order, existing))) return review();
   if (existing && await checkFalOutputs(store, projectId, order, existing)) {
-    const delivery = selected(node, existing) && await originalInputs(store, project, canvas, node, order, allowed)
-      ? 'applied' : 'history_only';
-    if ((await store.getCanvas(projectId, canvasId)).revision !== canvas.revision) throw new MediaNodeBusyError();
-    return settle(delivery);
+    let applied = false;
+    canvas = await write(projectId, canvasId, nodeId, 'completed', async (current, latest) => {
+      applied = await canApply(current, latest);
+      return null;
+    }, undefined, revision);
+    return settle(applied ? 'applied' : 'history_only');
   }
   if (order.status === 'saved' || !order.taskId || !order.fal?.route || !gateway.recoverFalVideo) return review();
   const outputs = await gateway.recoverFalVideo(order, patch => updateFalOrder(store, projectId, order, patch), signal);
@@ -180,13 +222,11 @@ export async function restoreFalOrder(store: ProjectStore, gateway: GenerationGa
   }
   if (outputs.length !== order.fal.expectedOutputCount || !outputs.length) return review();
   signal?.throwIfAborted();
-  canvas = await store.getCanvas(projectId, canvasId);
-  node = find();
-  if (JSON.stringify(originalTake(node, order)) !== JSON.stringify(existing)) return review();
-  const snapshot = JSON.stringify(node.data);
-  let historyOnly = !await originalInputs(store, await store.getProject(projectId), canvas, node, order, allowed) ||
-    (existing ? !selected(node, existing) : selection(node) !== order.fal.selectionAtSubmit);
-  if (historyOnly && !node.data.takeHistory?.length) return review();
+  // Avoid saving an unusable first take. The locked check below is authoritative.
+  const snapshot = await store.getCanvas(projectId, canvasId);
+  const target = snapshot.nodes.find(n => n.id === nodeId && n.type === 'video');
+  if (!target || JSON.stringify(originalTake(target, order)) !== JSON.stringify(existing)) return review();
+  if (!target.data.takeHistory?.length && !await canApply(target, snapshot)) return review();
   if (existing) {
     const digest = hash('sha256', JSON.stringify(outputs.map(out => ['video', hash('sha256', out.buffer)])));
     if (digest !== existing.outputDigest) return review();
@@ -201,19 +241,18 @@ export async function restoreFalOrder(store: ProjectStore, gateway: GenerationGa
   const saved = await saveVideoOutputs(store, projectId, canvasId, nodeId, order.take, outputs);
   const hashes = await takeFingerprints(store, projectId, order.fal.inputDigest, saved.outputAssets, allowed);
   const take = { ...order.take, ...saved, ...hashes };
-  if (!historyOnly) historyOnly = !await originalInputs(store, await store.getProject(projectId), canvas, node, order, allowed);
-  if (historyOnly && !node.data.takeHistory?.length) return review();
-  // Launch-only UI revisions still need a compare-and-swap on this exact canvas at attachment.
-  const commit = revision.current ? revision : new ExecutionRevision(canvas.revision);
-  signal?.throwIfAborted();
-  canvas = await write(projectId, canvasId, nodeId, historyOnly ? n => n.data.status : 'completed', current => {
-    if (JSON.stringify(current.data) !== snapshot || (allowed && !allowed(projectId))) throw new MediaNodeBusyError();
+  let historyOnly = false;
+  canvas = await write(projectId, canvasId, nodeId, 'completed', async (current, latest) => {
+    historyOnly = !await canApply(current, latest);
     const data = current.data;
+    if (historyOnly && !data.takeHistory?.length) return null;
     const index = data.takeHistory?.findIndex(t => t.id === take.id) ?? -1;
     const repaired = index < 0 ? data : { ...data, takeHistory: data.takeHistory!.with(index, take) };
-    return restoredVideoPatch(repaired, { ...order, take }, saved.outputAssets, saved.outputMetadataSource, { historyOnly });
-  }, undefined, commit);
-  const delivered = deliveredVideoTake(canvas, order, true);
+    return { status: historyOnly ? data.status : 'completed',
+      ...restoredVideoPatch(repaired, { ...order, take }, saved.outputAssets, saved.outputMetadataSource, { historyOnly }) };
+  }, undefined, revision);
+  const delivered = deliveredVideoTake(canvas, order, !historyOnly);
+  if (!delivered) return review();
   if (!await checkFalOutputs(store, projectId, order, delivered)) throw new MediaNodeBusyError();
   return settle(historyOnly ? 'history_only' : 'applied');
 }

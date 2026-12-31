@@ -700,7 +700,7 @@ export class WorkflowExecutor {
     canvasId: string,
     nodeId: string,
     status: NodeStatus | ((existing: CanvasNode) => NodeStatus),
-    patch: Partial<CanvasNodeData> | ((node: CanvasNode) => Partial<CanvasNodeData>) = {},
+    patch: Partial<CanvasNodeData> | ((node: CanvasNode, canvas: CanvasDocument) => Partial<CanvasNodeData> | Promise<Partial<CanvasNodeData> | null>) = {},
     expectedJobId?: string | ((node: CanvasNode) => string),
     revision = new ExecutionRevision(),
     runId?: string,
@@ -713,7 +713,7 @@ export class WorkflowExecutor {
         this.store.mutateCanvas<{ updatedNode: CanvasNode | null; resolvedStatus?: NodeStatus }>(
           projectId,
           canvasId,
-          (latest) => {
+          async (latest) => {
             beforeRev = latest.revision;
             updated = false;
             const idx = latest.nodes.findIndex((n) => n.id === nodeId);
@@ -726,7 +726,8 @@ export class WorkflowExecutor {
               return { patch: {}, meta: { updatedNode: null } };
             }
             const resolvedStatus = typeof status === 'function' ? status(existing) : status;
-            const extra = typeof patch === 'function' ? patch(existing) : patch;
+            const extra = typeof patch === 'function' ? await patch(existing, latest) : patch;
+            if (!extra) return { patch: null, meta: { updatedNode: null } };
             transitionKind = classifyNodeStatusPatch(extra);
             const merged: CanvasNode = {
               ...existing,
@@ -2918,21 +2919,21 @@ export class WorkflowExecutor {
         if (usedProviderId) updatePatch.providerId = usedProviderId;
       }
 
-      const attachment = videoOrder?.fal ? await helpers.prepareFalAttachment(this.store, project.id, videoOrder,
-        targetNode, effectiveNode, take, revision, options.canAccessProject) : undefined;
+      const complete = (existing: CanvasNode) => batch?.historyOnly ? batch.recoveredTake(existing, take) : ({
+        ...updatePatch,
+        ...appendTake(existing),
+        rejectedImage: undefined,
+        lastCostUsd: videoOrder ? take.costUsd : costUsd,
+        lastDurationMs: durationMs,
+        errorMessage: undefined,
+        stale: changedImage || Boolean((pending || choice?.action === 'recover') && batch && !batch.completesRecovery),
+        staleReason: undefined, staleSince: undefined,
+      });
+      const attachment = videoOrder?.fal ? helpers.prepareFalAttachment(this.store, project.id, videoOrder,
+        targetNode, effectiveNode, take, complete, options.canAccessProject) : undefined;
       canvas = await this.setNodeStatus(project.id, canvas.id, nodeId,
-        attachment?.status ?? (batch?.historyOnly ? existing => existing.data.status : 'completed'),
-        attachment?.patch ?? (existing => batch?.historyOnly ? batch.recoveredTake(existing, take) : ({
-          ...updatePatch,
-          ...appendTake(existing),
-          rejectedImage: undefined,
-          lastCostUsd: videoOrder ? take.costUsd : costUsd,
-          lastDurationMs: durationMs,
-          errorMessage: undefined,
-          stale: changedImage || Boolean((pending || choice?.action === 'recover') && batch && !batch.completesRecovery),
-          staleReason: undefined,
-          staleSince: undefined,
-        })), ownerJobId, attachment?.commit ?? revision, runId,
+        batch?.historyOnly ? existing => existing.data.status : 'completed',
+        attachment?.patch ?? complete, ownerJobId, revision, runId,
       );
       if (videoOrder?.fal) {
         if (attachment?.delivery) started = false;
@@ -3546,6 +3547,12 @@ export class WorkflowExecutor {
     const plan = scheduleWorkflow(dependencies, nodes, project.entities);
     if (!plan) throw new Error('Workflow graph contains a cycle; please remove circular edges');
     let levels = plan.levels;
+    const roots = levels[0];
+    if (!guarded && !options.reviewedOverrides && roots?.some(n => outstandingVideoOrder(project, initialCanvas.id, n.id)?.fal)) {
+      const { completedFalShots } = await import('./media-batches.ts');
+      const done = await completedFalShots(this.store, project, initialCanvas, roots, options.canAccessProject);
+      if (done.size) levels = [roots.filter(n => !done.has(n.id)), ...levels.slice(1)];
+    }
     if (options.referenceReviews?.size) {
       const planned = new Set(levels.flat().map(n => n.id));
       for (const node of levels.flat()) {

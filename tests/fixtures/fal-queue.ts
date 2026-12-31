@@ -81,21 +81,23 @@ export async function falQueue(t: TestContext, batches = false) {
     }
     if (pathname.startsWith('/output/')) {
       assert.equal(authorization, null);
-      assert.equal((await order()).fal?.expectedOutputCount, queue.outputs);
+      const id = pathname.slice('/output/'.length, pathname.lastIndexOf('-'));
+      const source = queue.receiptId === undefined ? (await read()).videoOrders?.find(o => o.taskId === id) : await order();
+      assert.equal(source?.fal?.expectedOutputCount, queue.outputs);
       queue.downloads.push(pathname);
       return new Response(VALID_MP4_BUFFER, { status: queue.downloadCode });
     }
     assert.equal(authorization, 'Key ' + provider.apiKey);
     if (init.method === 'POST') {
-      queue.posts++;
+      const post = ++queue.posts;
       assert.equal(pathname, '/' + endpoint);
-      const pending = await order();
+      const pending = (await read()).videoOrders!.findLast(o => !o.taskId && o.status === 'pending')!;
       assert.equal(pending.status, 'pending');
       assert.equal(pending.taskId, '');
       assert.equal(pending.waitTimedOut, 'needs_reconciliation');
       assert.equal(pending.fal?.needsReview, 'submit_unknown');
-      const request_id = queue.receiptId === null ? undefined : queue.receiptId ?? 'req-' + queue.posts;
-      const route = base + '/studio/clip/requests/' + (request_id ?? 'req-' + queue.posts);
+      const request_id = queue.receiptId === null ? undefined : queue.receiptId ?? 'req-' + post;
+      const route = base + '/studio/clip/requests/' + (request_id ?? 'req-' + post);
       queue.accepted?.();
       if (queue.loseResponse) throw new Error('lost response after acceptance');
       const signed = queue.signedRoute ? '?signature=queue-secret' : '';
