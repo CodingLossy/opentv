@@ -8,7 +8,11 @@ import { validateMediaFile } from '../media/validate-media.ts';
 import { NodeValidationError } from '../../shared/node-validation.ts';
 import { MediaNodeBusyError, VideoPendingError, VideoRecoveryAccessError } from '../providers/errors.ts';
 import { ExecutionReceipt, type ExecutionRevision } from './execution-guard.ts';
-import { captureRunInputs, fingerprint, takeFingerprints } from './run-review.ts';
+import { captureRunInputs, executionEntries, fingerprint, takeFingerprints } from './run-review.ts';
+import { upstreamTextParts } from '../../shared/canvas-inputs.ts';
+import { getAllSelectedPresetIds } from '../../shared/node-presets.ts';
+import { composePrompt } from './run-prompt.ts';
+import { priorState } from '../remake/production-review.ts';
 import { falRetryDigest, finishFalDelivery, selection, trustedProject, updateFalOrder, validateFalOrder } from './fal-orders.ts';
 import { deliveredVideoTake, restoredVideoPatch, saveVideoOutputs } from './video-output.ts';
 import { settledIdleStatus, transientExecutionKeys } from './node-status.ts';
@@ -38,12 +42,48 @@ async function checkFalOutputs(store: ProjectStore, projectId: string, order: Vi
   return true;
 }
 
+function retryKey(order: VideoOrder) {
+  const key = order.fal?.retryDigest;
+  if (typeof key !== 'string') return;
+  if (/^v2:[a-f0-9]{64}$/.test(key)) return key;
+  if (/^v3:[a-f0-9]{64}:[a-f0-9]{64}$/.test(key)) return 'v2:' + key.split(':')[1];
+}
+
+// Only the executor's downstream output update can survive an interrupted
+// retry this way. Manual selection, edits and unclassified flags stay blocked.
+function upstreamUpdate(node: CanvasNode, inputs: Inputs) {
+  const { staleReason, staleSince } = node.data;
+  return inputs.incoming.length > 0 && !!staleSince && Number.isFinite(Date.parse(staleSince)) &&
+    /^\u4e0a\u6e38\u8282\u70b9\u300c.*\u300d\u5df2\u66f4\u65b0$/s.test(staleReason ?? '');
+}
+
+async function equivalent(store: ProjectStore, project: ProjectMetadata, canvas: CanvasDocument,
+  node: CanvasNode, inputs: Inputs, order: VideoOrder) {
+  const adaptation = project.adaptationMeta && project.tags?.includes('adaptation');
+  if (order.fal?.retryDigest?.startsWith('v2:')) {
+    return !adaptation && !canvas.consistencyLock?.locked && !getAllSelectedPresetIds(node.data.presets).length &&
+      falRetryDigest(inputs) === order.fal.retryDigest;
+  }
+  if (!retryKey(order)) return false;
+  const parts = upstreamTextParts(executionEntries(canvas, node), undefined, node.type, canvas);
+  const base = await composePrompt(store, project, canvas, node, parts);
+  const state = adaptation ? priorState(canvas, node.id) : undefined;
+  return falRetryDigest(inputs, state ? base + '\n' + state.prompt : base) === order.fal?.retryDigest;
+}
+
 async function originalInputs(store: ProjectStore, project: ProjectMetadata, canvas: CanvasDocument,
-  node: CanvasNode, order: VideoOrder, allowed?: ProjectAccess, retry?: FalRetry) {
-  if (order.supersededBy || node.data.stale || !order.fal?.inputDigest) return false;
+  node: CanvasNode, order: VideoOrder, allowed?: ProjectAccess, recovery?: { retry?: FalRetry }) {
+  if (order.supersededBy || !order.fal?.inputDigest) return false;
   try {
     const inputs = await captureRunInputs(store, project, canvas, node, allowed, undefined, undefined, true);
-    return fingerprint(inputs) === order.fal.inputDigest || !!retry?.matches(inputs, order);
+    const exact = fingerprint(inputs) === order.fal.inputDigest;
+    if (!recovery) return !node.data.stale && exact;
+    if (node.data.stale && !upstreamUpdate(node, inputs)) return false;
+    if (!node.data.stale && exact) return true;
+    if (inputs.incoming.length && retryKey(order)) {
+      return await equivalent(store, project, canvas, node, inputs, order);
+    }
+    return !node.data.stale && !!recovery.retry?.matches(inputs, order);
   } catch {
     // fail-open: inaccessible or changed inputs prohibit applying a result, but history is still useful.
     return false;
@@ -95,9 +135,8 @@ export async function completedFalShots(store: ProjectStore, project: ProjectMet
     const fal = order.fal;
     if (!fal?.inputDigest) throw new MediaNodeBusyError(undefined, true);
     if (fingerprint(inputs) === fal.inputDigest) return true;
-    if (typeof fal.retryDigest === 'string' && /^v2:[a-f0-9]{64}$/.test(fal.retryDigest)) {
-      return falRetryDigest(inputs) === fal.retryDigest;
-    }
+    const key = retryKey(order);
+    if (key) return falRetryDigest(inputs) === key;
     // Older orders only have the exact digest. Substitute launch-time take
     // locations, keeping dispatch-time wiring, text and consumed file hashes.
     const incoming = inputs.incoming.map(wire => {
@@ -118,11 +157,21 @@ export async function completedFalShots(store: ProjectStore, project: ProjectMet
     // A legacy mismatch cannot distinguish a cosmetic edit from a new request.
     throw new MediaNodeBusyError(undefined, true);
   }
-  async function verify(node: CanvasNode, order: VideoOrder) {
-    const mark = marked.get(node.id);
-    if (order.fal?.delivery !== 'applied' || order.supersededBy || node.data.status !== 'completed' || order.jobId !== node.data.lastJobId ||
-        (node.data.stale && (!mark || mark.staleSince !== node.data.staleSince || mark.staleReason !== node.data.staleReason))) {
+  async function verify(node: CanvasNode, order: VideoOrder, inputs: Inputs, current: CanvasDocument, latest: ProjectMetadata) {
+    if (order.fal?.delivery !== 'applied' || order.supersededBy || node.data.status !== 'completed' || order.jobId !== node.data.lastJobId) {
       throw new MediaNodeBusyError(undefined, true);
+    }
+    if (node.data.stale) {
+      const mark = marked.get(node.id);
+      if (mark && (mark.staleSince !== node.data.staleSince || mark.staleReason !== node.data.staleReason)) {
+        throw new MediaNodeBusyError(undefined, true);
+      }
+      // Older in-flight retries still have their own mark. After reopening,
+      // require independent evidence at both preflight and the locked write.
+      if ((!mark || order.fal.retryDigest?.startsWith('v3:')) &&
+          (!upstreamUpdate(node, inputs) || !await equivalent(store, latest, current, node, inputs, order))) {
+        throw new MediaNodeBusyError(undefined, true);
+      }
     }
     try {
       validateFalOrder(project, order);
@@ -144,7 +193,7 @@ export async function completedFalShots(store: ProjectStore, project: ProjectMet
     candidates.set(node.id, order);
     // Reject ambiguous paid results before queueing siblings or clearing errors.
     const inputs = await captureRunInputs(store, project, canvas, node, allowed, undefined, undefined, true);
-    if (matches(inputs, order)) await verify(node, order);
+    if (matches(inputs, order)) await verify(node, order, inputs, canvas, project);
   }
   return {
     matches,
@@ -164,9 +213,10 @@ export async function completedFalShots(store: ProjectStore, project: ProjectMet
       }
       if (!matches(inputs, order)) return;
       const updated = await write(project.id, canvas.id, id, 'completed', async (node, current) => {
-        const snapshot = await captureRunInputs(store, await store.getProject(project.id), current, node, allowed, undefined, undefined, true);
+        const metadata = await store.getProject(project.id);
+        const snapshot = await captureRunInputs(store, metadata, current, node, allowed, undefined, undefined, true);
         if (!matches(snapshot, order)) throw new MediaNodeBusyError(undefined, true);
-        await verify(node, order);
+        await verify(node, order, snapshot, current, metadata);
         return node.data.stale ? { stale: false, staleReason: undefined, staleSince: undefined } : null;
       }, undefined, revision);
       return { canvas: updated, node: updated.nodes.find(n => n.id === id)!, videoTask: { taskId: order.taskId, status: order.status } };
@@ -260,7 +310,7 @@ export async function restoreFalOrder(store: ProjectStore, gateway: GenerationGa
         (allowed && !allowed(projectId))) throw new MediaNodeBusyError();
     return current.data.lastJobId === order.jobId &&
       (existing ? selected(current, existing) : selection(current) === order.fal?.selectionAtSubmit) &&
-      await originalInputs(store, await store.getProject(projectId), latest, current, order, allowed, retry);
+      await originalInputs(store, await store.getProject(projectId), latest, current, order, allowed, { retry });
   };
   if (existing && (!existing.outputDigest || !order.fal?.expectedOutputCount ||
       (existing.outputAssets?.length ?? 0) > order.fal.expectedOutputCount ||

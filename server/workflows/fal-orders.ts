@@ -125,10 +125,10 @@ export async function finishFalDelivery(store: ProjectStore, projectId: string, 
   Object.assign(order, next);
 }
 
-// Only for a mixed workflow retry. The exact digest still governs attachment,
+// Only for recovery. The exact digest still governs live attachment,
 // replacement and receipts. A regenerated input gets a new take index and file
 // name even when its text and the ordered bytes consumed by Fal are identical.
-export function falRetryDigest(snapshot: Awaited<ReturnType<typeof captureRunInputs>>) {
+export function falRetryDigest(snapshot: Awaited<ReturnType<typeof captureRunInputs>>, prompt?: string) {
   const { label: _label, durationSec = 5, resolution = '720p', ...draft } = snapshot.inputs;
   const incoming = snapshot.incoming.map(([edge, , text, assets, prompt]) =>
     [edge, text, Array.isArray(assets) ? JSON.stringify(assets.map(ref => [ref.kind, ref.role])) : assets, prompt]);
@@ -140,7 +140,10 @@ export function falRetryDigest(snapshot: Awaited<ReturnType<typeof captureRunInp
     return Object.fromEntries(Object.keys(record).sort().map(key => [key, canonical(record[key])]));
   };
   const normalized = { ...snapshot, inputs: { ...draft, durationSec, resolution }, incoming };
-  return 'v2:' + fingerprint(canonical(normalized) as typeof snapshot);
+  const key = fingerprint(canonical(normalized) as typeof snapshot);
+  // Preset IDs alone cannot identify mutable material snippets. Keep the
+  // composed prompt private, separately verifiable from the dispatch inputs.
+  return prompt === undefined ? 'v2:' + key : 'v3:' + key + ':' + digest(key + prompt);
 }
 
 export function falSession(options: {
@@ -168,13 +171,14 @@ export function falSession(options: {
         if (!confirmedRevision || !current || selection(current) !== selection(node) ||
             fingerprint(await captureRunInputs(store, await store.getProject(project.id), canvas, current, options.allowed)) !== inputDigest) orderChanged();
       }
+      const take = options.makeTake(modelId);
       const draft: VideoOrder = {
         id: jobId, jobId, nodeId: node.id, canvasId, accountHash, taskId: '', status: 'pending',
         waitTimedOut: 'needs_reconciliation', compatible: { protocol: 'fal-video', providerId },
         completionDigest: options.guarded ? receipt.completionDigest : undefined,
-        take: { ...options.makeTake(modelId), providerId, prompt: '' },
+        take: { ...take, providerId, prompt: '' },
         fal: { version: 1, projectId: project.id, confirmationVersion: 0, submittedAt: Date.now(),
-          replaces: previous?.id, inputDigest, retryDigest: options.inputs && falRetryDigest(options.inputs),
+          replaces: previous?.id, inputDigest, retryDigest: options.inputs && falRetryDigest(options.inputs, take.prompt),
           selectionAtSubmit: selection(node), needsReview: 'submit_unknown' },
       };
       await store.changeVideoOrders(project.id, latest => reserveFalOrder(latest, draft, previous, options.version));
