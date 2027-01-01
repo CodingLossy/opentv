@@ -100,7 +100,14 @@ type EstimateImageEntry = { key: string; role?: AssetRole; targetHandle?: string
 function collectDirectImageEntries(
   node: CanvasNode,
   incoming: ReturnType<typeof getOrderedIncomingEntries>,
+  projectId?: string,
 ): EstimateImageEntry[] {
+  function imageKey(ref: AssetRef) {
+    const path = ref.relativePath?.trim() || ref.id;
+    // Without a canvas, an implicit owner may be the same as an explicit one.
+    return projectId ? JSON.stringify([ref.sourceProjectId || projectId, path]) : path;
+  }
+
   const entries: EstimateImageEntry[] = [];
   for (const { edge, source } of incoming) {
     const targetHandle = edge.targetHandle?.trim() || undefined;
@@ -108,7 +115,7 @@ function collectDirectImageEntries(
     if (connected?.length) {
       for (const ref of connected) {
         if (ref.kind === 'image') {
-          entries.push({ key: ref.relativePath?.trim() || ref.id, role: ref.role, targetHandle });
+          entries.push({ key: imageKey(ref), role: ref.role, targetHandle });
         }
       }
     } else if (source.type === 'image' || source.type === 'stage3d') {
@@ -117,7 +124,7 @@ function collectDirectImageEntries(
   }
   for (const ref of node.data.inputAssets ?? []) {
     if (ref.kind === 'image') {
-      entries.push({ key: ref.relativePath?.trim() || ref.id, role: ref.role });
+      entries.push({ key: imageKey(ref), role: ref.role });
     }
   }
   return entries;
@@ -190,7 +197,7 @@ export function buildMediaEstimateRequest(
 
   if (node.type !== 'video' || !durationSec || !Number.isSafeInteger(durationSec) || durationSec <= 0) return;
   const incoming = getOrderedIncomingEntries(canvas, node.id);
-  const imageEntries = collectDirectImageEntries(node, incoming);
+  const imageEntries = collectDirectImageEntries(node, incoming, canvas?.projectId);
   const primaryVideo = resolvePrimaryVideoDurationSec(node, incoming, assets);
   const videoMode = resolveCanvasVideoMode(canvas, node, imageEntries.length > 0, model, primaryVideo.found);
   if (videoMode === 'lipsync' || videoMode === 'upscale') return;
