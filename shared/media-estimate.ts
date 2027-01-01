@@ -1,6 +1,6 @@
 import * as z from 'zod';
 import { imageAspectRatio } from './image-ratios.ts';
-import { canonicalizeVideoMode } from './model-capabilities.ts';
+import { canonicalizeVideoMode, getActiveImageProfiles } from './model-capabilities.ts';
 import { isLiteModelId } from './model-presets.ts';
 import {
   connectedImageAssets,
@@ -159,8 +159,10 @@ export function isVideoConditionedEstimate(node: CanvasNode, canvas?: CanvasDocu
   return videoMode === 'video-to-video' || videoMode === 'video-extend';
 }
 
+export type MediaEstimateNode = CanvasNode & { inferredResolution?: boolean };
+
 export function buildMediaEstimateRequest(
-  node: CanvasNode,
+  node: MediaEstimateNode,
   model: ModelDescriptor,
   canvas?: CanvasDocument,
   projectRatio?: string,
@@ -175,7 +177,15 @@ export function buildMediaEstimateRequest(
     const hasMedia = inputAssets?.length || canvas?.edges.some(edge => edge.target === node.id &&
       canvas.nodes.some(source => source.id === edge.source && ['image', 'video', 'stage3d', 'editor'].includes(source.type)));
     if (hasMedia || normalizeImageMode(mode, model.id) !== 'text-to-image') return;
-    return { ...spec, aspectRatio: imageAspectRatio(aspectRatio, projectRatio as AspectRatio | undefined) };
+    // With an empty inherited ratio, generation only sends a saved size.
+    if (projectRatio === '' && aspectRatio == null && node.inferredResolution) return;
+    const ratio = imageAspectRatio(aspectRatio, (projectRatio === '' ? 'auto' : projectRatio) as AspectRatio | undefined);
+    // With no fixed ratio, a dock fallback alone must not select a generation profile.
+    if (ratio === 'auto' && node.inferredResolution) {
+      const { profiles, defaultProfile } = getActiveImageProfiles(model, 'text-to-image');
+      if (profiles.length && !defaultProfile) return;
+    }
+    return { ...spec, aspectRatio: ratio };
   }
 
   if (node.type !== 'video' || !durationSec || !Number.isSafeInteger(durationSec) || durationSec <= 0) return;
