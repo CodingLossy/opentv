@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "namespace": "opentv-skills",
-  "catalogVersion": "d2f16ea67910851d",
-  "generatedAt": "2026-12-29T21:01:38.710Z",
+  "catalogVersion": "c70eb33ab2d1a29b",
+  "generatedAt": "2027-01-01T08:26:57.547Z",
   "hostedBaseUrl": "https://releases.open-design.ai/open-tv/skills",
   "categories": [
     {
@@ -2094,6 +2094,91 @@
           "sha256": "ce4c185b625bf63d581dbf081a2ca17c95b78c9ab0bc09cdc224a5a08e18b8e6",
           "mediaType": "text/markdown; charset=utf-8",
           "objectKey": "objects/ce4c185b625bf63d581dbf081a2ca17c95b78c9ab0bc09cdc224a5a08e18b8e6"
+        }
+      ],
+      "coverImage": "assets/cover.webp"
+    },
+    {
+      "id": "photorealistic-pet-short-director",
+      "resourceSlug": "photorealistic-pet-short-director",
+      "slashCommand": "/pet-short-director",
+      "version": "1.0.0",
+      "category": "short-drama",
+      "mediaType": "text",
+      "executionBoundary": "plan-only",
+      "triggersGenerationCost": false,
+      "estimatedCostHint": "$0.00 (纯分镜规划)",
+      "titleZh": "写实萌宠短视频导演",
+      "titleEn": "Photorealistic Pet Short-Video Director",
+      "summaryZh": "为连载萌宠喜剧规划角色锚点、真实动物动作和连续分镜，避免角色漂移及静态推镜代替动作。",
+      "summaryEn": "Plan recurring pet comedy shorts with visual identity anchors, credible animal motion, and continuity across cuts.",
+      "applicableScenariosZh": [
+        "写实萌宠连载、多角色日常喜剧的分镜和图生视频动作设计",
+        "定位猫狗镜头中的花色漂移、错误肢体、漂浮脚掌、道具跳变和 PPT 式静态镜头"
+      ],
+      "applicableScenariosEn": [
+        "Recurring photorealistic pet comedy and multi-animal keyframe-to-motion planning",
+        "Diagnose coat-marking drift, implausible limbs, floating paws, prop discontinuity, or camera-only motion"
+      ],
+      "requiredInputsZh": [
+        "剧情或动作梗概、目标时长与画幅",
+        "可选：已确认的动物参考图和关键外观特征"
+      ],
+      "requiredInputsEn": [
+        "Story or action premise, target runtime and aspect ratio",
+        "Optional approved animal reference images and physical identity anchors"
+      ],
+      "expectedDeliverablesZh": [
+        "角色锚点与空间道具状态表、精确时码分镜",
+        "逐镜关键帧与动作提示词、参考图分配和连续性验收清单"
+      ],
+      "expectedDeliverablesEn": [
+        "Identity and space/prop ledger plus a timed shot list",
+        "Per-shot keyframe and motion prompts, reference allocation and continuity checks"
+      ],
+      "starterPromptZh": "把我的萌宠短剧情节拆成写实动物动作分镜，锁定毛色、身体比例和道具状态，先给关键帧与动作提示词，不生成素材。",
+      "starterPromptEn": "Plan this pet comedy as photorealistic animal-action shots. Preserve coat markings, body proportions, and prop state; return prompts and checks without generation.",
+      "mcpTools": [
+        "opentv_get_canvas",
+        "opentv_get_node"
+      ],
+      "recommendedModels": [
+        "deepseek-ai/deepseek-v4.1-flash",
+        "xiaomi/mimo-v2.6-pro"
+      ],
+      "aspectRatios": [
+        "9:16",
+        "16:9",
+        "1:1"
+      ],
+      "tags": [
+        "萌宠",
+        "写实",
+        "动作连续性",
+        "分镜",
+        "Pets",
+        "Motion"
+      ],
+      "author": {
+        "name": "CodingLossy",
+        "official": false
+      },
+      "featured": false,
+      "entryFile": "SKILL.md",
+      "files": [
+        {
+          "path": "SKILL.md",
+          "bytes": 8977,
+          "sha256": "f1fffc578e58e871c99131855876b9ed0f50f704c003fbdd8f0e8e6c930d96eb",
+          "mediaType": "text/markdown; charset=utf-8",
+          "objectKey": "objects/f1fffc578e58e871c99131855876b9ed0f50f704c003fbdd8f0e8e6c930d96eb"
+        },
+        {
+          "path": "assets/cover.webp",
+          "bytes": 34458,
+          "sha256": "610ee2200e428e380cd020934a45a65aae233afdc91de3e51c4d220477ce4651",
+          "mediaType": "image/webp",
+          "objectKey": "objects/610ee2200e428e380cd020934a45a65aae233afdc91de3e51c4d220477ce4651"
         }
       ],
       "coverImage": "assets/cover.webp"
