@@ -32,7 +32,7 @@ import { captureEnding, filmSequence, noteEnding, priorState, productionSequence
 import type { TakeReviewer } from '../remake/take-observer.ts';
 import { reviewKeyframes, type FrameReview } from '../remake/keyframe-review.ts';
 import { ExecutionReceipt, ExecutionRevision, isGuarded, type ExecutionOptions } from './execution-guard.ts';
-import { clearFailedVideoReceipt, finishInterruptedBatch } from './receipt-protection.ts';
+import { clearFailedVideoReceipt, finishInterruptedBatch, finishRecoveredBatch } from './receipt-protection.ts';
 import { MediaNodeBusyError, MissingProviderCredentialsError, pendingVideoStopsQueue, VideoPendingError } from '../providers/errors.ts';
 import { videoConfirmation, deliveryOrder, editReplacement, isVideoEditOrder, outstandingVideoOrder, recoveringJobId, restoreOnlyVideoOrder, videoOrderInputKey, videoOrderInputsChanged } from './video-orders.ts';
 import { consumedMediaItems } from './consumed-media.ts';
@@ -1651,7 +1651,7 @@ export class WorkflowExecutor {
         const latest = await this.store.getProject(projectId);
         const current = latest.videoOrders?.find(o => o.id === order.id);
         if (!current || current.status === 'failed' || (current.status === 'saved' && !current.batch?.awaitingDelivery)) {
-          if (current?.batch) await finishInterruptedBatch(latest, receipt, canvasId, nodeId);
+          if (current?.batch) await finishRecoveredBatch(latest, receipt, current);
           return { status: current?.status };
         }
         return await this.restoreVideoOrder(latest, current, new ExecutionRevision(), canAccessProject);
@@ -1697,8 +1697,8 @@ export class WorkflowExecutor {
     const saved = deliveredVideoTake(canvas, order, this.store.mediaBatches);
     const keepOutput = order.batch || (this.store.mediaBatches && order.compatible?.protocol === 'sync-lipsync');
     const take = keepOutput && saved ? { ...saved, outputAssets: saved.outputAssets?.slice(-1) } : order.take;
-    await receipt.finishRecovered(order.jobId ?? order.id, order.completionDigest);
-    await recordVideoOrder(this.store, projectId, { ...order, status: 'saved', take });
+    if (!order.batch) await receipt.finishRecovered(order.jobId ?? order.id, order.completionDigest);
+    await recordVideoOrder(this.store, projectId, { ...order, status: 'saved', take }, receipt);
     return { status: 'saved', canvas };
   }
 

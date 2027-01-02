@@ -9,6 +9,17 @@ export async function clearFailedVideoReceipt(project: ProjectMetadata, order: V
   await receipt.clearIfPending(jobId);
 }
 
+// Only an earlier item may link the replacement job to the original guarded request.
+export async function finishRecoveredBatch(project: ProjectMetadata, receipt: ExecutionReceipt, order: VideoOrder) {
+  const pending = await receipt.pendingJob();
+  if (!pending) return;
+  const jobId = order.jobId ?? order.id;
+  const { canvasId, nodeId } = order;
+  if (pending !== jobId && !project.videoOrders?.some(o => o.canvasId === canvasId && o.nodeId === nodeId &&
+      (o.jobId ?? o.id) === pending && o.supersededBy === jobId)) return;
+  await finishInterruptedBatch(project, receipt, canvasId, nodeId, pending);
+}
+
 // A crash between takes leaves no outstanding order to drive recovery.
 // Under the video lock, close only this node's fully settled batch. A saved
 // take consumes the original operation key even when later takes failed.

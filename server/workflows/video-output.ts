@@ -11,7 +11,7 @@ import { toAssetRef } from '../projects/asset-paths.ts';
 import type { ProjectStore } from '../projects/store.ts';
 import type { GeneratedMediaOutput } from './execution-provider.ts';
 import { ExecutionReceipt } from './execution-guard.ts';
-import { clearFailedVideoReceipt, finishInterruptedBatch } from './receipt-protection.ts';
+import { clearFailedVideoReceipt, finishRecoveredBatch } from './receipt-protection.ts';
 
 export function extFromMime(mimeType: string | undefined, fallbackExt: string): string {
   if (!mimeType) return fallbackExt;
@@ -115,16 +115,16 @@ export function deliveredVideoTake(canvas: CanvasDocument, order: VideoOrder, re
   return take;
 }
 
-export async function recordVideoOrder(store: ProjectStore, projectId: string, order: VideoOrder) {
+export async function recordVideoOrder(store: ProjectStore, projectId: string, order: VideoOrder, recoveryReceipt?: ExecutionReceipt) {
   const save = () => store.addProjectCost(projectId, order.take.costUsd ?? 0, order);
   const project = await save().catch(error => {
     if (!order.batch || !order.taskId || order.status !== 'pending' ||
         !['EBUSY', 'ELOCKED', 'EIO', 'EMFILE', 'EPERM'].includes(error?.code)) throw error;
     return save();
   });
-  if (order.batch && (order.supersededBy || (order.batch.replaces && order.taskId))) {
-    const receipt = new ExecutionReceipt(project.rootDir, order.canvasId, order.nodeId);
-    await finishInterruptedBatch(project, receipt, order.canvasId, order.nodeId);
+  if (order.batch && (order.supersededBy || (order.batch.replaces && order.taskId) || (recoveryReceipt && order.status === 'saved'))) {
+    const receipt = recoveryReceipt ?? new ExecutionReceipt(project.rootDir, order.canvasId, order.nodeId);
+    await finishRecoveredBatch(project, receipt, order);
   }
   if (order.status === 'failed' && order.taskId) {
     await clearFailedVideoReceipt(project, order);
