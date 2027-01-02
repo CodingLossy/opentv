@@ -116,41 +116,177 @@ function modelOptions(node: unknown, key: string) {
   const field = (record(required) && required[key]) || (record(optional) && optional[key]);
   if (!Array.isArray(field)) return;
   const choices = field[0] === 'COMBO' ? field[1]?.options : field[0];
-  if (Array.isArray(choices) && choices.every(value => typeof value === 'string' && value.trim())) return choices as string[];
+  if (field[0] === 'STRING') return { freeText: true };
+  if (Array.isArray(choices) && choices.every(value => typeof value === 'string' && value.trim())) {
+    return { choices: choices as string[] };
+  }
 }
 
-export async function comfyVideoPlan(base: string, headers: Record<string, string>, model: string, images: boolean, signal?: AbortSignal) {
+const imageSlots = ['first_frame', 'last_frame', 'reference_image'] as const;
+type ImageInputs = Record<typeof imageSlots[number], boolean> & { sharedFirst: boolean };
+
+// A widget default in the UI does not supply a required input in an API prompt.
+// The built-in sampler and single-node generator use different frame keys.
+const commonInputs = [...imageSlots, 'model', 'prompt', 'width', 'height', 'fps', 'seed'];
+const samplerInputs = new Set([...commonInputs, 'frames']);
+const generatorInputs = new Set([...commonInputs, 'num_frames']);
+
+function checkRequiredInputs(catalog: ComfyObjectInfo, generator: string) {
+  const sampler = generator === 'MiniMaxH3Sampler';
+  const supported = sampler ? samplerInputs : generatorInputs;
+  const required = Object.keys(catalog[generator].input?.required ?? {});
+  if (required.some(key => !supported.has(key))) throw new LocalVideoError('invalid_request', undefined, generator);
+  if (sampler && Object.keys(catalog.MiniMaxH3Loader.input?.required ?? {}).some(key => key !== 'model_name')) {
+    throw new LocalVideoError('invalid_request', undefined, 'MiniMaxH3Loader');
+  }
+}
+
+function inputType(field: unknown[] | undefined) {
+  const type = field?.[0];
+  if (type !== 'COMFY_MATCHTYPE_V3') return type;
+  // V3 MatchType accepts any connection unless its template narrows the allowed types.
+  const options = field?.[1];
+  const template = record(options) ? options.template : undefined;
+  return record(template) && typeof template.allowed_types === 'string' ? template.allowed_types : '*';
+}
+
+function loaderModelSlot(catalog: ComfyObjectInfo) {
+  const outputs = catalog.MiniMaxH3Loader.output;
+  const input = catalog.MiniMaxH3Sampler.input;
+  const model = inputType(input?.required?.model ?? input?.optional?.model);
+  // Older catalogs omit socket types. Keep the original link unless both ends are known.
+  if (!Array.isArray(outputs) || !outputs.length || outputs.some(type => typeof type !== 'string' || !type.trim()) ||
+    typeof model !== 'string' || !model.trim()) return 0;
+  const types = (value: string) => value.split(',').map(type => type.trim());
+  const any = ['*', 'COMFY_MATCHTYPE_V3'];
+  const accepted = types(model);
+  if (accepted.some(type => any.includes(type))) return 0;
+  const slot = outputs.findIndex(output => types(output).some(type => any.includes(type) || accepted.includes(type)));
+  if (slot < 0) throw new LocalVideoError('invalid_request', undefined, 'MiniMaxH3Sampler');
+  return slot;
+}
+
+function checkImageInputs(input: ComfyObjectInfo[string]['input'], images: ImageInputs) {
+  const field = (name: string) => input?.required?.[name] ?? input?.optional?.[name];
+  // Older catalogs may list only the checkpoint. Keep the legacy graph in that case.
+  if (!imageSlots.some(field)) return { inputsKnown: !imageSlots.some(name => images[name]) };
+  const acceptsImage = (name: string) => {
+    const type = inputType(field(name));
+    return typeof type === 'string' && type.split(',').some(t => ['IMAGE', '*'].includes(t.trim()));
+  };
+  // Only the canvas's duplicate Ref2VA input can use a single socket. Decide
+  // per generator so a rejected candidate cannot change a later node's links.
+  let omitImage: 'first_frame' | 'reference_image' | undefined;
+  if (images.sharedFirst) {
+    const first = acceptsImage('first_frame'), reference = acceptsImage('reference_image');
+    if (first !== reference) omitImage = first ? 'reference_image' : 'first_frame';
+  }
+  for (const name of imageSlots) {
+    const connected = images[name] && name !== omitImage;
+    if (connected ? !acceptsImage(name) : input?.required?.[name]) {
+      throw new LocalVideoError('invalid_request', undefined, name);
+    }
+  }
+  return { inputsKnown: true, omitImage };
+}
+
+export async function comfyVideoPlan(base: string, headers: Record<string, string>, model: string, images?: ImageInputs, signal?: AbortSignal) {
   const info = await discover(base + '/object_info', headers, signal);
   signal?.throwIfAborted();
   const catalog = record(info) ? info : {};
   const keys = Object.keys(catalog);
   const known = keys.some(key => /^(?:MiniMaxH3|FreeVideo|LoadImage$|SaveVideo$|VHS_|KSampler$)/i.test(key)
     || (record(catalog[key]) && record(catalog[key].input)));
-  const freeVideoNode = keys.find(key => /^(FreeVideoMiniMaxH3|FreeVideoGenerate|MiniMaxH3Generate)$/i.test(key));
-  const loader = freeVideoNode ?? 'MiniMaxH3Loader';
   const complete = record(info) && known && !('error' in info) && Object.values(info).every(record);
-  const output = prepareComfyVideoOutput(complete ? catalog as ComfyObjectInfo : {}, freeVideoNode ?? 'MiniMaxH3Sampler');
-  if (output.image < 0 && output.video < 0) throw new LocalVideoError('invalid_request');
-  if (complete) {
-    const required = freeVideoNode ? [loader] : [loader, 'MiniMaxH3Sampler'];
-    required.push(keys.includes('SaveVideo') || output.image < 0 ? 'SaveVideo' : 'VHS_VideoCombine');
-    if (images) required.push('LoadImage');
-    const missing = required.filter(key => !keys.includes(key));
-    if (missing.length) throw new LocalVideoError('node', undefined, missing.join(', '));
+  const generators: (string | undefined)[] = keys.filter(key => /^(FreeVideoMiniMaxH3|FreeVideoGenerate|MiniMaxH3Generate)$/i.test(key));
+  // The standard loader/sampler pair is also an option on servers with FreeVideo installed.
+  if (!generators.length || (catalog.MiniMaxH3Loader && catalog.MiniMaxH3Sampler)) generators.push(undefined);
+
+  // Keep the existing preference, but check the other graphs before reporting a missing node.
+  // Only plan against this catalog. Never retry a submitted job.
+  let firstError: LocalVideoError | undefined;
+  let best: GeneratorPlan | undefined;
+  const nodes = complete ? catalog as ComfyObjectInfo : undefined;
+  for (const freeVideoNode of generators) {
+    try {
+      const candidate = planGenerator(nodes, freeVideoNode, model, images);
+      if (!model || (candidate.listed && candidate.inputsKnown)) return candidate.plan;
+      if (!candidate.listed && (best || firstError)) {
+        // A single-socket node's checkpoint list says nothing about another
+        // generator that can accept the shared image with a STRING or default model.
+        if (candidate.choices || (firstError?.code === 'local_video_engine_not_ready' && !images?.sharedFirst)) continue;
+        // ComfyUI drops undeclared literals. Only a FreeVideo STRING field gets
+        // the custom ID here. An unlisted standard loader uses its built-in default.
+        if (!builtInVideoVariant(model) && !(freeVideoNode && candidate.freeText)) continue;
+      }
+      if (!best || preferGenerator(candidate, best)) best = candidate;
+    } catch (error) {
+      if (!(error instanceof LocalVideoError)) throw error;
+      firstError ??= error;
+    }
   }
+  if (best) return best.plan;
+  throw firstError;
+}
+
+type GeneratorPlan = ReturnType<typeof planGenerator>;
+
+function preferGenerator(candidate: GeneratorPlan, current: GeneratorPlan) {
+  if (candidate.inputsKnown !== current.inputsKnown) {
+    // Prefer declared image links unless the dropdown excludes the model
+    // and the other generator has a confirmed checkpoint.
+    const declared = candidate.inputsKnown ? candidate : current;
+    if (declared.choices && !declared.listed && (candidate.listed || current.listed)) return candidate.listed;
+    return candidate.inputsKnown;
+  }
+  if (candidate.listed !== current.listed) return candidate.listed;
+  if (!!candidate.freeText !== !!current.freeText) return !!candidate.freeText;
+  return !candidate.choices && !!current.choices;
+}
+
+function planGenerator(catalog: ComfyObjectInfo | undefined, freeVideoNode: string | undefined,
+  model: string, images?: ImageInputs) {
+  const loader = freeVideoNode ?? 'MiniMaxH3Loader';
+  const generator = freeVideoNode ?? 'MiniMaxH3Sampler';
+  const output = prepareComfyVideoOutput(catalog ?? {}, generator);
+  if (output.image < 0 && output.video < 0) throw new LocalVideoError('invalid_request');
+  if (catalog) {
+    const required = freeVideoNode ? [loader] : [loader, 'MiniMaxH3Sampler'];
+    required.push(catalog.SaveVideo || output.image < 0 ? 'SaveVideo' : 'VHS_VideoCombine');
+    if (images && imageSlots.some(name => images[name])) required.push('LoadImage');
+    const missing = required.filter(key => !catalog[key]);
+    if (missing.length) throw new LocalVideoError('node', undefined, missing.join(', '));
+    if (images) checkRequiredInputs(catalog, generator);
+  }
+  const { inputsKnown, omitImage } = images ? checkImageInputs(catalog?.[generator]?.input, images) : { inputsKnown: true };
   if (output.image < 0 && !output.native) throw new LocalVideoError('node', undefined, 'SaveVideo');
-  if (output.native && output.video < 0 && !catalog.CreateVideo && !catalog.VHS_VideoCombine) {
+  if (output.native && output.video < 0 && !catalog?.CreateVideo && !catalog?.VHS_VideoCombine) {
     throw new LocalVideoError('node', undefined, 'CreateVideo');
   }
-  const options = complete ? modelOptions(catalog[loader], freeVideoNode ? 'model' : 'model_name') : undefined;
+  const { choices, freeText } = modelOptions(catalog?.[loader], freeVideoNode ? 'model' : 'model_name') ?? {};
   const fallback = freeVideoNode ? model : model.includes('ref2va') ? 'minimax-h3-ref2va' : 'minimax-h3-fl2va';
-  return { freeVideoNode, output, checkpoint: (options && resolveVideoModel(options, model, true)) ?? fallback };
+  // A built-in fallback may appear in the dropdown even for an unrelated custom model.
+  const match = choices && resolveVideoModel(choices, model, true);
+  // A listed checkpoint with a declared prompt but no image sockets is not
+  // an image-capable generator. Keep checkpoint-only legacy catalogs working.
+  const input = catalog?.[generator]?.input;
+  if (match !== undefined && images && !inputsKnown && (input?.required?.prompt || input?.optional?.prompt)) {
+    throw new LocalVideoError('invalid_request', undefined, imageSlots.find(name => images[name]));
+  }
+  const checkpoint = match ?? fallback;
+  // Only adapt a shared input when the node can take the proposed checkpoint.
+  // Generic dropdown entries can leave model resolution inconclusive.
+  if (omitImage && choices && !choices.includes(checkpoint)) {
+    throw new LocalVideoError('model', undefined, 'MiniMax H3 REF2VA');
+  }
+  const modelSlot = catalog && images && !freeVideoNode ? loaderModelSlot(catalog) : 0;
+  return { plan: { freeVideoNode, output, checkpoint, modelSlot, omitImage }, choices, freeText, listed: match !== undefined, inputsKnown };
 }
 
 export async function probeVideoNodes(base: string, headers: Record<string, string>, signal: AbortSignal) {
   try {
     // Checkpoints and image inputs depend on the job.
-    await comfyVideoPlan(base, headers, '', false, signal);
+    await comfyVideoPlan(base, headers, '', undefined, signal);
   } catch (error) {
     if (!(error instanceof LocalVideoError) || !error.missingVideoNodes) throw error;
     const missingVideoNodes = error.missingVideoNodes;

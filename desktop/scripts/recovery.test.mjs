@@ -343,7 +343,7 @@ test('early supervised boot shares one child and follows a restart during splash
     async stop() { stops++; },
   };
   const recovery = desktopRecovery({
-    diagnostics: { serviceUnhealthy: assert.fail }, manager, dialogs: {}, Window: class {}, locale: () => 'en-US',
+    diagnostics: { serviceUnhealthy: assert.fail }, manager, dialogs: {}, locale: () => 'en-US',
     shuttingDown: () => false, publish() {}, ready() {},
   });
   const win = Object.assign(new EventEmitter(), {
@@ -351,7 +351,7 @@ test('early supervised boot shares one child and follows a restart during splash
     async loadURL(url) { loads.push(url); if (url === 'splash') await splash.promise; },
   });
   await recovery.start();
-  const opening = recovery.open(win, assert.fail, { splash: 'splash' });
+  const opening = recovery.open(win, assert.fail, assert.fail, { splash: 'splash' });
   assert.equal(recovery.canFlush(), false);
   assert.deepEqual([starts, stops], [1, 0]);
   assert.deepEqual(loads, ['splash']);
@@ -378,7 +378,7 @@ test('same-port recovery preserves the canvas, a moved origin uses the save guar
     async stop() {}, isRunning: () => true,
   };
   const recovery = desktopRecovery({
-    diagnostics: { serviceUnhealthy: assert.fail }, manager, dialogs: {}, Window: class {}, locale: () => 'en-US',
+    diagnostics: { serviceUnhealthy: assert.fail }, manager, dialogs: {}, locale: () => 'en-US',
     shuttingDown: () => false, publish() {}, ready() {},
   });
   const webContents = Object.assign(new EventEmitter(), {
@@ -392,7 +392,7 @@ test('same-port recovery preserves the canvas, a moved origin uses the save guar
   await recovery.open(win, async (action, next) => {
     trace.push('guard ' + action);
     if (saved) next();
-  });
+  }, assert.fail);
   const crash = async ms => {
     manager.onUnexpectedExit();
     await settle();
@@ -467,14 +467,15 @@ async function recoveryFixture(t, prepareStorage, initialUrl) {
     async start() { return started; }, async stop() {}, isRunning: () => true, async healthy() { return true; },
   };
   const recovery = desktopRecovery({
-    diagnostics, Window, dialogs, manager, locale: () => 'en-US', prepareStorage,
+    diagnostics, dialogs, manager, locale: () => 'en-US', prepareStorage,
     shuttingDown: () => false, publish() {}, ready() {},
   });
   t.after(async () => {
     await recovery.stop();
   });
   const save = guardCanvasLeave(win, () => false, async () => { trace.push('discard'); return false; }, { canFlush: recovery.canFlush });
-  await recovery.open(win, save, { initialUrl });
+  const createWindow = options => new Window(options);
+  await recovery.open(win, save, createWindow, { initialUrl });
   async function fail(service = false) {
     if (service) {
       manager.start = async () => { throw new Error('offline'); };
@@ -496,7 +497,7 @@ async function recoveryFixture(t, prepareStorage, initialUrl) {
     assert.equal(windows.length, 2);
     return windows[1];
   }
-  return { Window, win, diagnostics, captured, fail, save, trace, dialogs, manager, started, recovery };
+  return { createWindow, win, diagnostics, captured, fail, save, trace, dialogs, manager, started, recovery };
 }
 
 for (const fallback of [false, true]) {
@@ -648,7 +649,7 @@ test('failed sidecar retries and the native fallback keep the original incident'
 test('the offline page escapes details and only dispatches fixed actions', async t => {
   const f = await recoveryFixture(t);
   const entry = { type: 'Sidecar', reason: 'bad <tag> & example' };
-  const page = showRecoveryPage(f.Window, f.dialogs, f.win, f.diagnostics, entry, 'ja-JP', assert.fail, assert.fail);
+  const page = showRecoveryPage(f.createWindow, f.dialogs, f.win, f.diagnostics, entry, 'ja-JP', assert.fail, assert.fail);
   assert.match(decodeURIComponent(page.url), /lang="ja-JP".*診断情報をエクスポート.*ログフォルダを開く/s);
   assert.match(decodeURIComponent(page.url), /bad &lt;tag&gt; &amp; example/);
   assert.match(decodeURIComponent(page.url), /default-src 'none'/);

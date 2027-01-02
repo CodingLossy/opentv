@@ -123,10 +123,56 @@ test('TS and M2TS require valid packet headers, including adaptation field lengt
 });
 
 test('error responses are never taken for audio or video', () => {
-  for (const page of [...localErrorPages, Buffer.alloc(0), Buffer.from('G'.repeat(150)), Buffer.from('Gateway error'),
+  const tsLine = (message: string) => Buffer.from(('Graph execution failed: ' + message + '\n').padEnd(47).repeat(9).slice(0, 400), 'latin1');
+  const m2tsLine = (message: string) => Buffer.from(('[E] GPU: ' + message).padEnd(24).repeat(17), 'latin1');
+  const extraAligned = [
+    ...['\x1b[2;3ffailed', '\x9b1;1Hfailed', '\x1b[?25lfailed', 'can\x92t \x9b1;1H', '\x80\x82\x85\x91\x92\x93\x94\x96\x97\x9f',
+      'a\0b\0c'].flatMap(message => [tsLine(message), m2tsLine(message)]),
+    // Truncated CSI straddling the 376-byte TS and 384-byte M2TS sample boundaries.
+    Buffer.from('G' + '503'.padEnd(187) + 'G' + '503'.padEnd(183) + '\x1b[1;G' + '503'.padEnd(23)),
+    Buffer.from('[E] G' + '503'.padEnd(187) + '[E] G' + '503'.padEnd(183) + '\x1b[1;[E] G' + '503'.padEnd(19)),
+    // Valid UTF-8 with embedded NUL and UTF-16LE with embedded NUL (non-ASCII second char sets packet header byte 3).
+    Buffer.from(('G503 Gateway\0Timeout \u2026'.padEnd(185) + '\n').repeat(3)).subarray(0, 400),
+    Buffer.from('G\u7f51\0\u5173\u9519\u8bef'.padEnd(94).repeat(3), 'utf16le').subarray(0, 400),
+    Buffer.from('  G\u7f51\0\u5173\u9519\u8bef'.padEnd(96).repeat(3), 'utf16le').subarray(0, 408),
+    // Four 0xff bytes at the end of a TS/M2TS packet whose adaptation field is not all stuffing.
+    Buffer.from(('G503 bad data'.padEnd(184) + '\xff\xff\xff\xff').repeat(3).slice(0, 400), 'latin1'),
+    Buffer.from(('[E] G503 bad data'.padEnd(188) + '\xff\xff\xff\xff').repeat(3).slice(0, 408), 'latin1'),
+  ];
+  for (const page of [...localErrorPages, ...extraAligned, Buffer.alloc(0), Buffer.from('G'.repeat(150)), Buffer.from('Gateway error'),
     Buffer.from('G503 Gateway Timeout'.padEnd(188).repeat(2).slice(0, -1) + '\0'),
     Buffer.from('G503 Gateway Timeout'.padEnd(188).repeat(2).slice(0, -3) + '\ufffd'),
     Buffer.from('MAC address blocked'), Buffer.from('free tier exceeded'), Buffer.from('ID3 tag missing')]) {
     assert.equal(isMediaContent(page), false, page.toString('latin1', 0, 40));
+  }
+});
+
+test('TS and M2TS packets with stuffing, PAT/PMT headers, or undefined Windows-1252 bytes still pass', () => {
+  const repeatPacket = (packet: Buffer, size: 188 | 192) => Buffer.concat(Array.from({ length: 4 }, (_, index) => {
+    if (size === 188) return packet;
+    const prefix = Buffer.alloc(4);
+    // Keep timestamp bytes text-safe (0x00, 0x20, 0x40, 0x60) so M2TS checks depend on packet bytes.
+    prefix.writeUInt32BE(index * 0x20);
+    return Buffer.concat([prefix, packet]);
+  }));
+  const makePacket = (head: number[], fill: number) => {
+    const packet = Buffer.alloc(188, fill);
+    packet.set(head, 0);
+    return packet;
+  };
+  const pat = makePacket([0x47, 0x40, 0x00, 0x10, 0x00, 0x00, 0xb0, 0x0d, 0x00, 0x01, 0xc1, 0x00, 0x00, 0x00, 0x01, 0xf0, 0x00], 0xff);
+  const pmt = makePacket([0x47, 0x50, 0x00, 0x10, 0x00, 0x02, 0xb0, 0x12, 0x00, 0x01, 0xc1, 0x00, 0x00, 0xe1, 0x00, 0xf0, 0x00], 0xff);
+  // Valid adaptation-only packet on PID 0x0100 with zero flags and 0xff stuffing (no C0 controls other than \0).
+  const adaptationOnly = makePacket([0x47, 0x41, 0x00, 0x20, 0xb7, 0x00], 0xff);
+  // Valid adaptation + payload packets where all adaptation bytes after flags are 0xff stuffing.
+  const adaptationPayload = makePacket([0x47, 0x41, 0x00, 0x30, 0xb6, 0x00], 0xff);
+  adaptationPayload[187] = 0x41;
+  const partialStuffing = makePacket([0x47, 0x41, 0x00, 0x30, 0x32, 0x40], 0x41);
+  partialStuffing.fill(0xff, 6, 55);
+  const undefinedC1 = makePacket([0x47, 0x41, 0x00, 0x30, 0x00], 0x90);
+  for (const packet of [pat, pmt, adaptationOnly, adaptationPayload, partialStuffing, undefinedC1]) {
+    for (const size of [188, 192] as const) {
+      assert.equal(isMediaContent(repeatPacket(packet, size)), true);
+    }
   }
 });

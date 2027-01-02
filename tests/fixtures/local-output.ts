@@ -50,6 +50,16 @@ export const localErrorPages = [
   // Windows-1252 punctuation and ANSI cursor positioning look binary before the third M2TS sync byte.
   ...['can\x92t load', 'error \x96 retry', '\x1b[1;1Hfailed'].flatMap(message =>
     [384, 385, 386, 387].map(length => Buffer.from(('[E] GPU: ' + message).padEnd(24).repeat(17).slice(0, length), 'latin1'))),
+  // 400-byte TS-aligned and 408-byte M2TS-aligned diagnostics with Windows-1252, ANSI cursor moves, embedded NULs, or four 0xff bytes.
+  ...['can\x92t load', '\x1b[1;1Hfailed', 'err\0failed', 'can\x92\x1b[Hfail\0', 'bad \xff\xff\xff\xff data'].flatMap(message => [
+    Buffer.from(('Graph execution failed: ' + message + '\n').padEnd(47).repeat(9).slice(0, 400), 'latin1'),
+    Buffer.from(('[E] GPU: ' + message).padEnd(24).repeat(17), 'latin1'),
+  ]),
+  // Latin-1 diagnostics whose prefix and 0xff run resemble an MPEG-TS adaptation field.
+  ...['G503\t ' + '\xff'.repeat(8), 'GPU:  ' + '\xff'.repeat(32)].flatMap(message => [
+    Buffer.from(message.padEnd(188).repeat(3).slice(0, 400), 'latin1'),
+    Buffer.from(('[E] ' + message).padEnd(192).repeat(3).slice(0, 408), 'latin1'),
+  ]),
   Buffer.from('G'.repeat(400)),
   ...['Bad gateway', '502 Bad Gateway', 'Error', 'Gateway – unavailable', 'Gateway 网关错误', '⚠️ 网关错误']
     .flatMap(message => [...utf16(message), ...utf16(message + '\0')]),

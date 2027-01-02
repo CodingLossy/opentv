@@ -13,7 +13,6 @@ export function desktopRecovery(options: {
   tracker?: import('./startup.ts').DesktopTracker;
   diagnostics: Pick<ReturnType<typeof startDiagnostics>,
     'incidentId' | 'sessionEnded' | 'exportArchive' | 'openLogs' | 'rendererGone' | 'rendererLoadFailed' | 'rendererHung' | 'serviceUnhealthy'>;
-  Window: typeof BrowserWindow;
   dialogs: typeof dialog;
   manager: DesktopSidecarManager;
   locale: () => NativeLocale;
@@ -23,7 +22,7 @@ export function desktopRecovery(options: {
   ready: () => void;
   rendererGone?: (reason: string) => void;
 }) {
-  const { diagnostics, Window, dialogs, locale, shuttingDown } = options;
+  const { diagnostics, dialogs, locale, shuttingDown } = options;
 
   let abandonedBoot = false;
   let view: { canFlush(): boolean; resume(): void; unavailable(): void; reload(): void } | undefined;
@@ -37,15 +36,17 @@ export function desktopRecovery(options: {
     exhausted() { view?.unavailable(); },
   });
 
-  async function open(win: BrowserWindow, afterCanvasSave: ReturnType<typeof guardCanvasLeave>, {
-    closing, initialUrl, launch, loaded, splash,
-  }: {
-    splash?: string;
-    closing?: () => boolean;
-    initialUrl?: (origin: string) => string;
-    loaded?: () => void;
-    launch?: { sidecarReady(): void; failed(error: unknown): void };
-  } = {}) {
+  async function open(
+    win: BrowserWindow, afterCanvasSave: ReturnType<typeof guardCanvasLeave>,
+    createWindow: Parameters<typeof showRecoveryPage>[0],
+    { closing, initialUrl, launch, loaded, splash }: {
+      splash?: string;
+      closing?: () => boolean;
+      initialUrl?: (origin: string) => string;
+      loaded?: () => void;
+      launch?: { sidecarReady(): void; failed(error: unknown): void };
+    } = {},
+  ) {
     const live = () => !diagnostics.sessionEnded && !shuttingDown() && !closing?.() && !win.isDestroyed();
     // Only the first window has a launch. Until both milestones, failStartup
     // owns failures even in builds where telemetry is disabled.
@@ -69,7 +70,7 @@ export function desktopRecovery(options: {
       dismiss();
       options.publish(null);
       paused = true;
-      const modal = showRecoveryPage(Window, dialogs, win, diagnostics, incident, locale(), retry, () => {
+      const modal = showRecoveryPage(createWindow, dialogs, win, diagnostics, incident, locale(), retry, () => {
         if (!live() || page !== modal) return;
         if (needsLoad) {
           dispose();

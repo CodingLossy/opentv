@@ -1,4 +1,4 @@
-import { BrowserWindow, Menu, nativeTheme, screen, type DownloadItem, type WebContents } from 'electron';
+import { BrowserWindow, Menu, nativeTheme, screen, type BrowserWindowConstructorOptions, type DownloadItem, type WebContents } from 'electron';
 import path from 'node:path';
 import type { UiThemeMode } from '../../shared/ui-preferences.ts';
 import type { nativeStrings, NativeLocale } from './i18n.ts';
@@ -28,10 +28,9 @@ export function createNativeWindow({
   const stateFile = path.join(profile, 'window-state.json');
   const { bounds, maximized } = restoreWindow(stateFile, screen);
   const options = buildWindowOptions(path.join(srcDir, 'preload.cjs'), platform, theme.resolved, iconPath, partition);
-  const win = new BrowserWindow({ ...options, ...bounds, webPreferences: { ...options.webPreferences, additionalArguments } });
+  const win = createZoomableWindow({ ...options, ...bounds, webPreferences: { ...options.webPreferences, additionalArguments } });
   rememberWindow(stateFile, win);
   if (maximized) win.maximize();
-  void win.webContents.setVisualZoomLevelLimits(1, 3);
   // Electron defaults the title to the full download URL. Keep its generated
   // path so the export's download attribute and last save directory still apply.
   const { session } = win.webContents;
@@ -55,4 +54,16 @@ export function createNativeWindow({
     }).catch(() => console.warn('Desktop text menu unavailable'));
   });
   return { win, theme: theme.resolved };
+}
+
+export function createZoomableWindow(options: BrowserWindowConstructorOptions) {
+  const win = new BrowserWindow(options);
+  // Electron 45 can reject before the main frame is ready. Navigation can replace it.
+  win.webContents.on('did-finish-load', () => {
+    if (win.isDestroyed()) return;
+    void win.webContents.setVisualZoomLevelLimits(1, 3).catch(() => {
+      if (!win.isDestroyed()) console.warn('Could not set pinch zoom limits');
+    });
+  });
+  return win;
 }

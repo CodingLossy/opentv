@@ -1,5 +1,6 @@
 import { mkdir, mkdtemp, rm, writeFile } from '../projects/project-files.ts';
 import { publishStitch, sidecarMetadata, SubtitleRestoreError } from './stitch-output.ts';
+import { planSequentialAudioTimings } from './stitch-audio-align.ts';
 import { renderCaptions } from './appkit-captions.ts';
 import { incomingTransition, transitionDurationSec } from '../../shared/editor-transition.ts';
 import type { ShotCaption, SubtitleStyleKind } from '../../shared/editor-subtitle.ts';
@@ -35,7 +36,9 @@ export interface MediaProbeResult {
   durationSec: number;
   /** The container can outlast the picture (for example, a longer audio track). */
   videoDurationSec?: number;
+  audioDurationSec?: number;
   videoStartSec?: number; // relative to the start of the file
+  audioStartSec?: number;
   rotation?: number;
   width: number;
   height: number;
@@ -68,6 +71,13 @@ export interface StitchAudioInput {
   role?: 'voiceover' | 'bgm' | 'sfx';
   startSec?: number;
   clipIndex?: number;
+  preferredClipIndex?: number;
+  fitBeforeClipIndex?: number;
+  packBeforeNextClip?: boolean;
+  packIfTruncated?: boolean;
+  allowEarlierGap?: boolean;
+  standalone?: boolean;
+  origIndex?: number;
   volume?: number;
   loop?: boolean;
   trimStartSec?: number;
@@ -125,11 +135,15 @@ function formatSrtTimestamp(seconds: number): string {
 }
 
 export function buildSrtFromCues(cues: SubtitleCue[]): string {
+  return serializeSrt(cues, 0.5);
+}
+
+function serializeSrt(cues: SubtitleCue[], minimumSec: number): string {
   return cues
     .filter((c) => c.text && c.text.trim().length > 0)
     .map((cue, idx) => {
       const start = formatSrtTimestamp(cue.startSec);
-      const end = formatSrtTimestamp(Math.max(cue.startSec + 0.5, cue.endSec));
+      const end = formatSrtTimestamp(Math.max(cue.startSec + minimumSec, cue.endSec));
       return `${idx + 1}\n${start} --> ${end}\n${cue.text.trim().split(/\r\n?|\n/).filter((line) => line.trim()).join('\n')}\n`;
     })
     .join('\n');
@@ -143,15 +157,12 @@ export function buildSrtFromShots(
   let cursor = 0;
   for (let i = 0; i < shots.length; i++) {
     const shot = shots[i];
-    const dur = Math.max(
-      0.5,
-      clipDurations[i] ?? shot.durationSec ?? 5,
-    );
+    const dur = clipDurations[i] > 0 ? clipDurations[i] : Math.max(0.5, shot.durationSec ?? 5);
     if (shot.lines) {
       for (const line of shot.lines) {
-        const start = Math.max(0, line.startSec);
-        const end = Math.min(dur, line.endSec);
-        if (end > start && line.text.trim()) cues.push({ startSec: cursor + start, endSec: cursor + end, text: line.text.trim() });
+        const startSec = cursor + Math.max(0, line.startSec);
+        const endSec = cursor + Math.min(dur, line.endSec);
+        if (Math.round(endSec * 1000) > Math.round(startSec * 1000)) cues.push({ startSec, endSec, text: line.text });
       }
       cursor += dur;
       continue;
@@ -159,15 +170,43 @@ export function buildSrtFromShots(
     const fallback = shot.subtitleSource === 'dialogue' ? '' : shot.scene;
     const text = (shot.dialogue || fallback || '').trim();
     if (text) {
-      cues.push({
-        startSec: cursor,
-        endSec: cursor + Math.max(0.8, dur - 0.15),
-        text,
-      });
+      const endSec = cursor + Math.min(dur, Math.max(0.8, dur - 0.15));
+      cues.push({ startSec: cursor, endSec, text });
     }
     cursor += dur;
   }
-  return buildSrtFromCues(cues);
+  // Timed dialogue can be as short as 350 ms. Padding it can cross the next line or cut.
+  return serializeSrt(cues, 0);
+}
+
+const streamEnd = (d?: number, o?: number, fb = 0) => d && d > 0 ? d + (o ?? 0) : fb;
+const optFps = (o?: { fps?: number }) => o?.fps && o.fps > 0 ? o.fps : 24;
+
+function clipSpan(
+  c: StitchClipInput, p: MediaProbeResult | undefined, keep: boolean, hasTr: boolean, nonFinal = true, st?: { f: number; t: number },
+): [number, number, number | undefined] | undefined {
+  const s = c.speed !== undefined && Number.isFinite(c.speed) ? Math.max(0.5, Math.min(2, c.speed)) : 1;
+  const ts = c.trimStartSec ?? 0, t0 = Math.max(0, ts);
+  const tr = c.trimEndSec !== undefined && c.trimEndSec > 0 ? Math.max(0.2, c.trimEndSec - ts) : undefined;
+  const req = tr !== undefined ? tr / s : c.durationSec && c.durationSec > 0 ? c.durationSec : undefined;
+  const pic = p && (p.videoDurationSec && p.videoDurationSec > 0 ? p.videoDurationSec : p.durationSec);
+  if (!pic || !(pic > 0)) return req !== undefined ? [req, req, undefined] : undefined;
+  let v = Math.min(Math.max(0, pic + (p.videoStartSec ?? 0) - t0) / s, req ?? Infinity), a = v, n: number | undefined;
+  const ad = streamEnd(p.audioDurationSec, p.audioStartSec, p.durationSec);
+  const kt = keep && p.hasAudio && c.muted !== true && !hasTr && (tr !== undefined || nonFinal);
+  if (kt && ad > 0) {
+    const cd = Math.min(Math.max(0, ad - t0) / s, req ?? Infinity);
+    if (tr !== undefined) v = Math.max(v, cd);
+    a = Math.max(v, cd);
+  }
+  // Round cumulative cuts so fractional holds carry over instead of drifting.
+  if (st && a > 0 && (tr !== undefined || (kt && a > v + 0.002))) {
+    const f0 = Math.round(st.t * st.f);
+    st.t += a;
+    a = (n = Math.max(1, Math.round(st.t * st.f) - f0)) / st.f;
+    if (tr !== undefined) v = a;
+  }
+  return [v, a, n];
 }
 
 export async function buildEditorSrt(
@@ -175,37 +214,29 @@ export async function buildEditorSrt(
   clips: StitchClipInput[],
   signal?: AbortSignal,
   sourceProbes = new Map<string, MediaProbeResult>(),
+  options?: { keepClipAudio?: boolean; fps?: number },
 ): Promise<string> {
-  const durations: number[] = [];
-  for (const [index, clip] of clips.entries()) {
+  const hasTr = clips.some((c, i) => i > 0 && Boolean(incomingTransition(c.transitionIn)));
+  const st = { f: optFps(options), t: 0 };
+  const durs: number[] = [];
+  for (const [i, c] of clips.entries()) {
     signal?.throwIfAborted();
-    if (clip.durationSec && clip.durationSec > 0) {
-      durations.push(clip.durationSec);
-    } else if (IMAGE_EXTENSIONS.has(path.extname(clip.path).toLowerCase())) {
-      durations.push(3);
-    } else {
-      const file = path.resolve(clip.path);
-      let probe = sourceProbes.get(file);
-      if (!probe) {
-        try {
-          probe = await ffmpegMedia.probeMedia(file, signal);
-        } catch {
-          // A transient failure here must not mask cancellation or skip the renderer's own checks.
-          signal?.throwIfAborted();
-        }
-      }
-      const measured = probe?.videoDurationSec ?? probe?.durationSec;
-      if (probe && measured && measured > 0) {
-        sourceProbes.set(file, probe);
-        durations.push(measured);
-      } else {
-        const fallback = shots[index]?.durationSec;
-        if (!fallback || fallback <= 0) throw new Error(`Cannot determine duration for subtitle clip ${index + 1}`);
-        durations.push(fallback);
-      }
+    if (IMAGE_EXTENSIONS.has(path.extname(c.path).toLowerCase())) { durs.push(Math.max(0.5, c.durationSec && c.durationSec > 0 ? c.durationSec : 3)); continue; }
+    const f = path.resolve(c.path);
+    let p = sourceProbes.get(f);
+    if (!p) {
+      try { p = await ffmpegMedia.probeMedia(f, signal); }
+      catch { signal?.throwIfAborted(); }
+    }
+    const d = p && clipSpan(c, p, options?.keepClipAudio === true, hasTr, i + 1 < clips.length, st);
+    if (p && d && d[1] > 0) { sourceProbes.set(f, p); durs.push(d[1]); }
+    else {
+      const fb = c.durationSec && c.durationSec > 0 ? c.durationSec : shots[i]?.durationSec;
+      if (!fb || fb <= 0) throw new Error(`Cannot determine duration for subtitle clip ${i + 1}`);
+      durs.push(fb);
     }
   }
-  return buildSrtFromShots(shots, durations);
+  return buildSrtFromShots(shots, durs);
 }
 
 type MediaBinaries = { ffmpeg?: string; ffprobe?: string };
@@ -256,70 +287,77 @@ function parseFrameRate(raw?: string): number | undefined {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
 }
 
+export function streamDurationSec(s?: { duration?: string; tags?: Record<string, string | undefined> }): number | undefined {
+  const n = Number(s?.duration);
+  if (n > 0 && Number.isFinite(n)) return n;
+  const m = s?.tags && Object.entries(s.tags).find(([k]) => /^duration$/i.test(k))?.[1]?.trim().match(/^(\d+):(\d+):(\d+(?:\.\d+)?)$/);
+  const d = m ? +m[1] * 3600 + +m[2] * 60 + +m[3] : 0;
+  return d > 0 && Number.isFinite(d) ? d : undefined;
+}
+
+export function parsePacketEnd(csv: string, off = 0): number | undefined {
+  const p = (v?: string) => { const t = v?.trim(); return t && Number.isFinite(+t) ? +t : undefined; };
+  let m = -Infinity;
+  for (const l of csv.split(/\r?\n/)) {
+    const [a, b, c] = l.split(','), x = p(a) ?? p(b), d = p(c), e = x !== undefined ? x + (d && d > 0 ? d : 0) : -Infinity;
+    if (e > m) m = e;
+  }
+  const r = m - off;
+  return r > 0 && Number.isFinite(r) ? r : undefined;
+}
+
 export async function probeMedia(filePath: string, signal?: AbortSignal, allowedFormats?: string, ignoreCoverArt = false): Promise<MediaProbeResult> {
   const { ffprobe } = await resolveMediaBinaries();
-  if (!ffprobe) {
-    throw new Error('ffprobe binary not found; set FFPROBE_PATH or install ffmpeg');
-  }
-  const fileStat = await stat(filePath);
-  const ext = path.extname(filePath).toLowerCase();
-  // Scope the -f override to remakeFormats.image so animated WebP/GIF probing stays intact.
+  if (!ffprobe) throw new Error('ffprobe binary not found; set FFPROBE_PATH or install ffmpeg');
+  const st = await stat(filePath), ext = path.extname(filePath).toLowerCase();
   const demuxer = allowedFormats === remakeFormats.image ? await stillImageDemuxer(filePath) : undefined;
-  if (demuxer && !await hasCompleteStillImage(filePath, demuxer, fileStat.size, signal)) {
-    throw new Error('Incomplete or truncated image container');
-  }
-
-  const { stdout } = await execFileAsync(
-    ffprobe,
-    [
-      '-v', 'quiet', '-print_format', 'json', '-show_format', '-show_streams',
-      ...(allowedFormats ? ['-protocol_whitelist', 'file', '-format_whitelist', allowedFormats] : []),
-      ...(demuxer ? ['-f', demuxer] : []),
-      filePath,
-    ],
-    { signal, timeout: 15000, maxBuffer: 4 * 1024 * 1024 },
-  );
-
+  if (demuxer && !await hasCompleteStillImage(filePath, demuxer, st.size, signal)) throw new Error('Incomplete or truncated image container');
+  const tail = [
+    ...(allowedFormats ? ['-protocol_whitelist', 'file', '-format_whitelist', allowedFormats] : []),
+    ...(demuxer ? ['-f', demuxer] : []),
+    filePath,
+  ];
+  const opts = { signal, timeout: 15000, maxBuffer: 4 * 1024 * 1024 };
+  const { stdout } = await execFileAsync(ffprobe, ['-v', 'quiet', '-print_format', 'json', '-show_format', '-show_streams', ...tail], opts);
   const parsed = JSON.parse(stdout) as {
     format?: { duration?: string; start_time?: string };
     streams?: Array<{
       codec_type?: string; codec_name?: string; start_time?: string;
-      side_data_list?: { rotation?: number }[];
-      width?: number; height?: number;
-      avg_frame_rate?: string;
-      disposition?: { attached_pic?: number };
-      r_frame_rate?: string;
-      duration?: string;
+      side_data_list?: { rotation?: number }[]; width?: number; height?: number;
+      avg_frame_rate?: string; disposition?: { attached_pic?: number }; r_frame_rate?: string;
+      duration?: string; tags?: Record<string, string | undefined>;
     }>;
   };
-
   const streams = parsed.streams ?? [];
-  const videoStream = streams.find((s) => s.codec_type === 'video' && (!ignoreCoverArt || s.disposition?.attached_pic !== 1));
-  const audioStream = streams.find((s) => s.codec_type === 'audio');
-
-  const rawDuration =
-    Number(parsed.format?.duration) ||
-    Number(videoStream?.duration) ||
-    Number(audioStream?.duration) ||
-    0;
-
-  const durationSec = !IMAGE_EXTENSIONS.has(ext) && !demuxer && Number.isFinite(rawDuration)
-    ? Number(rawDuration.toFixed(3))
-    : 0;
-
-  const videoDurationSec = Number(videoStream?.duration);
-  const rotation = videoStream?.side_data_list?.find(item => Number.isFinite(item.rotation))?.rotation;
+  const v = streams.find(s => s.codec_type === 'video' && (!ignoreCoverArt || s.disposition?.attached_pic !== 1));
+  const a = streams.find(s => s.codec_type === 'audio');
+  const img = IMAGE_EXTENSIONS.has(ext) || Boolean(demuxer);
+  const fs0 = Number(parsed.format?.start_time) || 0;
+  const stEnd = async (sel: 'v:0' | 'a:0', s: typeof v, allow: boolean, miss: boolean) => {
+    if (!s) return undefined;
+    const s0 = Number(s.start_time), rawN = Number(s.duration);
+    const n = rawN > 0 && Number.isFinite(rawN) ? rawN : undefined;
+    const tag = n ? undefined : streamDurationSec(s);
+    let pkt: number | undefined;
+    if (allow && !n && ((miss && !tag) || (tag && (s0 || fs0)))) {
+      try { pkt = parsePacketEnd((await execFileAsync(ffprobe, ['-v', 'quiet', '-select_streams', sel, '-show_entries', 'packet=pts_time,dts_time,duration_time', '-of', 'csv=p=0', ...tail], opts)).stdout, Number.isFinite(s0) ? s0 : fs0); }
+      catch { signal?.throwIfAborted(); }
+    }
+    const d = n ?? pkt ?? tag;
+    return d ? { d, o: n || pkt ? (s0 - fs0) || 0 : 0 } : undefined;
+  };
+  const vp = await stEnd('v:0', v, !img && v?.disposition?.attached_pic !== 1, true);
+  const ap = await stEnd('a:0', a, !img, streams.filter(s => s.codec_type === 'audio').length > 1);
+  const raw = Number(parsed.format?.duration) || Math.max(vp ? vp.d + vp.o : 0, ap ? ap.d + ap.o : 0);
+  const rot = v?.side_data_list?.find(item => Number.isFinite(item.rotation))?.rotation;
   return {
-    durationSec,
-    ...(Number.isFinite(videoDurationSec) && videoDurationSec > 0 ? { videoDurationSec,
-      videoStartSec: Number(videoStream?.start_time) - Number(parsed.format?.start_time) || 0 } : {}),
-    ...(rotation && { rotation }),
-    width: videoStream?.width ?? 0, height: videoStream?.height ?? 0,
-    hasAudio: Boolean(audioStream), hasVideo: Boolean(videoStream),
-    videoCodec: videoStream?.codec_name,
-    audioCodec: audioStream?.codec_name,
-    fps: parseFrameRate(videoStream?.avg_frame_rate ?? videoStream?.r_frame_rate),
-    sizeBytes: fileStat.size,
+    durationSec: !img && Number.isFinite(raw) ? Number(raw.toFixed(3)) : 0,
+    ...(vp ? { videoDurationSec: vp.d, videoStartSec: vp.o } : {}),
+    ...(ap ? { audioDurationSec: ap.d, audioStartSec: ap.o } : {}),
+    ...(rot && { rotation: rot }),
+    width: v?.width ?? 0, height: v?.height ?? 0, hasAudio: Boolean(a), hasVideo: Boolean(v),
+    videoCodec: v?.codec_name, audioCodec: a?.codec_name,
+    fps: parseFrameRate(v?.avg_frame_rate ?? v?.r_frame_rate), sizeBytes: st.size,
   };
 }
 
@@ -341,130 +379,92 @@ export { probeEncoder, videoEncoderArgs };
 
 // Older libass builds cannot wrap CJK text without spaces. Balance the
 // lines and prefer a natural pause, without modifying the sidecar SRT.
-function wrapCaption(line: string, maxUnits: number) {
-  const chars = Array.from(line);
-  const units = chars.map(c => /[\x00-\x7f]/.test(c) ? 0.6 : 1);
-  let remaining = units.reduce((sum, n) => sum + n, 0);
-  const lines: string[] = [];
-  let start = 0;
-  while (remaining > maxUnits) {
-    const target = remaining / Math.ceil(remaining / maxUnits);
-    let end = start + 1;
-    let best = Infinity;
-    let used = 0;
-    for (let i = start; i < chars.length; i++) {
-      used += units[i];
-      if (used > maxUnits) break;
-      const next = chars[i + 1] ?? '';
-      const splitsWord = /[a-zA-Z0-9]/.test(chars[i]) && /[a-zA-Z0-9]/.test(next);
-      const badBreak = splitsWord || /^[，。！？、：；”’）,.!?]/.test(next) || /[“‘（]/.test(chars[i]);
-      const pause = /[，。！？、：；,.!?\s]/.test(chars[i]);
-      const score = Math.abs(used - target) + (badBreak ? maxUnits : pause ? -2 : 0);
-      if (score < best) { best = score; end = i + 1; }
+function wrapCaption(line: string, maxU: number) {
+  const cs = Array.from(line), us = cs.map(c => /[\x00-\x7f]/.test(c) ? 0.6 : 1), ls: string[] = [];
+  let rem = us.reduce((s, n) => s + n, 0), st = 0;
+  while (rem > maxU) {
+    const tgt = rem / Math.ceil(rem / maxU);
+    let end = st + 1, best = Infinity, used = 0;
+    for (let i = st; i < cs.length; i++) {
+      used += us[i];
+      if (used > maxU) break;
+      const nx = cs[i + 1] ?? '';
+      const bad = (/[a-zA-Z0-9]/.test(cs[i]) && /[a-zA-Z0-9]/.test(nx)) || /^[，。！？、：；”’）,.!?]/.test(nx) || /[“‘（]/.test(cs[i]);
+      const sc = Math.abs(used - tgt) + (bad ? maxU : /[，。！？、：；,.!?\s]/.test(cs[i]) ? -2 : 0);
+      if (sc < best) { best = sc; end = i + 1; }
     }
-    lines.push(chars.slice(start, end).join('').trim());
-    while (start < end) remaining -= units[start++];
+    ls.push(cs.slice(st, end).join('').trim());
+    while (st < end) rem -= us[st++];
   }
-  lines.push(chars.slice(start).join('').trim());
-  return lines.join('\n');
+  return [...ls, cs.slice(st).join('').trim()].join('\n');
 }
 
 const SRT_TIMING = /^(\d+:\d\d:\d\d[,.]\d+)\s*-->\s*(\d+:\d\d:\d\d[,.]\d+)/;
+const millis = (st: string) => { const [h, m, s] = st.replace(',', '.').split(':').map(Number); return Math.round((h * 3600 + m * 60 + s) * 1000); };
+const srtBlocks = (srt: string) => srt.trim().replace(/\r\n?/g, '\n').split(/\n(?:[ \t]*\n)+/).map(b => {
+  const lines = b.trim().split('\n'), index = /^\d+$/.test(lines[0].trim()) ? 1 : 0;
+  return { lines, index, timing: lines[index]?.trim().match(SRT_TIMING) };
+});
 
-function millis(stamp: string) {
-  const [h, m, s] = stamp.replace(',', '.').split(':').map(Number);
-  return Math.round((h * 3600 + m * 60 + s) * 1000);
-}
-
-function srtBlocks(srt: string) {
-  return srt.trim().replace(/\r\n?/g, '\n').split(/\n(?:[ \t]*\n)+/).map(block => {
-    const lines = block.trim().split('\n');
-    const index = /^\d+$/.test(lines[0].trim()) ? 1 : 0;
-    const timing = lines[index]?.trim().match(SRT_TIMING);
-    return { lines, index, timing };
-  });
-}
-
-// Clamp after cue minimums and transitions, before writing either the sidecar or the movie.
-// Keep supplied SRT styling instead of re-wrapping it for display.
-function limitSrtToVideo(srt: string, durationSec: number): string {
-  const limit = Math.floor(durationSec * 1000);
-  if (!Number.isSafeInteger(limit) || limit <= 0) throw new Error('Cannot determine video duration for subtitles');
+function limitSrtToVideo(srt: string, dur: number): string {
+  const lim = Math.floor(dur * 1000);
+  if (!Number.isSafeInteger(lim) || lim <= 0) throw new Error('Cannot determine video duration for subtitles');
   return srtBlocks(srt).flatMap(({ lines, index, timing }) => {
     if (timing) {
-      if (millis(timing[1]) >= limit) return [];
-      if (millis(timing[2]) > limit) {
-        lines[index] = lines[index].replace(timing[2], formatSrtTimestamp(limit / 1000));
-      }
+      if (millis(timing[1]) >= lim) return [];
+      if (millis(timing[2]) > lim) lines[index] = lines[index].replace(timing[2], formatSrtTimestamp(lim / 1000));
     }
     return [lines.join('\n')];
   }).join('\n\n');
 }
 
-function captionCues(srt: string, maxUnits: number, source?: SubtitleCue[]) {
+function captionCues(srt: string, maxU: number, src?: SubtitleCue[]) {
   return srtBlocks(srt).map(({ lines, index, timing }) => {
-    const text = lines.slice(index + 1)
-      .map(line => wrapCaption(line.replace(/<\/?(?:i|b|u|font)\b[^>]*>/gi, '').trim(), maxUnits)).join('\n').trim();
+    const text = lines.slice(index + 1).map(l => wrapCaption(l.replace(/<\/?(?:i|b|u|font)\b[^>]*>/gi, '').trim(), maxU)).join('\n').trim();
     if (!timing || !text) throw new Error('Invalid SRT subtitle cue');
-    const start = millis(timing[1]);
-    const end = millis(timing[2]);
+    const start = millis(timing[1]), end = millis(timing[2]);
     if (!Number.isSafeInteger(end) || end <= start) throw new Error('Invalid SRT subtitle time');
-    // SRT sequence numbers survive duration clipping, even for out-of-order cues.
-    const style = source?.[Number(lines[0]) - 1]?.style;
-    return { start, end, text, style };
+    return { start, end, text, style: src?.[Number(lines[0]) - 1]?.style };
   });
 }
 
 function subtitleTimeline(cues: ReturnType<typeof captionCues>) {
-  // One sparse image stream, including clear frames in gaps and after the
-  // last cue. Overlapping cues share a strip rather than covering each other.
-  const times = [...new Set([0, ...cues.flatMap(c => [c.start, c.end])])].sort((a, b) => a - b);
-  const ids = new Map<string, number>();
-  const files = times.map((time, i) => {
-    const text = JSON.stringify(cues.filter(c => c.start <= time && time < c.end).map(({ text, style }) => ({ text, style })));
-    if (!ids.has(text)) ids.set(text, ids.size);
-    const duration = i + 1 < times.length ? 'duration ' + (times[i + 1] - time) / 1000 + '\n' : '';
-    return `file caption-${ids.get(text)}.png\noption framerate 1000\n${duration}`;
+  const ts = [...new Set([0, ...cues.flatMap(c => [c.start, c.end])])].sort((a, b) => a - b), ids = new Map<string, number>();
+  const fs = ts.map((t, i) => {
+    const k = JSON.stringify(cues.filter(c => c.start <= t && t < c.end).map(({ text, style }) => ({ text, style })));
+    if (!ids.has(k)) ids.set(k, ids.size);
+    return `file caption-${ids.get(k)}.png\noption framerate 1000\n${i + 1 < ts.length ? 'duration ' + (ts[i + 1] - t) / 1000 + '\n' : ''}`;
   });
-  return { frames: [...ids.keys()].map(key => JSON.parse(key)), concat: files.join('') };
+  return { frames: [...ids.keys()].map(k => JSON.parse(k)), concat: fs.join('') };
 }
 
 async function burnSubtitleVideo(
   ffmpeg: string, dir: string, input: string, output: string, srt: string,
-  width: number, height: number, videoArgs: string[], signal?: AbortSignal, source?: SubtitleCue[],
+  w: number, h: number, vArgs: string[], signal?: AbortSignal, src?: SubtitleCue[],
 ) {
-  const filters = await runFfmpeg(ffmpeg, ['-hide_banner', '-filters'], 15_000, signal);
-  const size = Math.max(14, Math.round(Math.min(width, height) * 0.055));
-  const cues = captionCues(srt, Math.max(1, Math.floor(width * 0.85 / size)), source?.filter(cue => cue.text?.trim()));
+  const flt = await runFfmpeg(ffmpeg, ['-hide_banner', '-filters'], 15_000, signal);
+  const size = Math.max(14, Math.round(Math.min(w, h) * 0.055));
+  const cues = captionCues(srt, Math.max(1, Math.floor(w * 0.85 / size)), src?.filter(c => c.text?.trim()));
   const args = ['-y', '-i', input];
   const font = process.platform === 'darwin' ? 'PingFang SC' : process.platform === 'win32' ? 'Microsoft YaHei' : 'Noto Sans CJK SC';
-  const libass = /\bsubtitles\s+V->V/.test(filters);
-  if (libass && cues.some(cue => cue.style)) {
-    await writeFile(path.join(dir, 'editor.ass'), editorAss(cues, width, height, size, font));
+  const la = /\bsubtitles\s+V->V/.test(flt);
+  if (la && cues.some(c => c.style)) {
+    await writeFile(path.join(dir, 'editor.ass'), editorAss(cues, w, h, size, font));
     args.push('-vf', 'subtitles=filename=editor.ass', '-map', '0:v:0');
-  } else if (libass) {
-    // SRT uses a 288-unit ASS canvas. Keep the path relative to the private
-    // working directory so filenames never enter the filter expression.
-    const wrapped = cues.map(({ start, end, text }, index) =>
-      `${index + 1}\n${formatSrtTimestamp(start / 1000)} --> ${formatSrtTimestamp(end / 1000)}\n${text}\n`).join('\n');
-    await writeFile(path.join(dir, 'burn.srt'), wrapped);
-    const fontSize = (size * 1.3 * 288 / height).toFixed(2);
-    const outline = (size * 0.055 * 288 / height).toFixed(2);
-    const style = `FontName=${font},FontSize=${fontSize},Bold=1,Alignment=2,MarginV=20,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BorderStyle=1,Outline=${outline},Shadow=0`;
-    args.push('-vf', `subtitles=filename=burn.srt:force_style='${style}'`, '-map', '0:v:0');
+  } else if (la) {
+    await writeFile(path.join(dir, 'burn.srt'), cues.map(({ start, end, text }, i) => `${i + 1}\n${formatSrtTimestamp(start / 1000)} --> ${formatSrtTimestamp(end / 1000)}\n${text}\n`).join('\n'));
+    const sty = `FontName=${font},FontSize=${(size * 1.3 * 288 / h).toFixed(2)},Bold=1,Alignment=2,MarginV=20,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BorderStyle=1,Outline=${(size * 0.055 * 288 / h).toFixed(2)},Shadow=0`;
+    args.push('-vf', `subtitles=filename=burn.srt:force_style='${sty}'`, '-map', '0:v:0');
   } else if (process.platform === 'darwin') {
     const { frames, concat } = subtitleTimeline(cues);
     await Promise.all([
-      writeFile(path.join(dir, 'captions.json'), JSON.stringify({ width, height, size, frames, arm64: process.arch === 'arm64' })),
+      writeFile(path.join(dir, 'captions.json'), JSON.stringify({ width: w, height: h, size, frames, arm64: process.arch === 'arm64' })),
       writeFile(path.join(dir, 'captions.txt'), concat),
     ]);
     await execFileAsync('/usr/bin/osascript', ['-l', 'JavaScript', '-e', renderCaptions], { cwd: dir, timeout: 60_000, signal });
-    args.push('-f', 'concat', '-safe', '0', '-i', 'captions.txt',
-      '-filter_complex', '[0:v][1:v]overlay=x=0:y=H*0.92-h:eof_action=pass[v]', '-map', '[v]');
-  } else {
-    throw new Error('Burning subtitles requires FFmpeg with the libass subtitles filter.');
-  }
-  await runFfmpeg(ffmpeg, [...args, '-map', '0:a?', '-c:a', 'copy', ...videoArgs, '-pix_fmt', 'yuv420p', output], 300_000, signal, dir);
+    args.push('-f', 'concat', '-safe', '0', '-i', 'captions.txt', '-filter_complex', '[0:v][1:v]overlay=x=0:y=H*0.92-h:eof_action=pass[v]', '-map', '[v]');
+  } else throw new Error('Burning subtitles requires FFmpeg with the libass subtitles filter.');
+  await runFfmpeg(ffmpeg, [...args, '-map', '0:a?', '-c:a', 'copy', ...vArgs, '-pix_fmt', 'yuv420p', output], 300_000, signal, dir);
 }
 
 function resolveFilterPreset(preset?: string): string | null {
@@ -484,475 +484,174 @@ function resolveFilterPreset(preset?: string): string | null {
   }
 }
 
-function buildClipVideoFilter(
-  clip: StitchClipInput,
-  width: number,
-  height: number,
-  fps: number,
-  speed: number,
-  frames?: number,
-): string {
-  const parts: string[] = [
-    // FFmpeg 7.1 can drop the last frame when scale precedes fps.
-    ...(speed !== 1 ? [`setpts=PTS/${speed.toFixed(4)}`] : []),
-    `fps=${fps}${frames ? ':start_time=0' : ''}`,
-    ...(frames ? ['tpad=stop_mode=clone:stop=-1', `trim=end_frame=${frames}`] : []),
-    `scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1`,
+function clipVf(clip: StitchClipInput, w: number, h: number, fps: number, spd: number, fr?: number): string {
+  const parts = [
+    ...(spd !== 1 ? [`setpts=PTS/${spd.toFixed(4)}`] : []),
+    `fps=${fps}${fr ? ':start_time=0' : ''}`,
+    ...(fr ? ['tpad=stop_mode=clone:stop=-1', `trim=end_frame=${fr}`] : []),
+    `scale=${w}:${h}:force_original_aspect_ratio=decrease,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1`,
   ];
-  const presetFilter = resolveFilterPreset(clip.filterPreset);
-  if (presetFilter) {
-    parts.push(presetFilter);
-  }
-  const eqParams: string[] = [];
-  if (clip.brightness !== undefined && Number.isFinite(clip.brightness) && clip.brightness !== 0) {
-    eqParams.push(`brightness=${Math.max(-1, Math.min(1, clip.brightness)).toFixed(3)}`);
-  }
-  if (clip.contrast !== undefined && Number.isFinite(clip.contrast) && clip.contrast !== 1) {
-    eqParams.push(`contrast=${Math.max(0, Math.min(3, clip.contrast)).toFixed(3)}`);
-  }
-  if (clip.saturation !== undefined && Number.isFinite(clip.saturation) && clip.saturation !== 1) {
-    eqParams.push(`saturation=${Math.max(0, Math.min(3, clip.saturation)).toFixed(3)}`);
-  }
-  if (eqParams.length > 0) {
-    parts.push(`eq=${eqParams.join(':')}`);
-  }
+  const pr = resolveFilterPreset(clip.filterPreset);
+  if (pr) parts.push(pr);
+  const eq = [
+    clip.brightness !== undefined && Number.isFinite(clip.brightness) && clip.brightness !== 0 ? `brightness=${Math.max(-1, Math.min(1, clip.brightness)).toFixed(3)}` : '',
+    clip.contrast !== undefined && Number.isFinite(clip.contrast) && clip.contrast !== 1 ? `contrast=${Math.max(0, Math.min(3, clip.contrast)).toFixed(3)}` : '',
+    clip.saturation !== undefined && Number.isFinite(clip.saturation) && clip.saturation !== 1 ? `saturation=${Math.max(0, Math.min(3, clip.saturation)).toFixed(3)}` : '',
+  ].filter(Boolean);
+  if (eq.length) parts.push(`eq=${eq.join(':')}`);
   return [...parts, 'format=yuv420p'].join(',');
 }
 
+const aacArgs = ['-c:a', 'aac', '-b:a', '192k', '-ar', '44100', '-ac', '2'];
+
 export async function stitchClips(options: StitchOptions): Promise<StitchResult> {
   options.signal?.throwIfAborted();
-  if (!options.clips || options.clips.length === 0) {
-    throw new Error('stitchClips requires at least one input clip');
-  }
-
+  if (!options.clips || !options.clips.length) throw new Error('stitchClips requires at least one input clip');
   const { ffmpeg, ffprobe } = await resolveMediaBinaries();
-  if (!ffmpeg) {
-    throw new Error('ffmpeg binary not found; set FFMPEG_PATH or install ffmpeg');
-  }
-
-  const encode = (args: string[]) => runFfmpeg(ffmpeg, args, undefined, options.signal);
-  const width = options.width ?? 1080;
-  const height = options.height ?? 1920;
-  const fps = options.fps ?? 24;
-  const keepClipAudio = options.keepClipAudio ?? true;
-  const transitions = options.clips.map((clip, i) =>
-    i > 0 ? incomingTransition(clip.transitionIn) : undefined);
-  const hasTransitions = transitions.some(Boolean);
-  const fadeOutFilter = (i: number, seconds: number) => {
-    if (i + 1 >= options.clips.length || !(options.smoothClipAudio || transitions[i + 1])) return '';
-    const fade = Math.min(0.008, seconds / 4);
-    return fade > 0 ? `afade=t=out:st=${(seconds - fade).toFixed(6)}:d=${fade.toFixed(6)}` : '';
+  if (!ffmpeg) throw new Error('ffmpeg binary not found; set FFMPEG_PATH or install ffmpeg');
+  const enc = (a: string[]) => runFfmpeg(ffmpeg, a, undefined, options.signal);
+  const w = options.width ?? 1080, h = options.height ?? 1920, fps = options.fps ?? 24, keepA = options.keepClipAudio ?? true;
+  const trs = options.clips.map((c, i) => i > 0 ? incomingTransition(c.transitionIn) : undefined);
+  const hasTr = trs.some(Boolean);
+  const fadeOut = (i: number, sec: number) => {
+    if (i + 1 >= options.clips.length || !(options.smoothClipAudio || trs[i + 1])) return '';
+    const f = Math.min(0.008, sec / 4);
+    return f > 0 ? `afade=t=out:st=${(sec - f).toFixed(6)}:d=${f.toFixed(6)}` : '';
   };
-  const videoArgs = await videoEncoderArgs(ffmpeg, width, height, fps);
-
+  const vArgs = await videoEncoderArgs(ffmpeg, w, h, fps);
   await mkdir(path.dirname(options.outputPath), { recursive: true });
-  // Stage on the destination filesystem so publishing never copies a partial movie.
-  const tempDir = await mkdtemp(path.join(path.dirname(options.outputPath), '.opentv-stitch-'));
-  const stagedMovie = path.join(tempDir, 'final.mp4');
-  const srtPath = path.join(tempDir, 'subtitles.srt');
-  let keepBackup = false;
-
+  const tmp = await mkdtemp(path.join(path.dirname(options.outputPath), '.opentv-stitch-'));
+  const staged = path.join(tmp, 'final.mp4'), srtPath = path.join(tmp, 'subtitles.srt');
+  let keepBk = false;
   try {
-    const normalizedPaths: string[] = [];
-    let trimSeconds = 0;
-
+    const segs: string[] = [], st = { f: fps, t: 0 };
     for (let i = 0; i < options.clips.length; i++) {
       options.signal?.throwIfAborted();
       options.onProgress?.(30 + Math.floor(45 * i / options.clips.length));
-      const clip = options.clips[i];
-      const absClipPath = path.resolve(clip.path);
-      const ext = path.extname(absClipPath).toLowerCase();
-      const isImage = IMAGE_EXTENSIONS.has(ext);
-      const segPath = path.join(tempDir, `seg-${String(i).padStart(3, '0')}.mp4`);
-
-      if (isImage) {
-        const segDur = Math.max(0.5, clip.durationSec ?? 3);
-        const imageVf = buildClipVideoFilter(clip, width, height, fps, 1);
-        await encode([
-          '-y',
-          '-loop',
-          '1',
-          '-t',
-          String(segDur),
-          '-i',
-          absClipPath,
-          '-f', 'lavfi', '-t', String(segDur),
-          '-i',
-          'anullsrc=channel_layout=stereo:sample_rate=44100',
-          '-vf',
-          imageVf,
-          ...videoArgs,
-          '-pix_fmt',
-          'yuv420p',
-          '-c:a',
-          'aac',
-          '-b:a',
-          '192k',
-          '-ar',
-          '44100',
-          '-ac',
-          '2',
-          '-shortest',
-          segPath,
-        ]);
-        normalizedPaths.push(segPath);
-        continue;
+      const clip = options.clips[i], abs = path.resolve(clip.path), seg = path.join(tmp, `seg-${String(i).padStart(3, '0')}.mp4`);
+      if (IMAGE_EXTENSIONS.has(path.extname(abs).toLowerCase())) {
+        const d = String(Math.max(0.5, clip.durationSec ?? 3));
+        await enc(['-y', '-loop', '1', '-t', d, '-i', abs, '-f', 'lavfi', '-t', d, '-i', 'anullsrc=channel_layout=stereo:sample_rate=44100',
+          '-vf', clipVf(clip, w, h, fps, 1), ...vArgs, '-pix_fmt', 'yuv420p', ...aacArgs, '-shortest', seg]);
+        segs.push(seg); continue;
       }
-
-      const probe = options.sourceProbes?.get(absClipPath) ?? await probeMedia(absClipPath, options.signal);
-      if (!probe.hasVideo) {
-        throw new Error(`Input clip has no video stream: ${absClipPath}`);
-      }
-
-      const speed =
-        clip.speed !== undefined && Number.isFinite(clip.speed)
-          ? Math.max(0.5, Math.min(2.0, clip.speed))
-          : 1;
-
-      const args: string[] = ['-y'];
-      if (clip.trimStartSec !== undefined && clip.trimStartSec > 0) {
-        args.push('-ss', String(clip.trimStartSec));
-      }
-      const hasTrimRange = clip.trimEndSec !== undefined && clip.trimEndSec > 0;
-      const trimSourceDur = hasTrimRange
-        ? Math.max(0.2, clip.trimEndSec! - (clip.trimStartSec ?? 0))
-        : undefined;
-      if (trimSourceDur !== undefined) {
-        args.push('-t', String(trimSourceDur));
-      }
-      args.push('-i', absClipPath);
-
-      const requested = trimSourceDur !== undefined ? trimSourceDur / speed
-        : clip.durationSec && clip.durationSec > 0 ? clip.durationSec : undefined;
-      const useOriginalAudio = keepClipAudio && probe.hasAudio && clip.muted !== true;
-      // A trim can keep sound past the last frame, which then stays on screen. Transitions cut at the picture.
-      const end = trimSourceDur !== undefined && useOriginalAudio && !hasTransitions ? probe.durationSec
-        : (probe.videoDurationSec ?? probe.durationSec) + (probe.videoStartSec ?? 0);
-      const available = end - Math.max(0, clip.trimStartSec ?? 0);
-      let seconds = Math.min(Math.max(0, available) / speed, requested ?? Infinity);
-      let frames: number | undefined;
-      if (trimSourceDur !== undefined && seconds > 0) {
-        // Round cumulative cuts so fractional frames carry over to later trims.
-        const startFrame = Math.round(trimSeconds * fps);
-        trimSeconds += seconds;
-        frames = Math.max(1, Math.round(trimSeconds * fps) - startFrame);
-        seconds = frames / fps;
-      }
-      const vf = buildClipVideoFilter(clip, width, height, fps, speed, frames);
-      if (!useOriginalAudio) {
-        const silentDur = frames ? seconds : Math.max(0.5, requested ?? (probe.durationSec || 5) / speed);
-        args.push('-f', 'lavfi', '-t', String(silentDur), '-i', 'anullsrc=channel_layout=stereo:sample_rate=44100');
-      }
-
-      if (trimSourceDur === undefined && requested !== undefined) args.push('-t', String(requested));
-
-      args.push('-vf', vf);
-
-      if (useOriginalAudio) {
-        // Fill a late start with silence, or the padding below would run past the cut.
-        const afParts = ['aresample=async=1:first_pts=0'];
-        if (speed !== 1) {
-          afParts.push(`atempo=${speed.toFixed(4)}`);
-        }
-        const clipVol = clip.volume ?? 1;
-        if (clipVol !== 1) {
-          afParts.push(`volume=${Math.max(0, clipVol)}`);
-        }
-        if (i > 0 && (options.smoothClipAudio || transitions[i])) {
-          const fade = Math.min(0.008, seconds / 4);
-          if (fade > 0) afParts.push(`afade=t=in:d=${fade.toFixed(6)}`);
-        }
-        // Transition exports measure the actual cut after frame-rate conversion.
-        const fadeOut = hasTransitions ? '' : fadeOutFilter(i, seconds);
-        if (fadeOut) afParts.push(fadeOut);
-        // Sound that ends before its picture would pull later clips' sound forward across transitions.
-        afParts.push(`apad=whole_dur=${seconds.toFixed(6)}`);
-        if (frames) afParts.push(`atrim=duration=${seconds.toFixed(6)}`);
-        args.push('-af', afParts.join(','));
-        args.push('-map', '0:v:0', '-map', '0:a:0');
-      } else {
-        args.push('-map', '0:v:0', '-map', '1:a:0');
-        // -shortest can drop the last frame even when silence matches the frame count.
-        if (!frames) args.push('-shortest');
-      }
-
-      args.push(...videoArgs, '-pix_fmt', 'yuv420p',
-        '-c:a', 'aac', '-b:a', '192k', '-ar', '44100', '-ac', '2', segPath);
-
-      await encode(args);
-      normalizedPaths.push(segPath);
+      const p = options.sourceProbes?.get(abs) ?? await probeMedia(abs, options.signal);
+      if (!p.hasVideo) throw new Error(`Input clip has no video stream: ${abs}`);
+      const spd = clip.speed !== undefined && Number.isFinite(clip.speed) ? Math.max(0.5, Math.min(2, clip.speed)) : 1;
+      const args = ['-y'];
+      if (clip.trimStartSec && clip.trimStartSec > 0) args.push('-ss', String(clip.trimStartSec));
+      const trimSrc = clip.trimEndSec !== undefined && clip.trimEndSec > 0 ? Math.max(0.2, clip.trimEndSec - (clip.trimStartSec ?? 0)) : undefined;
+      if (trimSrc !== undefined) args.push('-t', String(trimSrc));
+      args.push('-i', abs);
+      const req = trimSrc !== undefined ? trimSrc / spd : clip.durationSec && clip.durationSec > 0 ? clip.durationSec : undefined;
+      const useOrig = keepA && p.hasAudio && clip.muted !== true;
+      const [, sec, fr] = clipSpan(clip, p, keepA, hasTr, i + 1 < options.clips.length, st) ?? [0, 0, undefined];
+      if (!useOrig) args.push('-f', 'lavfi', '-t', String(fr ? sec : Math.max(0.5, req ?? (p.durationSec || 5) / spd)), '-i', 'anullsrc=channel_layout=stereo:sample_rate=44100');
+      if (trimSrc === undefined && !fr && req !== undefined) args.push('-t', String(req));
+      args.push('-vf', clipVf(clip, w, h, fps, spd, fr));
+      if (useOrig) {
+        const af = ['aresample=async=1:first_pts=0'];
+        if (spd !== 1) af.push(`atempo=${spd.toFixed(4)}`);
+        if ((clip.volume ?? 1) !== 1) af.push(`volume=${Math.max(0, clip.volume ?? 1)}`);
+        if (i > 0 && (options.smoothClipAudio || trs[i])) { const f = Math.min(0.008, sec / 4); if (f > 0) af.push(`afade=t=in:d=${f.toFixed(6)}`); }
+        const fo = hasTr ? '' : fadeOut(i, sec);
+        if (fo) af.push(fo);
+        af.push(`apad=whole_dur=${sec.toFixed(6)}`);
+        if (fr) af.push(`atrim=duration=${sec.toFixed(6)}`);
+        args.push('-af', af.join(','), '-map', '0:v:0', '-map', '0:a:0');
+      } else { args.push('-map', '0:v:0', '-map', '1:a:0'); if (!fr) args.push('-shortest'); }
+      await enc([...args, ...vArgs, '-pix_fmt', 'yuv420p', ...aacArgs, seg]);
+      segs.push(seg);
     }
-
     options.onProgress?.(75);
-
-    const stitchedVideoPath = path.join(tempDir, 'stitched-video.mp4');
-    let xfadeSucceeded = false;
-
-    if (hasTransitions) {
+    const stitched = path.join(tmp, 'stitched-video.mp4');
+    let xOk = false;
+    if (hasTr) {
       try {
-        const xfadeArgs = ['-y'];
-        const filterSteps: string[] = [];
-        const videos: string[] = [];
-        const audios: string[] = [];
-        const durations: number[] = [];
-        for (const file of normalizedPaths) {
-          xfadeArgs.push('-i', file);
-          const probe = await probeMedia(file, options.signal);
-          durations.push(probe.videoDurationSec ?? probe.durationSec);
-        }
-        const cuts = transitions.map((type, i) =>
-          type ? transitionDurationSec(durations[i - 1], durations[i], options.clips[i].transitionDurationSec) : 0);
-        for (const [i, seconds] of durations.entries()) {
-          let video = `[${i}:v]`;
-          // Only the outgoing frame overlaps the next clip, just as in the preview.
+        const xa = ['-y'], steps: string[] = [], vs: string[] = [], as: string[] = [], durs: number[] = [];
+        for (const f of segs) { xa.push('-i', f); const p = await probeMedia(f, options.signal); durs.push(p.videoDurationSec ?? p.durationSec); }
+        const cuts = trs.map((ty, i) => ty ? transitionDurationSec(durs[i - 1], durs[i], options.clips[i].transitionDurationSec) : 0);
+        for (const [i, sec] of durs.entries()) {
+          let v = `[${i}:v]`;
           if (cuts[i + 1]) {
-            const lastFrame = Math.max(0, Math.round(seconds * fps) - 1);
-            filterSteps.push(`${video}split[base${i}][tail${i}]`);
-            filterSteps.push(`[tail${i}]trim=start_frame=${lastFrame},setpts=PTS-STARTPTS[still${i}]`);
-            video = `[base${i}]`;
+            steps.push(`${v}split[base${i}][tail${i}]`, `[tail${i}]trim=start_frame=${Math.max(0, Math.round(sec * fps) - 1)},setpts=PTS-STARTPTS[still${i}]`);
+            v = `[base${i}]`;
           }
-          const type = transitions[i];
-          const duration = cuts[i];
-          if (duration) {
-            const effect = type === 'fade' ? 'fadeblack' : type === 'dissolve' ? 'fade' : type;
-            // Restore the rate lost by setpts before tpad and match both xfade time bases.
-            filterSteps.push(`[still${i - 1}]fps=${fps},tpad=stop_mode=clone:stop=${Math.ceil(duration * fps)}[hold${i}]`);
-            filterSteps.push(`${video}fps=${fps}[incoming${i}]`);
-            filterSteps.push(`[hold${i}][incoming${i}]xfade=transition=${effect}:duration=${duration.toFixed(6)}:offset=0[v${i}]`);
-            video = `[v${i}]`;
+          const ty = trs[i], cd = cuts[i];
+          if (cd) {
+            const ef = ty === 'fade' ? 'fadeblack' : ty === 'dissolve' ? 'fade' : ty;
+            steps.push(`[still${i - 1}]fps=${fps},tpad=stop_mode=clone:stop=${Math.ceil(cd * fps)}[hold${i}]`, `${v}fps=${fps}[incoming${i}]`, `[hold${i}][incoming${i}]xfade=transition=${ef}:duration=${cd.toFixed(6)}:offset=0[v${i}]`);
+            v = `[v${i}]`;
           }
-          videos.push(video);
-          // AAC padding must not accumulate across cuts or move a later clip's sound.
-          const fadeOut = fadeOutFilter(i, seconds);
-          filterSteps.push(`[${i}:a]apad,atrim=duration=${seconds.toFixed(6)},asetpts=PTS-STARTPTS${fadeOut ? ',' + fadeOut : ''}[a${i}]`);
-          audios.push(`[a${i}]`);
+          vs.push(v);
+          const fo = fadeOut(i, sec);
+          steps.push(`[${i}:a]apad,atrim=duration=${sec.toFixed(6)},asetpts=PTS-STARTPTS${fo ? ',' + fo : ''}[a${i}]`);
+          as.push(`[a${i}]`);
         }
-        filterSteps.push(`${videos.join('')}concat=n=${videos.length}:v=1:a=0[vout]`);
-        filterSteps.push(`${audios.join('')}concat=n=${audios.length}:v=0:a=1[aout]`);
-
-        xfadeArgs.push(
-          '-filter_complex',
-          filterSteps.join(';'),
-          '-map',
-          '[vout]',
-          '-map',
-          '[aout]',
-          ...videoArgs,
-          '-pix_fmt',
-          'yuv420p',
-          '-c:a',
-          'aac',
-          '-b:a',
-          '192k',
-          '-ar',
-          '44100',
-          '-ac',
-          '2',
-          '-movflags',
-          '+faststart',
-          stitchedVideoPath,
-        );
-        await encode(xfadeArgs);
-        xfadeSucceeded = true;
-      } catch {
-        options.signal?.throwIfAborted();
-        xfadeSucceeded = false;
+        steps.push(`${vs.join('')}concat=n=${vs.length}:v=1:a=0[vout]`, `${as.join('')}concat=n=${as.length}:v=0:a=1[aout]`);
+        await enc([...xa, '-filter_complex', steps.join(';'), '-map', '[vout]', '-map', '[aout]', ...vArgs, '-pix_fmt', 'yuv420p', ...aacArgs, '-movflags', '+faststart', stitched]);
+        xOk = true;
+      } catch { options.signal?.throwIfAborted(); }
+    }
+    if (!xOk) {
+      const lp = path.join(tmp, 'concat.txt');
+      await writeFile(lp, segs.map(p => `file '${p.replace(/'/g, "'\\''")}'`).join('\n'), 'utf8');
+      await enc(['-y', '-f', 'concat', '-safe', '0', '-i', lp, '-c', 'copy', '-movflags', '+faststart', stitched]);
+    }
+    const tracks = (options.audioTracks ?? []).filter(a => a.muted !== true && existsSync(a.path));
+    const hasAud = tracks.length > 0;
+    const reqSrt = options.subtitlesSrt?.trim() || (options.subtitles?.length ? buildSrtFromCues(options.subtitles) : '');
+    const sp = reqSrt || hasAud ? await probeMedia(stitched, options.signal) : undefined;
+    const resSrt = reqSrt && sp ? limitSrtToVideo(reqSrt, sp.videoDurationSec ?? sp.durationSec) : '';
+    let cur = stitched, srtOut: string | undefined;
+    if (hasAud) {
+      const mix = path.join(tmp, 'mixed.mp4'), tot = Math.max(1, sp?.durationSec || 5), ma = ['-y', '-i', stitched], ps: string[] = [], mi = ['[0:a]'];
+      for (let i = 0; i < tracks.length; i++) {
+        const t = tracks[i], ii = i + 1, lbl = `[a${ii}]`;
+        if (t.loop) ma.push('-stream_loop', '-1');
+        ma.push('-i', path.resolve(t.path));
+        const ch = ['aformat=sample_rates=44100:channel_layouts=stereo'];
+        const hs = t.trimStartSec !== undefined && t.trimStartSec > 0, hd = t.durationSec !== undefined && t.durationSec > 0;
+        if (hs || hd) ch.push(`atrim=${[hs ? `start=${t.trimStartSec}` : '', hd ? `duration=${t.durationSec}` : ''].filter(Boolean).join(':')},asetpts=PTS-STARTPTS`);
+        ch.push(`volume=${t.volume ?? (t.role === 'bgm' ? 0.25 : 1)}`);
+        const dMs = Math.max(0, Math.round((t.startSec ?? 0) * 1000));
+        if (dMs > 0) ch.push(`adelay=${dMs}|${dMs}`);
+        if (t.loop) ch.push(`atrim=0:${tot}`);
+        ps.push(`[${ii}:a]${ch.join(',')}${lbl}`);
+        mi.push(lbl);
       }
+      ps.push(`${mi.join('')}amix=inputs=${mi.length}:duration=first:dropout_transition=2:normalize=0,atrim=end=${sp?.videoDurationSec ?? tot}[aout]`);
+      await enc([...ma, '-filter_complex', ps.join(';'), '-map', '0:v:0', '-map', '[aout]', '-c:v', 'copy', ...aacArgs, '-movflags', '+faststart', mix]);
+      cur = mix;
     }
-
-    if (!xfadeSucceeded) {
-      const concatListPath = path.join(tempDir, 'concat.txt');
-      const concatContent = normalizedPaths
-        .map((p) => `file '${p.replace(/'/g, "'\\''")}'`)
-        .join('\n');
-      await writeFile(concatListPath, concatContent, 'utf8');
-
-      await encode([
-        '-y',
-        '-f',
-        'concat',
-        '-safe',
-        '0',
-        '-i',
-        concatListPath,
-        '-c',
-        'copy',
-        '-movflags',
-        '+faststart',
-        stitchedVideoPath,
-      ]);
-    }
-
-    const audioTracks = (options.audioTracks ?? []).filter(
-      (a) => a.muted !== true && existsSync(a.path),
-    );
-    const hasExtraAudio = audioTracks.length > 0;
-    const requestedSrt =
-      options.subtitlesSrt?.trim() ||
-      (options.subtitles?.length ? buildSrtFromCues(options.subtitles) : '');
-    const stitchedProbe = requestedSrt || hasExtraAudio
-      ? await probeMedia(stitchedVideoPath, options.signal)
-      : undefined;
-    const resolvedSrt = requestedSrt && stitchedProbe
-      ? limitSrtToVideo(requestedSrt, stitchedProbe.videoDurationSec ?? stitchedProbe.durationSec)
-      : '';
-
-    let currentVideoPath = stitchedVideoPath;
-    let savedSrtPath: string | undefined;
-
-    if (hasExtraAudio) {
-      const mixedPath = path.join(tempDir, 'mixed.mp4');
-      const totalVideoDur = Math.max(1, stitchedProbe?.durationSec || 5);
-
-      const mixArgs: string[] = ['-y', '-i', stitchedVideoPath];
-      const filterParts: string[] = [];
-      const audioInputsForMix: string[] = ['[0:a]'];
-
-      for (let idx = 0; idx < audioTracks.length; idx++) {
-        const track = audioTracks[idx];
-        const inputIndex = idx + 1;
-        if (track.loop) {
-          mixArgs.push('-stream_loop', '-1');
-        }
-        mixArgs.push('-i', path.resolve(track.path));
-
-        const defaultVol = track.role === 'bgm' ? 0.25 : 1.0;
-        const vol = track.volume ?? defaultVol;
-        const delayMs = Math.max(0, Math.round((track.startSec ?? 0) * 1000));
-        const label = `[a${inputIndex}]`;
-
-        const chain: string[] = [
-          'aformat=sample_rates=44100:channel_layouts=stereo',
-        ];
-        const hasTrimStart = track.trimStartSec !== undefined && track.trimStartSec > 0;
-        const hasTrimDur = track.durationSec !== undefined && track.durationSec > 0;
-        if (hasTrimStart || hasTrimDur) {
-          const trimArgs: string[] = [];
-          if (hasTrimStart) trimArgs.push(`start=${track.trimStartSec}`);
-          if (hasTrimDur) trimArgs.push(`duration=${track.durationSec}`);
-          chain.push(`atrim=${trimArgs.join(':')},asetpts=PTS-STARTPTS`);
-        }
-        chain.push(`volume=${vol}`);
-        if (delayMs > 0) {
-          chain.push(`adelay=${delayMs}|${delayMs}`);
-        }
-        if (track.loop) {
-          chain.push(`atrim=0:${totalVideoDur}`);
-        }
-        filterParts.push(`[${inputIndex}:a]${chain.join(',')}${label}`);
-        audioInputsForMix.push(label);
-      }
-
-      // End the sound with the picture here. An output limit such as -shortest also drops copied video frames.
-      filterParts.push(
-        `${audioInputsForMix.join('')}amix=inputs=${audioInputsForMix.length}:duration=first:dropout_transition=2:normalize=0,atrim=end=${stitchedProbe?.videoDurationSec ?? totalVideoDur}[aout]`,
-      );
-
-      mixArgs.push(
-        '-filter_complex',
-        filterParts.join(';'),
-        '-map',
-        '0:v:0',
-        '-map',
-        '[aout]',
-        '-c:v',
-        'copy',
-        '-c:a',
-        'aac',
-        '-b:a',
-        '192k',
-        '-ar',
-        '44100',
-        '-ac',
-        '2',
-        '-movflags',
-        '+faststart',
-        mixedPath,
-      );
-
-      await encode(mixArgs);
-      currentVideoPath = mixedPath;
-    }
-
     options.signal?.throwIfAborted();
     options.onProgress?.(85);
-    if (resolvedSrt) {
-      await writeFile(srtPath, resolvedSrt, 'utf8');
-      const sidecarSrtPath = options.outputPath.replace(/\.mp4$/i, '.srt');
-      if (sidecarSrtPath !== options.outputPath) {
-        savedSrtPath = sidecarSrtPath;
-      }
-      const subPath = path.join(tempDir, 'subtitled.mp4');
+    if (resSrt) {
+      await writeFile(srtPath, resSrt, 'utf8');
+      const sc = options.outputPath.replace(/\.mp4$/i, '.srt');
+      if (sc !== options.outputPath) srtOut = sc;
+      const sub = path.join(tmp, 'subtitled.mp4');
       if (options.burnSubtitles) {
-        await burnSubtitleVideo(ffmpeg, tempDir, currentVideoPath, subPath, resolvedSrt, width, height, videoArgs,
-          options.signal, options.subtitlesSrt?.trim() ? undefined : options.subtitles);
-        currentVideoPath = subPath;
+        await burnSubtitleVideo(ffmpeg, tmp, cur, sub, resSrt, w, h, vArgs, options.signal, options.subtitlesSrt?.trim() ? undefined : options.subtitles);
+        cur = sub;
       } else {
         try {
-          await encode([
-            '-y',
-            '-i',
-            currentVideoPath,
-            '-i',
-            srtPath,
-            '-map',
-            '0:v:0',
-            '-map',
-            '0:a:0',
-            '-map',
-            '1:0',
-            '-c:v',
-            'copy',
-            '-c:a',
-            'copy',
-            '-c:s',
-            'mov_text',
-            '-metadata:s:s:0',
-            'language=zho',
-            '-movflags',
-            '+faststart',
-            subPath,
-          ]);
-          currentVideoPath = subPath;
-        } catch {
-          options.signal?.throwIfAborted();
-          // Fallback silently to non-subtitled MP4 if mov_text muxing fails
-        }
+          await enc(['-y', '-i', cur, '-i', srtPath, '-map', '0:v:0', '-map', '0:a:0', '-map', '1:0', '-c:v', 'copy', '-c:a', 'copy', '-c:s', 'mov_text', '-metadata:s:s:0', 'language=zho', '-movflags', '+faststart', sub]);
+          cur = sub;
+        } catch { options.signal?.throwIfAborted(); }
       }
     }
-
-    // Commit the final output without interrupting the destination write.
     options.signal?.throwIfAborted();
     options.onProgress?.(95);
-    await encode([
-      '-y',
-      '-i',
-      currentVideoPath,
-      '-map',
-      '0',
-      '-c',
-      'copy',
-      ...await sidecarMetadata(savedSrtPath ? srtPath : undefined),
-      stagedMovie,
-    ]);
-
-    const finalProbe = await probeMedia(stagedMovie, options.signal);
-    const publication = await publishStitch(stagedMovie, options.outputPath, savedSrtPath ? srtPath : undefined, ffprobe, options.signal, ffmpeg, size => { finalProbe.sizeBytes = size; });
-    keepBackup = publication === 'keep-staging';
-    return {
-      outputPath: options.outputPath,
-      ...(savedSrtPath ? { srtPath: savedSrtPath } : {}),
-      durationSec: finalProbe.durationSec,
-      width: finalProbe.width || width,
-      height: finalProbe.height || height,
-      sizeBytes: finalProbe.sizeBytes ?? 0,
-      hasAudio: finalProbe.hasAudio,
-    };
-  } catch (error) {
-    keepBackup = error instanceof SubtitleRestoreError;
-    throw error;
+    await enc(['-y', '-i', cur, '-map', '0', '-c', 'copy', ...await sidecarMetadata(srtOut ? srtPath : undefined), staged]);
+    const fp = await probeMedia(staged, options.signal);
+    keepBk = await publishStitch(staged, options.outputPath, srtOut ? srtPath : undefined, ffprobe, options.signal, ffmpeg, s => { fp.sizeBytes = s; }) === 'keep-staging';
+    return { outputPath: options.outputPath, ...(srtOut ? { srtPath: srtOut } : {}), durationSec: fp.durationSec, width: fp.width || w, height: fp.height || h, sizeBytes: fp.sizeBytes ?? 0, hasAudio: fp.hasAudio };
+  } catch (e) {
+    keepBk = e instanceof SubtitleRestoreError;
+    throw e;
   } finally {
-    if (!keepBackup) await rm(tempDir, { recursive: true, force: true });
+    if (!keepBk) await rm(tmp, { recursive: true, force: true });
   }
 }
 
@@ -960,94 +659,41 @@ export async function alignSequentialAudioTracks(
   clips: StitchClipInput[],
   tracks: StitchAudioInput[],
   signal?: AbortSignal,
+  options?: { keepClipAudio?: boolean; fps?: number },
 ): Promise<StitchAudioInput[]> {
-  if (tracks.length === 0) return [];
-
-  const clipStartTimes: number[] = [];
-  let cursor = 0;
-  for (const clip of clips) {
+  if (!tracks.length) return [];
+  const keep = options?.keepClipAudio ?? true, st = { f: optFps(options), t: 0 };
+  const hasTr = clips.some((c, i) => i > 0 && Boolean(incomingTransition(c.transitionIn)));
+  const starts: number[] = [];
+  let cursor = 0, endPic = 0;
+  for (let i = 0; i < clips.length; i++) {
+    const c = clips[i];
     signal?.throwIfAborted();
-    clipStartTimes.push(Number(cursor.toFixed(3)));
-    let dur = clip.durationSec;
-    if (!dur || dur <= 0) {
-      const ext = path.extname(clip.path).toLowerCase();
-      if (IMAGE_EXTENSIONS.has(ext)) {
-        dur = 3;
-      } else {
-        try {
-          const probe = await probeMedia(clip.path, signal);
-          dur = probe.durationSec > 0 ? probe.durationSec : 5;
-        } catch {
-          dur = 5;
-        }
-      }
+    const s = Number(cursor.toFixed(3));
+    starts.push(s);
+    let vDur: number, adv: number;
+    if (IMAGE_EXTENSIONS.has(path.extname(c.path).toLowerCase())) {
+      vDur = adv = Math.max(0.5, c.durationSec && c.durationSec > 0 ? c.durationSec : 3);
+    } else {
+      let p: MediaProbeResult | undefined;
+      try { p = await ffmpegMedia.probeMedia(c.path, signal); }
+      catch { signal?.throwIfAborted(); }
+      [vDur, adv] = clipSpan(c, p, keep, hasTr, i + 1 < clips.length, st) ?? [5, 5];
     }
-    if (clip.trimStartSec !== undefined && clip.trimEndSec !== undefined) {
-      dur = Math.max(0.2, clip.trimEndSec - clip.trimStartSec);
-    }
-    cursor += dur;
+    endPic = s + vDur;
+    cursor += adv;
   }
-
-  let voiceoverIdx = 0;
-  let nextVoiceoverSec = 0;
-  let sfxIdx = 0;
-  const aligned: StitchAudioInput[] = [];
-
-  for (const track of tracks) {
+  const durs = new Map<number, number>();
+  for (let i = 0; i < tracks.length; i++) {
+    const t = tracks[i];
+    if (t.startSec !== undefined || t.role === 'bgm' || t.role === 'sfx') continue;
     signal?.throwIfAborted();
-    if (track.startSec !== undefined) {
-      aligned.push(track);
-      continue;
-    }
-
-    if (track.role === 'bgm') {
-      aligned.push({
-        ...track,
-        startSec: 0,
-        volume: track.volume ?? 0.25,
-        loop: track.loop ?? true,
-      });
-      continue;
-    }
-
-    if (track.role === 'sfx') {
-      const mappedStart =
-        track.clipIndex !== undefined ? clipStartTimes[track.clipIndex] : undefined;
-      const startSec = mappedStart ?? clipStartTimes[sfxIdx] ?? nextVoiceoverSec;
-      sfxIdx = track.clipIndex !== undefined ? Math.max(sfxIdx, track.clipIndex + 1) : sfxIdx + 1;
-      aligned.push({
-        ...track,
-        startSec: Number(startSec.toFixed(3)),
-        volume: track.volume ?? 0.8,
-      });
-      continue;
-    }
-
-    const mappedStart =
-      track.clipIndex !== undefined ? clipStartTimes[track.clipIndex] : undefined;
-    const slotStart = mappedStart ?? clipStartTimes[voiceoverIdx] ?? nextVoiceoverSec;
-    const startSec = Math.max(nextVoiceoverSec, slotStart);
-    let audioDur = 3;
-    try {
-      const probe = await probeMedia(track.path, signal);
-      if (probe.durationSec > 0) {
-        audioDur = probe.durationSec;
-      }
-    } catch {
-      // Keep default duration fallback
-    }
-    nextVoiceoverSec = startSec + Math.max(0.5, audioDur);
-    voiceoverIdx =
-      track.clipIndex !== undefined ? Math.max(voiceoverIdx, track.clipIndex + 1) : voiceoverIdx + 1;
-
-    aligned.push({
-      ...track,
-      startSec: Number(startSec.toFixed(3)),
-      volume: track.volume ?? 1.0,
-    });
+    let d = 3;
+    try { const p = await ffmpegMedia.probeMedia(t.path, signal); if (p.durationSec > 0) d = p.durationSec; }
+    catch { signal?.throwIfAborted(); }
+    durs.set(i, d);
   }
-
-  return aligned;
+  return planSequentialAudioTimings(starts, clips.length ? Number(endPic.toFixed(3)) : 0, tracks, durs);
 }
 
 function ensureEvenDimension(n: number): number {
@@ -1246,157 +892,40 @@ export async function extractShotAssets(
 
   let fullAudioPath: string | null = null;
   if (hasAudio) {
-    const candidateMp3 = path.join(absOutDir, 'full-audio.mp3');
-    try {
-      await runFfmpeg(ffmpeg, [
-        '-y',
-        '-i',
-        absVideo,
-        '-t',
-        String(Number(totalEndSec.toFixed(3))),
-        '-vn',
-        '-c:a',
-        'libmp3lame',
-        '-q:a',
-        '4',
-        candidateMp3,
-      ]);
-      if (existsSync(candidateMp3)) {
-        fullAudioPath = candidateMp3;
-      }
-    } catch {
-      const candidateM4a = path.join(absOutDir, 'full-audio.m4a');
+    const dur = String(Number(totalEndSec.toFixed(3)));
+    for (const [ext, codec] of [['mp3', ['-c:a', 'libmp3lame', '-q:a', '4']], ['m4a', ['-c:a', 'aac', '-b:a', '160k']]] as const) {
+      const out = path.join(absOutDir, `full-audio.${ext}`);
       try {
-        await runFfmpeg(ffmpeg, [
-          '-y',
-          '-i',
-          absVideo,
-          '-t',
-          String(Number(totalEndSec.toFixed(3))),
-          '-vn',
-          '-c:a',
-          'aac',
-          '-b:a',
-          '160k',
-          candidateM4a,
-        ]);
-        if (existsSync(candidateM4a)) {
-          fullAudioPath = candidateM4a;
-        }
-      } catch {
-        fullAudioPath = null;
-      }
+        await runFfmpeg(ffmpeg, ['-y', '-i', absVideo, '-t', dur, '-vn', ...codec, out]);
+        if (existsSync(out)) { fullAudioPath = out; break; }
+      } catch { /* fallback below */ }
     }
   }
 
-  const dimensions = await probeMedia(absVideo);
-  const encoder = await videoEncoderArgs(ffmpeg, dimensions.width, dimensions.height, dimensions.fps ?? 24);
-  const extractedShots: ExtractedRemakeShotAsset[] = [];
-  for (const shot of shots) {
-    const tag = padShotIndex(shot.index);
-    const shotDur = Math.max(0.4, Number((shot.endSec - shot.startSec).toFixed(3)));
-    const midSec = Number((shot.startSec + shotDur * 0.5).toFixed(3));
-    const framePath = path.join(absOutDir, `orig-shot-${tag}.jpg`);
-    const clipPath = path.join(absOutDir, `orig-clip-${tag}.mp4`);
-
-    // 1. Mid-frame JPEG extraction with start-frame fallback near EOF.
-    try {
-      await runFfmpeg(ffmpeg, [
-        '-y',
-        '-ss',
-        String(midSec),
-        '-i',
-        absVideo,
-        '-frames:v',
-        '1',
-        '-q:v',
-        '3',
-        '-vf',
-        "scale='min(1080,iw)':-2",
-        framePath,
-      ]);
-    } catch {
-      // Retry at shot start below if midSec missed a frame.
-    }
-    if (!existsSync(framePath)) {
-      await runFfmpeg(ffmpeg, [
-        '-y',
-        '-ss',
-        String(Math.max(0, shot.startSec)),
-        '-i',
-        absVideo,
-        '-frames:v',
-        '1',
-        '-q:v',
-        '3',
-        '-vf',
-        "scale='min(1080,iw)':-2",
-        framePath,
-      ]);
-    }
-
-    // 2. Per-shot trimmed MP4 clip for synchronized side-by-side audition.
-    const clipArgs = [
-      '-y',
-      '-ss',
-      String(Math.max(0, shot.startSec)),
-      '-i',
-      absVideo,
-      '-t',
-      String(shotDur),
-      '-vf',
-      'scale=trunc(iw/2)*2:trunc(ih/2)*2',
-      ...encoder,
-      '-pix_fmt',
-      'yuv420p',
-      '-movflags',
-      '+faststart',
-    ];
+  const dims = await probeMedia(absVideo);
+  const enc = await videoEncoderArgs(ffmpeg, dims.width, dims.height, dims.fps ?? 24);
+  const shotsOut: ExtractedRemakeShotAsset[] = [];
+  for (const s of shots) {
+    const tag = padShotIndex(s.index), d = Math.max(0.4, Number((s.endSec - s.startSec).toFixed(3)));
+    const mid = Number((s.startSec + d * 0.5).toFixed(3)), st0 = String(Math.max(0, s.startSec));
+    const fp = path.join(absOutDir, `orig-shot-${tag}.jpg`), cp = path.join(absOutDir, `orig-clip-${tag}.mp4`);
+    const grab = (t: string) => runFfmpeg(ffmpeg, ['-y', '-ss', t, '-i', absVideo, '-frames:v', '1', '-q:v', '3', '-vf', "scale='min(1080,iw)':-2", fp]);
+    try { await grab(String(mid)); } catch { /* retry at start */ }
+    if (!existsSync(fp)) await grab(st0);
+    const args = ['-y', '-ss', st0, '-i', absVideo, '-t', String(d), '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2', ...enc, '-pix_fmt', 'yuv420p', '-movflags', '+faststart',
+      ...(hasAudio ? ['-c:a', 'aac', '-b:a', '128k', '-ar', '44100', '-ac', '2'] : ['-an']), cp];
+    await runFfmpeg(ffmpeg, args);
+    let ap: string | null = null;
     if (hasAudio) {
-      clipArgs.push('-c:a', 'aac', '-b:a', '128k', '-ar', '44100', '-ac', '2');
-    } else {
-      clipArgs.push('-an');
-    }
-    clipArgs.push(clipPath);
-    await runFfmpeg(ffmpeg, clipArgs);
-
-    // 3. Per-shot audio slice MP3 for hover preview.
-    let audioPath: string | null = null;
-    if (hasAudio) {
-      const candidateShotMp3 = path.join(absOutDir, `orig-audio-${tag}.mp3`);
+      const mp3 = path.join(absOutDir, `orig-audio-${tag}.mp3`);
       try {
-        await runFfmpeg(ffmpeg, [
-          '-y',
-          '-ss',
-          String(Math.max(0, shot.startSec)),
-          '-i',
-          absVideo,
-          '-t',
-          String(shotDur),
-          '-vn',
-          '-c:a',
-          'libmp3lame',
-          '-q:a',
-          '4',
-          candidateShotMp3,
-        ]);
-        if (existsSync(candidateShotMp3)) {
-          audioPath = candidateShotMp3;
-        }
-      } catch {
-        audioPath = null;
-      }
+        await runFfmpeg(ffmpeg, ['-y', '-ss', st0, '-i', absVideo, '-t', String(d), '-vn', '-c:a', 'libmp3lame', '-q:a', '4', mp3]);
+        if (existsSync(mp3)) ap = mp3;
+      } catch { ap = null; }
     }
-
-    extractedShots.push({
-      index: shot.index,
-      framePath,
-      clipPath,
-      audioPath,
-    });
+    shotsOut.push({ index: s.index, framePath: fp, clipPath: cp, audioPath: ap });
   }
-
-  return { fullAudioPath, shots: extractedShots };
+  return { fullAudioPath, shots: shotsOut };
 }
 
 export async function renderStillKenBurnsClip(
@@ -1414,101 +943,18 @@ export async function renderStillKenBurnsClip(
   const absOut = path.resolve(outPath);
   await mkdir(path.dirname(absOut), { recursive: true });
 
-  const width = ensureEvenDimension(opts?.width ?? 720);
-  const height = ensureEvenDimension(opts?.height ?? 1280);
-  const fps = Math.max(12, Math.min(60, Math.round(opts?.fps ?? 24)));
-  const dur = Math.max(1, Number(durationSec.toFixed(3)));
-  const totalFrames = Math.max(fps, Math.round(dur * fps));
-
-  const zoomFilter = [
-    `scale=${width * 2}:${height * 2}:force_original_aspect_ratio=increase`,
-    `crop=${width * 2}:${height * 2}`,
-    `zoompan=z='min(1.08,1+0.08*on/${totalFrames})':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=${width}x${height}:fps=${fps}`,
-    'setsar=1',
-    'format=yuv420p',
-  ].join(',');
-
-  const encoderArgs = await videoEncoderArgs(ffmpeg, width, height, fps);
-
+  const w = ensureEvenDimension(opts?.width ?? 720), h = ensureEvenDimension(opts?.height ?? 1280);
+  const fps = Math.max(12, Math.min(60, Math.round(opts?.fps ?? 24))), d = String(Math.max(1, Number(durationSec.toFixed(3))));
+  const n = Math.max(fps, Math.round(Number(d) * fps)), enc = await videoEncoderArgs(ffmpeg, w, h, fps);
+  const run = (vf: string) => runFfmpeg(ffmpeg, ['-y', '-loop', '1', '-t', d, '-i', absImg, '-f', 'lavfi', '-t', d, '-i',
+    'anullsrc=channel_layout=stereo:sample_rate=44100', '-vf', vf, '-map', '0:v:0', '-map', '1:a:0', ...enc,
+    '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-ar', '44100', '-ac', '2', '-shortest', '-movflags', '+faststart', absOut]);
   try {
-    await runFfmpeg(ffmpeg, [
-      '-y',
-      '-loop',
-      '1',
-      '-t',
-      String(dur),
-      '-i',
-      absImg,
-      '-f',
-      'lavfi',
-      '-t',
-      String(dur),
-      '-i',
-      'anullsrc=channel_layout=stereo:sample_rate=44100',
-      '-vf',
-      zoomFilter,
-      '-map',
-      '0:v:0',
-      '-map',
-      '1:a:0',
-      ...encoderArgs,
-      '-pix_fmt',
-      'yuv420p',
-      '-c:a',
-      'aac',
-      '-b:a',
-      '192k',
-      '-ar',
-      '44100',
-      '-ac',
-      '2',
-      '-shortest',
-      '-movflags',
-      '+faststart',
-      absOut,
-    ]);
-    return absOut;
+    await run(`scale=${w * 2}:${h * 2}:force_original_aspect_ratio=increase,crop=${w * 2}:${h * 2},zoompan=z='min(1.08,1+0.08*on/${n})':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=${w}x${h}:fps=${fps},setsar=1,format=yuv420p`);
   } catch {
-    // Fallback to clean static loop if zoompan fails on unusual input dimensions.
-    const staticFilter = `scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,fps=${fps},format=yuv420p`;
-    await runFfmpeg(ffmpeg, [
-      '-y',
-      '-loop',
-      '1',
-      '-t',
-      String(dur),
-      '-i',
-      absImg,
-      '-f',
-      'lavfi',
-      '-t',
-      String(dur),
-      '-i',
-      'anullsrc=channel_layout=stereo:sample_rate=44100',
-      '-vf',
-      staticFilter,
-      '-map',
-      '0:v:0',
-      '-map',
-      '1:a:0',
-      ...encoderArgs,
-      '-pix_fmt',
-      'yuv420p',
-      '-c:a',
-      'aac',
-      '-b:a',
-      '192k',
-      '-ar',
-      '44100',
-      '-ac',
-      '2',
-      '-shortest',
-      '-movflags',
-      '+faststart',
-      absOut,
-    ]);
-    return absOut;
+    await run(`scale=${w}:${h}:force_original_aspect_ratio=decrease,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,fps=${fps},format=yuv420p`);
   }
+  return absOut;
 }
 
 // Pin known stills to single-file demuxers. Auto-probing can choose image2

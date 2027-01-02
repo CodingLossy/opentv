@@ -62,8 +62,8 @@ import { useI18n } from '../../store/useI18n';
 import { isApiMounted } from '../../api/transport';
 import { useLinkPreview } from './useLinkPreview';
 import { extractFirstUrl, storyLimits, validateVideo } from './adapt-input';
-import { agentDraftScope, homeDraftKey, useAppStore } from '../../store/useAppStore';
-import { clearSourceDraft, sourceDraftStore, type SourceTab } from './source-draft';
+import { useAppStore } from '../../store/useAppStore';
+import { accountSourceDraftStore, clearSourceDraft, storyExampleUndo, type SourceTab } from './source-draft';
 import { ConfirmDialog } from '../common/ConfirmDialog';
 import { defaultProjectCover } from '../home/CardCover';
 import { StoryExamples } from './StoryExamples';
@@ -841,7 +841,7 @@ export function AdaptStudio() {
 
   const account = useAppStore(s => s.accountStatus);
   const storage = useAppStore(s => s.preferences);
-  const draftStore = sourceDraftStore(storage, agentDraftScope(account), Boolean(homeDraftKey(account)));
+  const draftStore = accountSourceDraftStore(storage, account, useAppStore);
   const sourceDraft = useStore(draftStore);
   const { sourceTab, storyTitle, storyText, videoUrl } = sourceDraft;
   const [confirmClear, setConfirmClear] = useState<typeof sourceDraft | null>(null);
@@ -1266,7 +1266,7 @@ export function AdaptStudio() {
     setAnalyzeError(null);
   };
   const example = useExampleReplacement(draftStore, { title: storyTitle, text: storyText },
-    next => editSource({ storyTitle: next.title, storyText: next.text }));
+    next => editSource({ storyTitle: next.title, storyText: next.text }), storyExampleUndo(draftStore));
   const changeSource = (tab: SourceTab) => {
     pasted.current = null;
     editSource({ sourceTab: tab });

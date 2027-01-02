@@ -91,7 +91,7 @@ import {
   validateCanvasNodeMediaHealth,
 } from '@shared/node-validation';
 import { resolveEffectiveNodeSpecs } from '@shared/canvas-node-specs';
-import { dockSpecChoices, reconcileDockSelection } from './dockSpecChoices';
+import { dockEstimateNode, dockSpecChoices, reconcileDockSelection } from './dockSpecChoices';
 import {
   canonicalizeVideoMode,
   isModelAvailable,
@@ -2079,7 +2079,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
   );
   const costId = React.useId();
   const estimate = useDockCostLabel({
-    node: effectiveSpecNode, canvas, models, modelId, model: effectiveModel, promptLength: billableLength, atlasHasApiKey,
+    node: dockEstimateNode(node, effectiveSpecNode), canvas, models, modelId, model: effectiveModel, promptLength: billableLength, atlasHasApiKey,
     retryCount: media.retry && media.retry !== 'error' && media.retry.state === 'partial' ? media.retry.remaining : undefined,
     blocked: isRunBlocked || !!recoverEdit || (hasScriptShots && selectedMode === 'manual'), catalogReady: nodeModelCheck.catalogState === 'ready',
   });

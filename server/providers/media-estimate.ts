@@ -10,13 +10,14 @@ export async function estimateTextToMediaUsd(body: unknown, scope: string | unde
   if (!scope || !parsed.success) return;
   const auth = await getOpenDesignBearer(options, scope);
   if (!auth?.workspaceId) return;
-  const { model, resolution, aspectRatio, duration, generateAudio, inputImages, firstFrame, lastFrame, inputVideoSeconds } = parsed.data;
+  const { model, resolution, aspectRatio, duration, generateAudio, inputImages, firstFrame, lastFrame, inputVideoSeconds, mode } = parsed.data;
   const modality = duration === undefined ? 'image' : 'video';
   const totalImages = inputImages ?? 0;
   const frameCount = Number(Boolean(firstFrame)) + Number(Boolean(lastFrame));
   const hasVideoInput = inputVideoSeconds !== undefined && inputVideoSeconds > 0;
-  if (modality === 'image' && (totalImages > 0 || frameCount > 0 || hasVideoInput)) return;
+  if (modality === 'image' && (totalImages > 0 || frameCount > 0 || hasVideoInput || mode !== undefined)) return;
   if (frameCount > totalImages) return;
+  if (mode !== undefined && !hasVideoInput) return;
   const { models, warnings } = await listOpenDesignModelsWithWarnings(false, modality, options);
   const descriptor = models.find(entry => entry.id === model);
   if (warnings.length || !descriptor || descriptor.available === false) return;
@@ -31,7 +32,7 @@ export async function estimateTextToMediaUsd(body: unknown, scope: string | unde
       ...Array.from({ length: totalImages - frameCount }, (_, idx) => ({ asset_id: `ref-${idx}`, role: 'reference' })),
     ];
     const videos = hasVideoInput ? [{ asset_id: 'video-ref', role: 'reference' }] : [];
-    const payload = buildOpenDesignVideoPayload({ ...input, duration, generateAudio, images, videos }, descriptor);
+    const payload = buildOpenDesignVideoPayload({ ...input, mode, duration, generateAudio, images, videos }, descriptor);
     const actual = payload.resolution?.trim();
     if (payload.duration !== duration || !actual || actual.toLowerCase() !== requested) return;
     return fetchExactMediaUsd(auth, {
@@ -42,7 +43,7 @@ export async function estimateTextToMediaUsd(body: unknown, scope: string | unde
       ...(hasVideoInput ? { input_video_seconds: inputVideoSeconds } : {}),
       resolution: actual,
       duration,
-      ratio: payload.ratio,
+      ...(payload.ratio ? { ratio: payload.ratio } : {}),
       ...(payload.generate_audio === undefined ? {} : { audio: payload.generate_audio ? 'on' : 'off' }),
     }, scope);
   }

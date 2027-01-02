@@ -273,7 +273,7 @@ const initialActivations = Promise.withResolvers<void>();
 
 let relaunchAfterStop: PendingRelaunch | undefined;
 const recovery = desktopRecovery({
-  tracker, diagnostics, Window: BrowserWindow, dialogs: dialog, manager: sidecar,
+  tracker, diagnostics, dialogs: dialog, manager: sidecar,
   locale: currentLocale, shuttingDown: () => startupFailed || shutdown.active,
   rendererGone: reason => { health?.rendererGone(reason); },
   prepareStorage: async (url, ses) => sidecar.apiToken ? (await import('./renderer-storage.ts')).migrateRendererStorage(ses, url, hadStorage, sidecar.preferredPort) : undefined,
@@ -723,7 +723,7 @@ async function createMainWindow(preferences: typeof startupPreferences, initial:
     }
   });
 
-  await recovery.open(win, afterCanvasSave, {
+  await recovery.open(win, afterCanvasSave, native.createZoomableWindow, {
     splash: splashUrl(currentTheme === 'light', currentLocale()),
     closing: () => closing,
     initialUrl(origin) {

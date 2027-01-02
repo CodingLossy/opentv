@@ -12,6 +12,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { build } from 'esbuild';
 import { mainBrand } from './main-brand.mjs';
+import { mainPackageVersion } from './main-package.mjs';
 import { Arch, MacPackager, Packager, WinPackager } from 'electron-builder';
 import { getWindowsInstallationDirName } from 'app-builder-lib/out/targets/targetUtil.js';
 import { stageH3, useBundledEncoder } from './build-h3.mjs';
@@ -72,6 +73,28 @@ test('main keeps native and shared brand constants without shipping packaging me
     BRAND.internal.winExecutableName, BRAND.internal.linuxExecutableName, BRAND.internal.macBundleBaseName,
     BRAND.legacy.displayNames, BRAND.legacy.macBundleNames,
     [CURRENT_MAC_HELPER, ...LEGACY_MAC_HELPERS, 'Electron Helper'], BRAND.legacy.storagePrefixes, BRAND.legacy.storagePrefixes]);
+});
+
+test('main projects the root package version without bundling package metadata', async () => {
+  const rootPkg = JSON.parse(await readFile(new URL('../../package.json', import.meta.url), 'utf8'));
+  const { outputFiles, metafile } = await build({
+    plugins: [mainPackageVersion],
+    stdin: {
+      resolveDir: import.meta.dirname,
+      contents: `
+        import pkg from '../../package.json' with { type: 'json' };
+        export default pkg;
+      `,
+    },
+    platform: 'node', format: 'esm', bundle: true, write: false, metafile: true,
+  });
+  const bundle = outputFiles[0].text;
+  for (const field of ['dependencies', 'devDependencies', 'scripts', 'keywords', 'overrides']) {
+    assert.ok(!bundle.includes(`"${field}"`), `main bundle includes package.json ${field}`);
+  }
+  assert.ok((metafile.inputs['../package.json']?.bytes ?? 0) < 128);
+  const result = await import('data:text/javascript,' + encodeURIComponent(bundle));
+  assert.deepEqual(result.default, { version: rootPkg.version });
 });
 
 test('desktop update prompts exclude the web registries and memory sampling stays outside startup', async () => {

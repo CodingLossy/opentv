@@ -1,4 +1,5 @@
 import { compatibleImageCount } from '../../../../shared/compatible-image-inputs.ts';
+import type { MediaEstimateNode } from '../../../../shared/media-estimate.ts';
 import { imageAspectRatio } from '../../../../shared/image-ratios.ts';
 import {
   canonicalizeImageMode, getAllowedAspectRatios, getAllowedDurations, getAllowedResolutions,
@@ -51,4 +52,31 @@ export function reconcileDockSelection(node: SpecNode, model?: ModelDescriptor, 
     if (data.resolution !== undefined) delete patch.resolution;
   }
   return patch;
+}
+
+/**
+ * Keep the node's saved aspect ratio (and video mode) for pricing estimates
+ * so the dock matches executor.ts instead of sending a coerced fallback, while
+ * keeping resolved defaults for missing resolution and duration.
+ */
+export function dockEstimateNode(node: CanvasNode, effectiveSpecNode: CanvasNode): MediaEstimateNode {
+  if (node.type === 'image') {
+    return {
+      ...effectiveSpecNode,
+      inferredResolution: !node.data.resolution,
+      data: {
+        ...effectiveSpecNode.data,
+        aspectRatio: node.data.aspectRatio,
+      },
+    };
+  }
+  if (node.type !== 'video') return effectiveSpecNode;
+  return {
+    ...effectiveSpecNode,
+    data: {
+      ...effectiveSpecNode.data,
+      mode: node.data.mode,
+      aspectRatio: node.data.aspectRatio,
+    },
+  };
 }

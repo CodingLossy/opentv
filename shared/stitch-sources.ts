@@ -18,220 +18,233 @@ export function compareCanvasPosition(a: CanvasNode, b: CanvasNode) {
 export function matchStitchAssets(
   nodes: CanvasNode[], paths: string[], track: 'visual' | 'audio', omittedAudio?: ReadonlySet<string>,
 ) {
-  const outputs = new Map<string, Map<string, { node: CanvasNode; asset: AssetRef }>>();
-  const inputs: typeof outputs = new Map();
-  const omitted: typeof outputs = new Map();
-  for (const node of nodes) {
-    const kind = node.type === 'editor' ? 'video' : node.type;
-    if (track === 'audio' ? kind !== 'audio' : kind !== 'video' && kind !== 'image') continue;
-    for (const [assets, candidates] of [[node.data.outputAssets, outputs], [node.data.inputAssets, inputs]] as const) {
-      const byPath = omittedAudio?.has(node.id) ? omitted : candidates;
-      for (const asset of assets ?? []) {
-        if (asset.kind !== kind || !asset.relativePath) continue;
-        const matches = byPath.get(asset.relativePath) ?? new Map();
-        if (!matches.has(node.id)) matches.set(node.id, { node, asset });
-        byPath.set(asset.relativePath, matches);
+  type M = Map<string, Map<string, { node: CanvasNode; asset: AssetRef }>>;
+  const o: M = new Map(), inp: M = new Map(), om: M = new Map();
+  for (const n of nodes) {
+    const k = n.type === 'editor' ? 'video' : n.type;
+    if (track === 'audio' ? k !== 'audio' : k !== 'video' && k !== 'image') continue;
+    for (const [list, cand] of [[n.data.outputAssets, o], [n.data.inputAssets, inp]] as const) {
+      const bp = omittedAudio?.has(n.id) ? om : cand;
+      for (const a of list ?? []) {
+        if (a.kind !== k || !a.relativePath) continue;
+        const m = bp.get(a.relativePath) ?? new Map();
+        if (!m.has(n.id)) m.set(n.id, { node: n, asset: a });
+        bp.set(a.relativePath, m);
       }
     }
   }
-  // An explicitly requested file can still be used when only an omitted branch owns it.
-  return paths.map(path => {
-    const matches = outputs.get(path) ?? inputs.get(path) ?? omitted.get(path);
-    const match = matches?.values().next().value;
-    if (match && matches && matches.size > 1) matches.delete(match.node.id);
-    return { path, node: match?.node, asset: match?.asset };
+  return paths.map(p => {
+    const ms = o.get(p) ?? inp.get(p) ?? om.get(p), m = ms?.values().next().value;
+    if (m && ms && ms.size > 1) ms.delete(m.node.id);
+    return { path: p, node: m?.node, asset: m?.asset };
   });
 }
 
-// Only a panel claimed by a remaining shot can identify a replacement.
-// A character reference, a shared panel or two competing shots give no such evidence.
 function matchPanels(
   edges: CanvasDocument['edges'], clips: (CanvasNode | undefined)[], slots: (ScriptShot | undefined)[],
-  candidates: ScriptShot[], byId: Map<string, CanvasNode>,
+  cands: ScriptShot[], byId: Map<string, CanvasNode>,
 ) {
-  const panels = new Map<string, Set<ScriptShot>>();
-  for (const shot of candidates) {
-    const id = shot.imageNodeId;
+  const pn = new Map<string, Set<ScriptShot>>(), lk = new Map<string, Set<ScriptShot>>(), tg = new Map<ScriptShot, Set<string>>();
+  for (const s of cands) {
+    const id = s.imageNodeId;
     if (!id || byId.get(id)?.type !== 'image') continue;
-    const owners = panels.get(id) ?? new Set<ScriptShot>();
-    owners.add(shot);
-    panels.set(id, owners);
+    const ow = pn.get(id) ?? new Set(); ow.add(s); pn.set(id, ow);
   }
-  const links = new Map<string, Set<ScriptShot>>();
   for (const { source, target } of edges) {
-    const owners = panels.get(source);
-    if (!owners) continue;
-    const matches = links.get(target) ?? new Set<ScriptShot>();
-    for (const shot of owners) matches.add(shot);
-    links.set(target, matches);
+    const ow = pn.get(source);
+    if (!ow) continue;
+    const ms = lk.get(target) ?? new Set();
+    for (const s of ow) ms.add(s);
+    lk.set(target, ms);
   }
-  const targets = new Map<ScriptShot, Set<string>>();
-  const available = clips.map((clip, index) => {
-    if (slots[index] || clip?.type !== 'video') return;
-    const matches = links.get(clip.id);
-    for (const shot of matches ?? []) {
-      const videos = targets.get(shot) ?? new Set<string>();
-      videos.add(clip.id);
-      targets.set(shot, videos);
-    }
-    return matches?.size === 1 ? matches.values().next().value : undefined;
-  });
-  available.forEach((shot, index) => {
-    if (shot && targets.get(shot)?.size === 1) slots[index] = shot;
-  });
+  clips.map((c, i) => {
+    if (slots[i] || c?.type !== 'video') return;
+    const ms = lk.get(c.id);
+    for (const s of ms ?? []) { const v = tg.get(s) ?? new Set(); v.add(c.id); tg.set(s, v); }
+    return ms?.size === 1 ? ms.values().next().value : undefined;
+  }).forEach((s, i) => { if (s && tg.get(s)?.size === 1) slots[i] = s; });
 }
 
 function planShotAudio(
   script: ScriptShot[], firstClip: Map<string, number>, slots: (ScriptShot | undefined)[], overflow: ScriptShot[],
 ) {
-  const positions = new Map<ScriptShot, number>();
-  slots.forEach((shot, index) => {
-    if (shot && !positions.has(shot)) positions.set(shot, index);
-  });
-
-  const omittedAudio = new Set<string>();
-  const audioNodeIdToClipIndex = new Map<string, number>();
-  const effectPositions = new Map<string, number>();
-  for (const [index, shot] of script.entries()) {
-    const id = shot.audioNodeId;
+  const pos = new Map<ScriptShot, number>(), om = new Set<string>(), ci = new Map<string, number>(), ef = new Map<string, number>(), ov = new Map<string, number>();
+  slots.forEach((s, i) => { if (s && !pos.has(s)) pos.set(s, i); });
+  for (const [i, s] of script.entries()) {
+    const id = s.audioNodeId;
     if (!id) continue;
-    omittedAudio.add(id);
-    // A shared voice node belongs to the last selected declaration in script order.
-    const position = positions.get(shot);
-    if (position !== undefined) audioNodeIdToClipIndex.set(id, position);
-    // Sound effects retain their legacy timing even when a different script is selected.
-    const original = firstClip.get(shot.videoNodeId ?? '') ?? index;
-    if (original < slots.length) effectPositions.set(id, original);
+    om.add(id);
+    const p = pos.get(s);
+    if (p !== undefined) ci.set(id, p);
+    const orig = firstClip.get(s.videoNodeId ?? '') ?? i;
+    if (orig < slots.length) ef.set(id, orig);
   }
-  for (const id of audioNodeIdToClipIndex.keys()) omittedAudio.delete(id);
-  for (const shot of overflow) {
-    if (shot.audioNodeId) omittedAudio.delete(shot.audioNodeId);
+  for (const id of ci.keys()) om.delete(id);
+  for (const s of overflow) {
+    const id = s.audioNodeId;
+    if (!id) continue;
+    om.delete(id);
+    if (!ci.has(id) && !ov.has(id)) ov.set(id, ov.size);
   }
+  function audioTrack(n?: CanvasNode, a?: AssetRef) {
+    const d = n?.data;
+    const role = d?.audioTrackKind ?? (a?.role === 'bgm' || d?.mode === 'text-to-music' ? 'bgm' : a?.role === 'sfx' || d?.mode === 'text-to-sfx' ? 'sfx' : 'voiceover');
+    return {
+      role,
+      omitted: role === 'voiceover' && !!n && om.has(n.id),
+      clipIndex: n && (role === 'voiceover' ? ci : ef).get(n.id),
+      overflowOrder: role === 'voiceover' && n ? ov.get(n.id) : undefined,
+    };
+  }
+  return { audioNodeIdToClipIndex: ci, omittedAudio: om, audioTrack };
+}
 
-  // A node can contain several assets. Only voiceovers follow shot selection and reordering.
-  function audioTrack(node?: CanvasNode, asset?: AssetRef) {
-    const data = node?.data;
-    const role = data?.audioTrackKind ??
-      (asset?.role === 'bgm' || data?.mode === 'text-to-music' ? 'bgm' :
-        asset?.role === 'sfx' || data?.mode === 'text-to-sfx' ? 'sfx' : 'voiceover');
-    const indices = role === 'voiceover' ? audioNodeIdToClipIndex : effectPositions;
-    const omitted = role === 'voiceover' && !!node && omittedAudio.has(node.id);
-    return { role, omitted, clipIndex: node && indices.get(node.id) };
+export interface StitchOrderableAudioTrack {
+  role?: 'voiceover' | 'bgm' | 'sfx';
+  clipIndex?: number;
+  overflowOrder?: number;
+  preferredClipIndex?: number;
+  fitBeforeClipIndex?: number;
+  packBeforeNextClip?: boolean;
+  packIfTruncated?: boolean;
+  allowEarlierGap?: boolean;
+  standalone?: boolean;
+  origIndex?: number;
+}
+
+// Sequential alignment advances a shared voice cursor. Sort bound shot dialogue by cut,
+// defer earlier scripted overflow after the final bound cut in script order, and keep
+// standalone narration, music and sound effects in place (recording a preferred slot when
+// deferring earlier overflow opens a gap before a later bound cut, packing deferred
+// overflow after bound dialogue without consuming the next clip cut, allowing reordered
+// overflow to pack when waiting for the next cut would truncate it, letting deferred
+// trailing standalone narration use earlier silent gaps, and preserving fallback sfx
+// timing via pre-reorder indices).
+export function orderStitchAudioTracks<T extends StitchOrderableAudioTrack>(
+  tracks: T[],
+): Array<T & {
+  preferredClipIndex?: number;
+  fitBeforeClipIndex?: number;
+  packBeforeNextClip?: boolean;
+  packIfTruncated?: boolean;
+  allowEarlierGap?: boolean;
+  standalone?: boolean;
+  origIndex?: number;
+}> {
+  type IT = T & { origIndex?: number };
+  type OT = IT & { preferredClipIndex?: number; fitBeforeClipIndex?: number; packBeforeNextClip?: boolean; packIfTruncated?: boolean; allowEarlierGap?: boolean; standalone?: boolean };
+  const isV = (t: IT) => t.role !== 'bgm' && t.role !== 'sfx';
+  const idx: IT[] = tracks.some(t => t.role === 'sfx') ? tracks.map((t, origIndex) => ({ ...t, origIndex })) : tracks;
+  const vs = idx.filter(isV);
+  const bd = vs.filter(t => t.clipIndex !== undefined).sort((a, b) => a.clipIndex! - b.clipIndex!);
+  const ov = vs.filter(t => t.clipIndex === undefined && t.overflowOrder !== undefined).sort((a, b) => a.overflowOrder! - b.overflowOrder!);
+  let nb = 0, lb = -1, mx = -1, mn = Infinity;
+  const al = vs.map(t => t.clipIndex !== undefined ? bd[nb++] : t);
+  for (let i = al.length - 1; i >= 0; i--) if (al[i].clipIndex !== undefined) { lb = i; break; }
+  const ai = new Map(al.map((t, i) => [t, i])), op = ov.map(t => ai.get(t)!);
+  const mb = op.map(p => { const r = mx; if (p > mx) mx = p; return r; });
+  const ma = Array<number>(op.length);
+  for (let k = op.length - 1; k >= 0; k--) { ma[k] = mn; if (op[k] < mn) mn = op[k]; }
+  const ro = (mv: ReadonlySet<number>) => new Set(ov.filter((_, k) => mv.has(op[k]) || mb[k] > op[k] || ma[k] < op[k]));
+  let out: OT[], no = 0;
+  if (lb === -1 || !ov.length) {
+    const r = ro(new Set());
+    out = al.map(t => t.clipIndex === undefined && t.overflowOrder !== undefined ? (n => r.has(n) ? { ...n, packIfTruncated: true } : n)(ov[no++]) : t);
+  } else {
+    out = [];
+    const mv = new Set<number>();
+    let gap: Array<{ t: IT; s: number }> = [], ge = false, pc = -1, go = 0;
+    for (let i = 0; i <= lb; i++) {
+      const t = al[i];
+      if (t.clipIndex !== undefined) {
+        const ss = pc + 1, se = t.clipIndex - 1, can = ge && gap.length > 0 && gap.length <= t.clipIndex - ss;
+        let ms = ss;
+        for (let j = 0; j < gap.length; j++) {
+          const it = gap[j], rem = gap.length - 1 - j;
+          if (can) {
+            const sl = Math.max(ms, Math.min(it.s, se - rem));
+            out.push(sl > ms ? { ...it.t, standalone: true, preferredClipIndex: sl, fitBeforeClipIndex: t.clipIndex - rem } : { ...it.t, standalone: true });
+            ms = sl + 1;
+          } else out.push({ ...it.t, standalone: true });
+        }
+        out.push(t); gap = []; ge = false; pc = t.clipIndex; go = 0;
+      } else if (t.overflowOrder !== undefined) { mv.add(i); ge = true; go++; }
+      else { gap.push({ t, s: pc + 1 + go++ }); }
+    }
+    const r = ro(mv), hd = r.size > 0;
+    for (let i = 0; i < al.length; i++) {
+      if (!mv.has(i) && i <= lb) continue;
+      const t = al[i];
+      if (t.overflowOrder !== undefined) {
+        const n = ov[no++], pb = mv.has(i), pt = r.has(n);
+        out.push(pb || pt ? { ...n, ...(pb ? { packBeforeNextClip: true } : {}), ...(pt ? { packIfTruncated: true } : {}) } : n);
+      } else out.push(hd ? { ...t, standalone: true, allowEarlierGap: true } : t);
+    }
   }
-  return { audioNodeIdToClipIndex, omittedAudio, audioTrack };
+  let nv = 0;
+  return idx.map(t => isV(t) ? out[nv++] : t);
 }
 
 export function resolveStitchShots(nodes: CanvasNode[], paths: string[], edges: CanvasDocument['edges'] = []) {
-  const groups = nodes.map(node => node.data.scriptShots ?? []).filter(group => group.length);
-  if (!groups.length) return { shots: [], ...planShotAudio([], new Map(), [], []) };
-
-  const clips = matchStitchAssets(nodes, paths, 'visual').map(match => match.node);
-  const byId = new Map(nodes.map(node => [node.id, node]));
-  const firstClip = new Map<string, number>();
-  clips.forEach((clip, index) => {
-    if (clip && !firstClip.has(clip.id)) firstClip.set(clip.id, index);
+  const gs = nodes.map(n => n.data.scriptShots ?? []).filter(g => g.length);
+  if (!gs.length) return { shots: [], ...planShotAudio([], new Map(), [], []) };
+  const clips = matchStitchAssets(nodes, paths, 'visual').map(m => m.node), byId = new Map(nodes.map(n => [n.id, n])), fc = new Map<string, number>();
+  clips.forEach((c, i) => { if (c && !fc.has(c.id)) fc.set(c.id, i); });
+  const all = gs.flat(), bd = new Map<string, ScriptShot>();
+  for (const s of all) { if (s.videoNodeId && fc.has(s.videoNodeId)) bd.set(s.videoNodeId, s); else if (s.imageNodeId) bd.set(s.imageNodeId, s); }
+  const sl = clips.map(c => c && bd.get(c.id)), dir = new Set(sl), sel = gs.filter(g => g.some(s => dir.has(s)));
+  const pend = (sel.length ? sel : gs).flat().filter(s => {
+    if (dir.has(s) || s.visualBindingDetached) return false;
+    const v = s.videoNodeId && byId.get(s.videoNodeId);
+    return !v || !(visualAssets(v.data.outputAssets, 'video').length || visualAssets(v.data.inputAssets, 'video').length);
   });
-
-  // Last declaration wins a direct conflict. Multiple takes share captions but not a second voice.
-  const all = groups.flat();
-  const bound = new Map<string, ScriptShot>();
-  for (const shot of all) {
-    if (shot.videoNodeId && firstClip.has(shot.videoNodeId)) bound.set(shot.videoNodeId, shot);
-    else if (shot.imageNodeId) bound.set(shot.imageNodeId, shot);
+  matchPanels(edges, clips, sl, pend, byId);
+  const mt = new Set(sl), act = sel.length ? sel : gs.filter(g => g.some(s => mt.has(s))), scr = act.length ? act.flat() : all;
+  const rem = new Set(pend.filter(s => !mt.has(s))), fr = sl.flatMap((s, i) => s ? [] : [i]), fb = scr.flatMap((s, p) => rem.has(s) ? [{ s, p }] : []);
+  let cur = 0;
+  for (const [i, { s, p }] of fb.entries()) {
+    if (cur === fr.length) break;
+    const lst = fr.length - (fb.length - i);
+    while (cur < lst && fr[cur] < p) cur++;
+    sl[fr[cur++]] = s;
   }
-  const slots = clips.map(clip => clip && bound.get(clip.id));
-  const direct = new Set(slots);
-  const selected = groups.filter(group => group.some(shot => direct.has(shot)));
-  const candidates = (selected.length ? selected : groups).flat();
-  const pending = candidates.filter(shot => {
-    if (direct.has(shot) || shot.visualBindingDetached) return false;
-    const video = shot.videoNodeId && byId.get(shot.videoNodeId);
-    return !video || !(visualAssets(video.data.outputAssets, 'video').length ||
-      visualAssets(video.data.inputAssets, 'video').length);
-  });
-
-  matchPanels(edges, clips, slots, pending, byId);
-  const matched = new Set(slots);
-  const active = selected.length ? selected : groups.filter(group => group.some(shot => matched.has(shot)));
-  const script = active.length ? active.flat() : all;
-  const remaining = new Set(pending.filter(shot => !matched.has(shot)));
-  const free = slots.flatMap((shot, index) => shot ? [] : [index]);
-  const fallback = script.flatMap((shot, position) => remaining.has(shot) ? [{ shot, position }] : []);
-
-  // Skip spare slots up to the original position, reserving space for later shots.
-  // With no spare slots, consume the free clips in script order.
-  let cursor = 0;
-  for (const [i, { shot, position }] of fallback.entries()) {
-    if (cursor === free.length) break;
-    const last = free.length - (fallback.length - i);
-    while (cursor < last && free[cursor] < position) cursor++;
-    slots[free[cursor++]] = shot;
-  }
-
-  // Unbound overflow still plays sequentially. A missing video cannot displace a selected clip.
-  const overflow = fallback.slice(free.length).map(item => item.shot)
-    .filter(shot => !shot.videoNodeId || free.length > 0);
-  const shots = slots.map((shot): Partial<ScriptShot> =>
-    shot?.videoNodeId && !direct.has(shot) ? { audioNodeId: shot.audioNodeId } : shot ?? {});
-  return { shots, ...planShotAudio(all, firstClip, slots, overflow) };
+  const ov = fb.slice(fr.length).map(x => x.s).filter(s => !s.videoNodeId || fr.length > 0);
+  const shots = sl.map((s): Partial<ScriptShot> => s?.videoNodeId && !dir.has(s) ? { audioNodeId: s.audioNodeId } : s ?? {});
+  return { shots, ...planShotAudio(all, fc, sl, ov) };
 }
 
 export function canvasSources(nodes: CanvasNode[], storyboard = false, edges: CanvasDocument['edges'] = []) {
-  const ordered = storyboard ? nodes : [...nodes].sort(compareCanvasPosition);
-  const missingNodes: CanvasNode[] = [];
-  const videos: AssetRef[] = [];
-  const images: AssetRef[] = [];
-  const emptyImages: CanvasNode[] = [];
-  const audioNodes: CanvasNode[] = [];
-  for (const node of ordered) {
-    const refs = node.data.outputAssets;
-    if (node.type === 'video') {
-      const clips = visualAssets(refs, 'video');
-      if (!clips.length) missingNodes.push(node);
-      videos.push(...(storyboard ? clips.slice(0, 1) : clips));
-    } else if (!storyboard && node.type === 'image') {
-      const [image] = visualAssets(refs, 'image');
-      if (image) images.push(image);
-      else emptyImages.push(node);
-    } else if (node.type === 'audio') {
-      audioNodes.push(node);
-    }
+  const ord = storyboard ? nodes : [...nodes].sort(compareCanvasPosition);
+  const miss: CanvasNode[] = [], vs: AssetRef[] = [], ims: AssetRef[] = [], ei: CanvasNode[] = [], ans: CanvasNode[] = [];
+  for (const n of ord) {
+    const r = n.data.outputAssets;
+    if (n.type === 'video') { const c = visualAssets(r, 'video'); if (!c.length) miss.push(n); vs.push(...(storyboard ? c.slice(0, 1) : c)); }
+    else if (!storyboard && n.type === 'image') { const [im] = visualAssets(r, 'image'); if (im) ims.push(im); else ei.push(n); }
+    else if (n.type === 'audio') ans.push(n);
   }
-  const sources = videos.length ? videos : images;
-  if (!sources.length) missingNodes.push(...emptyImages);
-  const { audioTrack } = resolveStitchShots(nodes, sources.map(a => a.relativePath), edges);
-  const audioAssets = audioNodes.flatMap(node => (node.data.outputAssets ?? []).filter(asset =>
-    asset.kind === 'audio' && asset.relativePath?.trim() && !audioTrack(node, asset).omitted));
-  return { sources, missingNodes, audioAssets, blocked: !sources.length };
+  const src = vs.length ? vs : ims;
+  if (!src.length) miss.push(...ei);
+  const { audioTrack } = resolveStitchShots(nodes, src.map(a => a.relativePath), edges);
+  const audioAssets = ans.flatMap(n => (n.data.outputAssets ?? []).filter(a => a.kind === 'audio' && a.relativePath?.trim() && !audioTrack(n, a).omitted));
+  return { sources: src, missingNodes: miss, audioAssets, blocked: !src.length };
 }
 
 export function connectedSources(canvas: CanvasDocument | undefined, nodeId: string) {
-  const editor = canvas?.nodes.find(n => n.id === nodeId && n.type === 'editor');
-  const upstream = new Set(getOrderedIncomingEntries(canvas, nodeId).map(entry => entry.source));
-  const sources: AssetRef[] = [];
-  const audioAssets: AssetRef[] = [];
-  const missingNodes: CanvasNode[] = [];
-  const emptyImages: CanvasNode[] = [];
-  for (const node of upstream) {
-    const refs = node.data.outputAssets?.length ? node.data.outputAssets : node.data.inputAssets;
-    if (node.type === 'video' || node.type === 'editor') {
-      const videos = visualAssets(refs, 'video');
-      if (!videos.length || node.data.status === 'error') missingNodes.push(node);
-      else sources.push(...videos);
-    } else if (node.type === 'image' || node.type === 'stage3d') {
-      const images = visualAssets(connectedImageAssets(node, 'editor'), 'image');
-      if (!images.length) emptyImages.push(node);
-      sources.push(...images);
-    } else if (node.type === 'audio') {
-      audioAssets.push(...(refs ?? []).filter(a => a.kind === 'audio' && a.relativePath?.trim()));
-    }
+  const ed = canvas?.nodes.find(n => n.id === nodeId && n.type === 'editor');
+  const up = new Set(getOrderedIncomingEntries(canvas, nodeId).map(e => e.source));
+  const src: AssetRef[] = [], au: AssetRef[] = [], miss: CanvasNode[] = [], ei: CanvasNode[] = [];
+  for (const n of up) {
+    const r = n.data.outputAssets?.length ? n.data.outputAssets : n.data.inputAssets;
+    if (n.type === 'video' || n.type === 'editor') { const v = visualAssets(r, 'video'); if (!v.length || n.data.status === 'error') miss.push(n); else src.push(...v); }
+    else if (n.type === 'image' || n.type === 'stage3d') { const im = visualAssets(connectedImageAssets(n, 'editor'), 'image'); if (!im.length) ei.push(n); src.push(...im); }
+    else if (n.type === 'audio') au.push(...(r ?? []).filter(a => a.kind === 'audio' && a.relativePath?.trim()));
   }
-  for (const ref of editor?.data.inputAssets ?? []) {
-    if (ref.kind === 'audio') audioAssets.push(ref);
-    else if ((ref.kind === 'video' || ref.kind === 'image') && visualPath(ref.relativePath)) sources.push(ref);
+  for (const r of ed?.data.inputAssets ?? []) {
+    if (r.kind === 'audio') au.push(r);
+    else if ((r.kind === 'video' || r.kind === 'image') && visualPath(r.relativePath)) src.push(r);
   }
-  if (!sources.length) missingNodes.push(...emptyImages);
-  return { sources, audioAssets, missingNodes, blocked: !editor || !sources.length || !!missingNodes.length };
+  if (!src.length) miss.push(...ei);
+  return { sources: src, audioAssets: au, missingNodes: miss, blocked: !ed || !src.length || !!miss.length };
 }
 
 export function timelineSources(timeline: EditorTimelineState) {

@@ -8,9 +8,14 @@ function same(a: Draft, b: Draft) {
 
 // Browser text controls do not consistently record programmatic replacements.
 // Group subsequent typing separately and never undo across an external draft change.
-export function useExampleReplacement(scope: unknown, value: Draft, write: (draft: Draft) => void) {
+export function useExampleReplacement<M = undefined>(
+  scope: unknown,
+  value: Draft,
+  write: (draft: Draft) => void,
+  meta?: { capture: () => M; restore: (snapshot: M, before: Draft) => void },
+) {
   const [entry, setEntry] = useState<{
-    scope: unknown; before: Draft; after: Draft; appended: boolean; edited?: Draft;
+    scope: unknown; before: Draft; beforeMeta?: M; after: Draft; appended: boolean; edited?: Draft;
   } | null>(null);
   const empty = !value.title && !value.text;
   useEffect(() => {
@@ -20,14 +25,16 @@ export function useExampleReplacement(scope: unknown, value: Draft, write: (draf
   const current = entry?.scope === scope && entry && same(value, entry.after) ? entry : null;
   const undo = () => {
     if (!current) return;
-    write(current.before);
+    if (meta && current.beforeMeta !== undefined) meta.restore(current.beforeMeta, current.before);
+    else write(current.before);
     setEntry(null);
   };
   return {
     canInsert: empty || Boolean(current && !current.appended),
     apply(next: Draft, appended = false) {
       const before = current && !current.appended ? current.before : value;
-      setEntry({ scope, before, after: next, appended });
+      const beforeMeta = current && !current.appended ? current.beforeMeta : meta?.capture();
+      setEntry({ scope, before, beforeMeta, after: next, appended });
       write(next);
     },
     recordEdit(next: Draft) {

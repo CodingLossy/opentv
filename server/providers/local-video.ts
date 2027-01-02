@@ -360,7 +360,7 @@ async function buildComfyVideoWorkflow(opts: {
 }): Promise<Record<string, unknown>> {
   const { LocalVideoError, addComfyVideoOutput } = await import('./local-video-preflight.ts');
   if (!opts.plan) throw new LocalVideoError('invalid_request');
-  const { freeVideoNode, checkpoint, output } = opts.plan;
+  const { freeVideoNode, checkpoint, output, omitImage } = opts.plan;
   const workflow: Record<string, unknown> = {};
   let nextId = 1;
   const allocId = () => String(nextId++);
@@ -375,9 +375,11 @@ async function buildComfyVideoWorkflow(opts: {
     loaders.set(image, link);
     return link;
   }
-  const firstFrameRef = opts.firstFrameName && loadImage(opts.firstFrameName);
-  const lastFrameRef = opts.lastFrameName && loadImage(opts.lastFrameName);
-  const refNodeRefs = opts.refImageNames.map(loadImage);
+  const imageInputs = {
+    ...(opts.firstFrameName && omitImage !== 'first_frame' ? { first_frame: loadImage(opts.firstFrameName) } : {}),
+    ...(opts.lastFrameName ? { last_frame: loadImage(opts.lastFrameName) } : {}),
+    ...(opts.refImageNames[0] && omitImage !== 'reference_image' ? { reference_image: loadImage(opts.refImageNames[0]) } : {}),
+  };
 
   if (freeVideoNode) {
     const genId = allocId();
@@ -391,9 +393,7 @@ async function buildComfyVideoWorkflow(opts: {
         num_frames: opts.frames,
         fps: opts.fps,
         seed: opts.seed,
-        ...(firstFrameRef ? { first_frame: firstFrameRef } : {}),
-        ...(lastFrameRef ? { last_frame: lastFrameRef } : {}),
-        ...(refNodeRefs[0] ? { reference_image: refNodeRefs[0] } : {}),
+        ...imageInputs,
       },
     };
     addComfyVideoOutput(workflow, allocId, output, { id: genId, fps: opts.fps });
@@ -413,16 +413,14 @@ async function buildComfyVideoWorkflow(opts: {
   workflow[samplerId] = {
     class_type: 'MiniMaxH3Sampler',
     inputs: {
-      model: [loaderId, 0],
+      model: [loaderId, opts.plan.modelSlot],
       prompt: opts.prompt,
       width: opts.width,
       height: opts.height,
       frames: opts.frames,
       fps: opts.fps,
       seed: opts.seed,
-      ...(firstFrameRef ? { first_frame: firstFrameRef } : {}),
-      ...(lastFrameRef ? { last_frame: lastFrameRef } : {}),
-      ...(refNodeRefs[0] ? { reference_image: refNodeRefs[0] } : {}),
+      ...imageInputs,
     },
   };
   addComfyVideoOutput(workflow, allocId, output, { id: samplerId, fps: opts.fps });
@@ -769,8 +767,11 @@ export async function generateLocalVideo(
     WIDTH: width, HEIGHT: height, FRAMES: frames, FPS: fps, SEED: seed,
   }, env);
   const { comfyVideoPlan } = await import('./local-video-preflight.ts');
-  const plan = custom ? undefined : await comfyVideoPlan(baseUrl, buildAuthHeaders(opts.apiKey), opts.model,
-    Boolean(opts.image || opts.lastImage || opts.referenceImages?.length), opts.signal);
+  const references = custom ? opts.referenceImages ?? [] : builtInVideoInputs(opts).references;
+  // Provider routing already resolved built-in aliases. A remaining alias can be a registered custom ID.
+  const sharedFirst = opts.model === 'local/minimax-h3-ref2va' && !!opts.image && references[0] === opts.image;
+  const images = { first_frame: !!opts.image, last_frame: !!opts.lastImage, reference_image: references.length > 0, sharedFirst };
+  const plan = custom ? undefined : await comfyVideoPlan(baseUrl, buildAuthHeaders(opts.apiKey), opts.model, images, opts.signal);
   opts.signal?.throwIfAborted();
   await opts.beforeDispatch?.();
   let firstFrameName: string | undefined;
@@ -785,7 +786,6 @@ export async function generateLocalVideo(
     await opts.onProgress?.('Uploading last frame to local server...');
     lastFrameName = await uploadComfyImage('video', baseUrl, opts.apiKey, opts.lastImage, 'last_frame.png', opts.signal);
   }
-  const references = custom ? opts.referenceImages ?? [] : builtInVideoInputs(opts).references;
   for (const [i, ref] of references.entries()) {
     const frame = ref === opts.image ? firstFrameName : ref === opts.lastImage ? lastFrameName : undefined;
     refImageNames.push(frame ?? await uploadComfyImage('video', baseUrl, opts.apiKey, ref, `ref_${i + 1}.png`, opts.signal));

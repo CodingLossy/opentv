@@ -140,7 +140,7 @@ test('buildMediaEstimateRequest quotes video reference modes and rounds referenc
   });
   assert.deepEqual(buildMediaEstimateRequest(v2v, videoModel), {
     model: 'opendesign:seedance-2.6', resolution: '1080p', aspectRatio: '16:9',
-    duration: 5, generateAudio: false, inputImages: 1, inputVideoSeconds: 5,
+    duration: 5, generateAudio: false, inputImages: 1, inputVideoSeconds: 5, mode: 'video-to-video',
   });
 
   // Video-extend resolves duration from project assets fallback and omits image count.
@@ -158,9 +158,34 @@ test('buildMediaEstimateRequest quotes video reference modes and rounds referenc
     ]),
     {
       model: 'opendesign:seedance-2.6', resolution: '1080p', aspectRatio: '16:9',
-      duration: 5, generateAudio: false, inputVideoSeconds: 1,
+      duration: 5, generateAudio: false, inputVideoSeconds: 1, mode: 'video-extend',
     },
   );
+
+  // Cinema restyles and mode aliases canonicalize video mode for estimates; preset-alias models without explicit node mode stay unflagged to match generation.
+  const cinema = makeNode({
+    mode: 'v2v', aspectRatio: undefined,
+    inputAssets: [asset({ id: 'v3', kind: 'video', relativePath: 'assets/cinema.mp4', durationSec: 3.1 })],
+  });
+  assert.deepEqual(buildMediaEstimateRequest(cinema, videoModel, undefined, '2.39:1'), {
+    model: 'opendesign:seedance-2.6', resolution: '1080p', aspectRatio: '2.39:1',
+    duration: 5, generateAudio: false, inputVideoSeconds: 4, mode: 'video-to-video',
+  });
+  const extendAlias = makeNode({
+    mode: 'extend', aspectRatio: '16:9',
+    inputAssets: [asset({ id: 'v4', kind: 'video', relativePath: 'assets/ext.mp4', durationSec: 2 })],
+  });
+  assert.equal(buildMediaEstimateRequest(extendAlias, videoModel)?.mode, 'video-extend');
+  const presetNoMode = makeNode({
+    model: 'alibaba/happywan/video-extend', mode: undefined, aspectRatio: '16:9',
+    inputAssets: [asset({ id: 'v5', kind: 'video', relativePath: 'assets/preset.mp4', durationSec: 2 })],
+  });
+  assert.equal(buildMediaEstimateRequest(presetNoMode, videoModel)?.mode, undefined);
+  const presetV2v = makeNode({
+    model: 'alibaba/happywan/video-extend', mode: 'video-to-video', aspectRatio: '16:9',
+    inputAssets: [asset({ id: 'v6', kind: 'video', relativePath: 'assets/preset-v2v.mp4', durationSec: 2 })],
+  });
+  assert.equal(buildMediaEstimateRequest(presetV2v, videoModel)?.mode, 'video-to-video');
 
   // Connected upstream video node uses output asset duration, never substituting editable durationSec for a concrete asset.
   const upstream = makeNode({ durationSec: 6, outputAssets: [asset({ id: 'out1', durationSec: 4 })] }, 'video', 'up');

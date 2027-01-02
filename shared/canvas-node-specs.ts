@@ -99,7 +99,7 @@ function resolveAspectFallback(
   projectAspectRatio: AspectRatio | undefined,
   preserveInvalidSaved: boolean,
 ): AspectRatio {
-  if (saved === '2.39:1') return '2.39:1';
+  if (saved === '2.39:1' || (saved === undefined && projectAspectRatio === '2.39:1')) return '2.39:1';
   const defRatio = rawDefRatio === 'adaptive' ? 'auto' : rawDefRatio;
   if (saved !== undefined && (!allowedRatios.length || allowedRatios.includes(saved) || preserveInvalidSaved)) {
     return saved;

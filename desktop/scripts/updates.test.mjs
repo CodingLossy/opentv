@@ -782,7 +782,7 @@ describe('desktop update entry points', () => {
         actions.push('save');
         return true;
       },
-      setWindowOpenHandler() {}, setVisualZoomLevelLimits(...limits) { this.zoomLimits = limits; },
+      setWindowOpenHandler() {}, setVisualZoomLevelLimits: t.mock.fn(async () => {}),
       replaceMisspelling(word) { this.replacement = word; },
       send(channel, value) { ipcRenderer.emit(channel, {}, value); },
     });
@@ -866,7 +866,9 @@ describe('desktop update entry points', () => {
           Object.assign(this, { options, visible: options.show !== false });
           electron.app.emit('browser-window-created', {}, this);
           if (options.modal) {
-            this.webContents = Object.assign(new EventEmitter(), { setWindowOpenHandler() {} });
+            this.webContents = Object.assign(new EventEmitter(), {
+              setWindowOpenHandler() {}, setVisualZoomLevelLimits: t.mock.fn(async () => {}),
+            });
             pages.push(this);
           } else {
             assert.equal(options.show, true);
@@ -1170,26 +1172,6 @@ describe('desktop update entry points', () => {
       await new Promise(resolve => setTimeout(resolve, 20));
     }
     assert.fail('no recovery ZIP');
-  });
-
-  test('external kills restore the route twice, then closing recovery dismisses the dead window without saving', async t => {
-    const f = await desktopFixture(t, 'darwin', false);
-    f.window.emit('ready-to-show');
-    const killed = () => f.window.webContents.emit('render-process-gone', {}, { reason: 'killed', exitCode: 9 });
-    for (let count = 1; count <= 3; count++) {
-      killed();
-      await new Promise(resolve => setImmediate(resolve));
-      assert.equal(f.navigations.length, Math.min(1 + count, 3));
-      assert.equal(f.pages.length, count === 3 ? 1 : 0);
-    }
-    assert.deepEqual(f.navigations.slice(1), Array(2).fill('http://localhost/projects/one'));
-    assert.match(decodeURIComponent(f.pages[0].url), /killed · /);
-    const closed = once(f.window, 'closed');
-    f.pages[0].close();
-    await closed;
-    assert.ok(f.window.isDestroyed());
-    assert.deepEqual(f.dialogs, []);
-    assert.deepEqual(f.actions, []);
   });
 
   test('permission guide restart saves the canvas once, then relaunches only after the sidecar stops', async t => {

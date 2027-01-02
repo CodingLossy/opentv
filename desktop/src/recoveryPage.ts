@@ -19,7 +19,8 @@ const exportUrl = 'https://recovery.invalid/export';
 // A sandboxed child with no preload keeps unsaved canvas edits intact, even when
 // the service is offline. No action needs an IPC endpoint or a live server.
 export function showRecoveryPage(
-  Window: typeof BrowserWindow, dialogs: typeof dialog, parent: BrowserWindow,
+  createWindow: typeof import('./nativeWindow.ts').createZoomableWindow,
+  dialogs: typeof dialog, parent: BrowserWindow,
   diagnostics: Diagnostics, incident: Incident, locale: NativeLocale,
   retry: () => Promise<void>, onDismiss: () => void,
 ) {
@@ -30,7 +31,7 @@ export function showRecoveryPage(
   const button = service ? t.restartService : t.reloadWorkspace;
   const exportLabel = t.exportDiagnostics;
   const logsLabel = t.openLogs;
-  const page = new Window({
+  const page = createWindow({
     parent, modal: true, width: 560, height: 360, title: BRAND.displayName, show: false,
     webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
   });

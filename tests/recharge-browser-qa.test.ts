@@ -4,6 +4,7 @@ import { mkdtemp, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import type { Page } from 'puppeteer-core';
 import { buildFallbackPricingConfig } from '../shared/prism-pricing.ts';
 import { resetPricingCmsCache } from '../server/pricing-cms.ts';
 import { createServer } from './fixtures/server.ts';
@@ -18,6 +19,63 @@ function resolveChrome() {
     '/usr/bin/chromium',
     '/usr/bin/chromium-browser',
   ].find(file => file && existsSync(file));
+}
+
+function activeRepeatCampaign(now = Date.now()) {
+  return {
+    startsAt: new Date(now - 3_600_000).toISOString(),
+    endsBefore: new Date(now + 86_400_000).toISOString(),
+  };
+}
+
+async function readTransitionState(page: Page, extra?: Record<string, unknown>) {
+  const dom = await page.evaluate(() => ({
+    wallet: document.querySelector('.tv-wallet strong')?.textContent?.trim() ?? null,
+    pack1: document.querySelector('.tv-packs article:nth-child(1) .tv-pay')?.textContent?.trim() ?? null,
+    pack4: document.querySelector('.tv-packs article:nth-child(4)')?.textContent?.replace(/\s+/g, ' ').trim() ?? null,
+    opened: document.documentElement.dataset.opened ?? null,
+    successToast: document.querySelector('.otv-toast[data-variant="success"]')?.textContent?.trim() ?? null,
+  })).catch(err => ({ domError: err instanceof Error ? err.message : String(err) }));
+  return JSON.stringify({ ...dom, ...extra });
+}
+
+async function waitForTransition(
+  page: Page,
+  label: string,
+  fn: () => unknown,
+  extra?: () => Record<string, unknown>,
+  timeout = 30_000,
+) {
+  try {
+    await page.waitForFunction(fn, { timeout });
+  } catch (err) {
+    const state = await readTransitionState(page, extra?.());
+    const detail = err instanceof Error ? err.message : String(err);
+    throw new Error(`Timed out waiting for transition "${label}" (${detail}); state=${state}`, { cause: err });
+  }
+}
+
+async function waitForPoll(
+  promise: Promise<void>,
+  label: string,
+  timeoutMs = 10_000,
+  describeState?: () => Promise<string>,
+) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`Exceeded ${timeoutMs}ms`)), timeoutMs);
+      }),
+    ]);
+  } catch (err) {
+    const state = describeState ? await describeState() : 'unavailable';
+    const detail = err instanceof Error ? err.message : String(err);
+    throw new Error(`Timed out waiting for poll "${label}" (${detail}); state=${state}`, { cause: err });
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
 }
 
 test('OPEND-7747/7763/7764/7765: live mode switch, cross-workspace cancel, same-amount bonus change, foreground paid/not_started guard, and 401 session_expired_401 relogin', async t => {
@@ -91,19 +149,38 @@ test('OPEND-7747/7763/7764/7765: live mode switch, cross-workspace cancel, same-
   // Switch to console and do an ordinary reload -> button switches to Open Recharge Window and opens intent URL.
   mode = 'console';
   await modePage.reload({ waitUntil: 'domcontentloaded' });
-  await modePage.waitForFunction(() =>
-    document.querySelector('.tv-packs article:nth-child(1) .tv-pay')?.textContent === 'Open top-up window');
+  await waitForTransition(
+    modePage,
+    'mode switch reload to console',
+    () => document.querySelector('.tv-packs article:nth-child(1) .tv-pay')?.textContent === 'Open top-up window',
+  );
   await modePage.click('.tv-packs article:nth-child(1) .tv-pay');
-  await modePage.waitForFunction(() => document.documentElement.dataset.opened?.includes('intentId=intent-switched-console'));
+  await waitForTransition(
+    modePage,
+    'console mode intent checkout URL',
+    () => document.documentElement.dataset.opened?.includes('intentId=intent-switched-console'),
+  );
 
   // Switch back to direct and click manual Refresh (no page reload!) -> button flips back to Top up $20 and opens Stripe.
   mode = 'direct';
   await modePage.evaluate(() => { delete document.documentElement.dataset.opened; });
+  await waitForTransition(
+    modePage,
+    'Part 1 manual refresh button enabled',
+    () => Boolean(document.querySelector('.tv-wallet button:not(:disabled)')),
+  );
   await modePage.click('.tv-wallet button');
-  await modePage.waitForFunction(() =>
-    document.querySelector('.tv-packs article:nth-child(1) .tv-pay')?.textContent === 'Top up $20');
+  await waitForTransition(
+    modePage,
+    'manual refresh switch back to direct',
+    () => document.querySelector('.tv-packs article:nth-child(1) .tv-pay')?.textContent === 'Top up $20',
+  );
   await modePage.click('.tv-packs article:nth-child(1) .tv-pay');
-  await modePage.waitForFunction(() => document.documentElement.dataset.opened === 'https://checkout.stripe.com/c/pay/cs_mode_direct');
+  await waitForTransition(
+    modePage,
+    'direct mode Stripe checkout URL',
+    () => document.documentElement.dataset.opened === 'https://checkout.stripe.com/c/pay/cs_mode_direct',
+  );
 
   // Part 2: OPEND-7763 (A -> B -> A retains opA20 across rotating accountScope + same-amount bonus change cancels old op)
   //         & OPEND-7764 (foreground paid/not_started with unrelated +$0.01 balance bump does NOT false-toast credited).
@@ -121,6 +198,8 @@ test('OPEND-7747/7763/7764/7765: live mode switch, cross-workspace cancel, same-
   const OP_A_200_2 = '11111111-2222-4333-8444-5555555555a4';
   const wsRecharges: Array<Record<string, unknown>> = [];
   let wsPollCount = 0;
+  let wsPollSeen: PromiseWithResolvers<void> | undefined;
+  const wsExtra = () => ({ wsPollCount });
   wsPage.on('request', req => {
     const target = new URL(req.url());
     const respond = (data: unknown, status = 200) =>
@@ -150,7 +229,7 @@ test('OPEND-7747/7763/7764/7765: live mode switch, cross-workspace cancel, same-
         workspaceName: activeWs === 'A' ? 'Studio A' : 'Team B',
         balanceCents: activeWs === 'A' ? wsBalanceA : 500,
         canRecharge: true,
-        ...(repeatEnabled ? { repeatCampaign: { startsAt: '2026-01-01T00:00:00Z', endsBefore: '2027-01-01T00:00:00Z' } } : {}),
+        ...(repeatEnabled ? { repeatCampaign: activeRepeatCampaign() } : {}),
       });
     }
     if (target.pathname === '/api/billing/recharge' && req.method() === 'POST') {
@@ -162,6 +241,7 @@ test('OPEND-7747/7763/7764/7765: live mode switch, cross-workspace cancel, same-
     }
     if (target.pathname.startsWith('/api/billing/recharge/') && req.method() === 'GET') {
       wsPollCount += 1;
+      wsPollSeen?.resolve();
       const opId = target.pathname.split('/').pop();
       return void respond({ operationId: opId, ...wsPollState });
     }
@@ -196,16 +276,31 @@ test('OPEND-7747/7763/7764/7765: live mode switch, cross-workspace cancel, same-
 
   // 1) Workspace A: create $20 -> OP_A_20
   await wsPage.click('.tv-packs article:nth-child(1) .tv-pay');
-  await wsPage.waitForFunction(() => document.documentElement.dataset.opened === 'https://checkout.stripe.com/c/pay/cs_ws_1');
+  await waitForTransition(
+    wsPage,
+    'workspace A $20 checkout (cs_ws_1)',
+    () => document.documentElement.dataset.opened === 'https://checkout.stripe.com/c/pay/cs_ws_1',
+    wsExtra,
+  );
 
   // 2) Switch to Workspace B (with rotated accountScope) -> create $40 -> OP_B_40 (no previousOperationId)
   activeWs = 'B';
   scopeSeq += 1;
   await modePage.bringToFront();
   await wsPage.bringToFront();
-  await wsPage.waitForFunction(() => document.querySelector('.tv-wallet strong')?.textContent?.includes('$5.00'));
+  await waitForTransition(
+    wsPage,
+    'switch to workspace B wallet ($5.00)',
+    () => document.querySelector('.tv-wallet strong')?.textContent?.includes('$5.00'),
+    wsExtra,
+  );
   await wsPage.click('.tv-packs article:nth-child(2) .tv-pay');
-  await wsPage.waitForFunction(() => document.documentElement.dataset.opened === 'https://checkout.stripe.com/c/pay/cs_ws_2');
+  await waitForTransition(
+    wsPage,
+    'workspace B $40 checkout (cs_ws_2)',
+    () => document.documentElement.dataset.opened === 'https://checkout.stripe.com/c/pay/cs_ws_2',
+    wsExtra,
+  );
   assert.equal(wsRecharges[1]?.previousOperationId, undefined);
 
   // 3) Switch back to Workspace A (new rotated accountScope) -> click $100 -> MUST pass previousOperationId=OP_A_20!
@@ -213,22 +308,52 @@ test('OPEND-7747/7763/7764/7765: live mode switch, cross-workspace cancel, same-
   scopeSeq += 1;
   await modePage.bringToFront();
   await wsPage.bringToFront();
-  await wsPage.waitForFunction(() => document.querySelector('.tv-wallet strong')?.textContent?.includes('$10.00'));
+  await waitForTransition(
+    wsPage,
+    'switch back to workspace A wallet ($10.00)',
+    () => document.querySelector('.tv-wallet strong')?.textContent?.includes('$10.00'),
+    wsExtra,
+  );
   await wsPage.click('.tv-packs article:nth-child(3) .tv-pay');
-  await wsPage.waitForFunction(() => document.documentElement.dataset.opened === 'https://checkout.stripe.com/c/pay/cs_ws_3');
+  await waitForTransition(
+    wsPage,
+    'workspace A $100 checkout (cs_ws_3)',
+    () => document.documentElement.dataset.opened === 'https://checkout.stripe.com/c/pay/cs_ws_3',
+    wsExtra,
+  );
   assert.equal(wsRecharges[2]?.previousOperationId, OP_A_20);
 
   // 4) Same amount $200: first with 0 bonus -> OP_A_200_1, then repeat campaign turns on (+$20 / 2000 cents) ->
   //    clicking $200 again must NOT reuse clientOperationId and MUST cancel OP_A_200_1!
   await wsPage.click('.tv-packs article:nth-child(4) .tv-pay');
-  await wsPage.waitForFunction(() => document.documentElement.dataset.opened === 'https://checkout.stripe.com/c/pay/cs_ws_4');
+  await waitForTransition(
+    wsPage,
+    'workspace A $200 baseline checkout (cs_ws_4)',
+    () => document.documentElement.dataset.opened === 'https://checkout.stripe.com/c/pay/cs_ws_4',
+    wsExtra,
+  );
   assert.equal(wsRecharges[3]?.expectedBonusCents, 0);
   repeatEnabled = true;
+  await waitForTransition(
+    wsPage,
+    'repeat campaign refresh button enabled',
+    () => Boolean(document.querySelector('.tv-wallet button:not(:disabled)')),
+    wsExtra,
+  );
   await wsPage.click('.tv-wallet button');
-  await wsPage.waitForFunction(() =>
-    document.querySelector('.tv-packs article:nth-child(4)')?.textContent?.includes('+$20'));
+  await waitForTransition(
+    wsPage,
+    'repeat campaign +$20 bonus render',
+    () => document.querySelector('.tv-packs article:nth-child(4)')?.textContent?.includes('+$20'),
+    wsExtra,
+  );
   await wsPage.click('.tv-packs article:nth-child(4) .tv-pay');
-  await wsPage.waitForFunction(() => document.documentElement.dataset.opened === 'https://checkout.stripe.com/c/pay/cs_ws_5');
+  await waitForTransition(
+    wsPage,
+    'workspace A $200 bonus checkout (cs_ws_5)',
+    () => document.documentElement.dataset.opened === 'https://checkout.stripe.com/c/pay/cs_ws_5',
+    wsExtra,
+  );
   assert.equal(wsRecharges[4]?.expectedBonusCents, 2000);
   assert.equal(wsRecharges[4]?.previousOperationId, OP_A_200_1);
   assert.notEqual(wsRecharges[4]?.clientOperationId, wsRecharges[3]?.clientOperationId);
@@ -237,9 +362,21 @@ test('OPEND-7747/7763/7764/7765: live mode switch, cross-workspace cancel, same-
   //    OP_A_200_2 stays paid/not_started while wallet independently bumps $10.00 -> $10.01 (no false credited toast).
   wsBalanceA = 1001;
   wsPollCount = 0;
+  wsPollSeen = Promise.withResolvers<void>();
   await modePage.bringToFront();
   await wsPage.bringToFront();
-  await wsPage.waitForFunction(() => document.querySelector('.tv-wallet strong')?.textContent?.includes('$10.01'));
+  await waitForTransition(
+    wsPage,
+    'workspace A wallet bump to $10.01',
+    () => document.querySelector('.tv-wallet strong')?.textContent?.includes('$10.01'),
+    wsExtra,
+  );
+  await waitForPoll(
+    wsPollSeen.promise,
+    'foreground paid/not_started recharge status poll',
+    10_000,
+    () => readTransitionState(wsPage, wsExtra()),
+  );
   assert.ok(wsPollCount >= 1);
   assert.equal(await wsPage.$('.otv-toast[data-variant="success"]'), null);
 
@@ -249,7 +386,12 @@ test('OPEND-7747/7763/7764/7765: live mode switch, cross-workspace cancel, same-
   scopeSeq += 1;
   await modePage.bringToFront();
   await wsPage.bringToFront();
-  await wsPage.waitForFunction(() => document.querySelector('.tv-wallet strong')?.textContent?.includes('$5.00'));
+  await waitForTransition(
+    wsPage,
+    'switch to workspace B before recovery ($5.00)',
+    () => document.querySelector('.tv-wallet strong')?.textContent?.includes('$5.00'),
+    wsExtra,
+  );
 
   let switchBackPolls = 0;
   activeWs = 'A';
@@ -286,8 +428,18 @@ test('OPEND-7747/7763/7764/7765: live mode switch, cross-workspace cancel, same-
   });
   await modePage.bringToFront();
   await wsPage.bringToFront();
-  await wsPage.waitForSelector('.otv-toast[data-variant="success"]');
-  await wsPage.waitForFunction(() => document.querySelector('.tv-wallet strong')?.textContent?.includes('$210.01'));
+  await waitForTransition(
+    wsPage,
+    'switch-back recovery credited success toast',
+    () => Boolean(document.querySelector('.otv-toast[data-variant="success"]')),
+    () => ({ wsPollCount, switchBackPolls }),
+  );
+  await waitForTransition(
+    wsPage,
+    'switch-back recovery wallet ($210.01)',
+    () => document.querySelector('.tv-wallet strong')?.textContent?.includes('$210.01'),
+    () => ({ wsPollCount, switchBackPolls }),
+  );
   assert.ok(switchBackPolls >= 2);
 
   // Part 3: OPEND-7765 — wallet 401 "Sign in again" sends hookId='session_expired_401' and reloads wallet after async login,
@@ -698,6 +850,7 @@ test('QA #7839698184, #7839698505, and bonusOverrides / custom validation UI saf
     await page.setRequestInterception(true);
     let remoteMode: 'console' | 'direct' = 'console';
     let configCalls = 0;
+    let configRefreshSeen: PromiseWithResolvers<void> | undefined;
     const configQueries: string[] = [];
     page.on('request', req => {
       const target = new URL(req.url());
@@ -709,6 +862,7 @@ test('QA #7839698184, #7839698505, and bonusOverrides / custom validation UI saf
       if (target.pathname === '/api/pricing/config') {
         configCalls += 1;
         configQueries.push(target.search);
+        configRefreshSeen?.resolve();
         return void respond({ ...buildFallbackPricingConfig('prod', 'en'), source: 'prism', checkoutMode: remoteMode });
       }
       if (target.pathname === '/api/account/status') {
@@ -759,10 +913,26 @@ test('QA #7839698184, #7839698505, and bonusOverrides / custom validation UI saf
     // Remote switches console -> direct while page stays open; click $20 -> Stripe opens AND button immediately flips to "Top up $20".
     remoteMode = 'direct';
     const beforeCalls = configCalls;
+    configRefreshSeen = Promise.withResolvers<void>();
     await page.click('.tv-packs article:nth-child(1) .tv-pay');
-    await page.waitForFunction(() => document.documentElement.dataset.opened === 'https://checkout.stripe.com/c/pay/cs_sync_direct');
-    await page.waitForFunction(() =>
-      document.querySelector('.tv-packs article:nth-child(1) .tv-pay')?.textContent === 'Top up $20');
+    await waitForTransition(
+      page,
+      'Part B console->direct Stripe checkout URL',
+      () => document.documentElement.dataset.opened === 'https://checkout.stripe.com/c/pay/cs_sync_direct',
+      () => ({ configCalls, beforeCalls }),
+    );
+    await waitForTransition(
+      page,
+      'Part B console->direct button text',
+      () => document.querySelector('.tv-packs article:nth-child(1) .tv-pay')?.textContent === 'Top up $20',
+      () => ({ configCalls, beforeCalls }),
+    );
+    await waitForPoll(
+      configRefreshSeen.promise,
+      'Part B /api/pricing/config refresh after console->direct sync',
+      10_000,
+      () => readTransitionState(page, { configCalls, beforeCalls }),
+    );
     assert.ok(configCalls > beforeCalls);
 
     // Reverse: direct -> console while page stays open; click $20 -> intent opens AND button immediately flips to "Open top-up window".
@@ -837,6 +1007,11 @@ test('QA #7839698184, #7839698505, and bonusOverrides / custom validation UI saf
     await page.waitForSelector('.tv-packs .tv-pay:not(:disabled)');
 
     // Dynamic sales threshold ($2,500), half-dollar formatting (+$10.50 / Receive $50.50), and above-cap card hides sub-caption.
+    await waitForTransition(
+      page,
+      'Part C dynamic sales threshold ($2,500)',
+      () => Boolean(document.querySelector('.tv-sales')?.textContent?.includes('$2,500')),
+    );
     assert.match(await page.$eval('.tv-sales', el => el.textContent ?? ''), /\$2,500/);
     const card40Text = await page.$eval('.tv-packs article:nth-child(2)', el => el.textContent ?? '');
     assert.match(card40Text, /\+\$10\.50/);
